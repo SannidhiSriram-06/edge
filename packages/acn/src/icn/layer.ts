@@ -3,6 +3,7 @@ import { ProcessGroupController } from "@magnitudedev/utils/process-groups";
 import { ProcessGroupControllerLive } from "@magnitudedev/utils/process-groups/native";
 import { FetchHttpClient } from "@effect/platform";
 import { ModelAssessmentsSnapshot } from "@magnitudedev/icn-protocol/schemas";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { nativeWindowsJobOwnerLayer, nativeWindowsPrivatePipesLayer } from "@magnitudedev/utils/windows-native";
@@ -95,6 +96,10 @@ const binarySource = (dataDir: string) => {
     };
   }
   if (ACN_VERSION.includes("+dev.")) {
+    // A locally packaged app carries its engine installation beside the service executable; a compiled
+    // executable has no source tree to resolve the development installation from.
+    const bundled = resolve(dirname(process.execPath), "inference/installation.json");
+    if (existsSync(bundled)) return { _tag: "Installation" as const, path: bundled };
     return {
       _tag: "Installation" as const,
       path: resolve(

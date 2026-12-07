@@ -1,89 +1,105 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/icon-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="assets/brand/icon-light.svg">
-    <img alt="Magnitude icon" src="assets/brand/icon-light.svg" width="120">
-  </picture>
+  <img alt="Edge" src="docs/edge/logo.svg" width="140">
 </p>
 
-<h1 align="center">Magnitude</h1>
+<h1 align="center">Edge</h1>
 
-<p align="center"><strong>Run powerful open models on the hardware you already own</strong></p>
+<p align="center"><strong>Run powerful open models on the hardware you already own, in an app that looks like it means it.</strong></p>
 
 <p align="center">
-  <a href="https://magnitude.dev/download"><img src="https://img.shields.io/badge/-Download-gray?style=flat-square&labelColor=0369a1&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmZmZmIiBzdHJva2Utd2lkdGg9IjIuMjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI%2BPHBhdGggZD0iTTEyIDN2MTIiLz48cGF0aCBkPSJtNyAxMCA1IDUgNS01Ii8%2BPHBhdGggZD0iTTQgMTd2MmEyIDIgMCAwIDAgMiAyaDEyYTIgMiAwIDAgMCAyLTJ2LTIiLz48L3N2Zz4%3D" alt="Download Magnitude"></a>
-  <a href="https://docs.magnitude.dev"><img src="https://img.shields.io/badge/%F0%9F%93%95-Docs-0369a1?style=flat-square&labelColor=0369a1&color=gray" alt="Documentation"></a>
-  <a href="https://discord.gg/EHt48pPWdC"><img src="https://img.shields.io/badge/-Discord-gray?style=flat-square&logo=discord&logoColor=white&labelColor=5865F2" alt="Discord"></a>
-  <a href="https://x.com/usemagnitude"><img src="https://img.shields.io/badge/-Twitter-gray?style=flat-square&logo=x&logoColor=white&labelColor=000000" alt="Follow Magnitude on Twitter"></a>
-  <a href="https://github.com/magnitudedev/magnitude/stargazers"><img src="https://img.shields.io/github/stars/magnitudedev/magnitude" alt="GitHub Repo stars"></a>
+  <a href="https://github.com/SannidhiSriram-06/edge/releases/latest"><img src="https://img.shields.io/badge/-Download%20for%20macOS-2B6BFF?style=flat-square&logo=apple&logoColor=white" alt="Download Edge for macOS"></a>
+  <img src="https://img.shields.io/badge/Apple%20silicon-arm64-05070B?style=flat-square" alt="Apple silicon">
+  <img src="https://img.shields.io/badge/license-Apache%202.0-gray?style=flat-square" alt="Apache 2.0">
 </p>
 
-Magnitude is an open source inference engine that spreads models across your GPU, RAM, and SSD so they run on everyday Macs and PCs. It works on Apple Silicon, NVIDIA, AMD, Intel, or just a CPU. One click connects it to the agent you already use (Pi, OpenCode, Hermes, Codex, and more).
+<p align="center">
+  <img alt="Edge: idle chat screen" src="docs/edge/idle.jpg" width="900">
+</p>
 
-⭐ Help us reach more developers and grow the Magnitude community. Star this repo!
+Edge is a **fork of [Magnitude](https://github.com/magnitudedev/magnitude)**, the open source inference engine that spreads models across your GPU, RAM and SSD so they run on everyday Macs and PCs. Everything that makes Magnitude fast is still here. Edge changes what you look at and adds a few things on top.
 
-## Get started
+> Edge is an independent, personal fork. It is not made by, endorsed by, or supported by the Magnitude team. Magnitude and its marks belong to their owners. For the upstream project, docs and community, go to [magnitude.dev](https://magnitude.dev).
 
-Download the installer:
+## What Edge adds
 
-- **macOS:** [Apple silicon](https://magnitude.dev/api/installer?os=darwin&arch=arm64&package=dmg) · [Intel](https://magnitude.dev/api/installer?os=darwin&arch=x64&package=dmg)
-- **Windows:** [x64](https://magnitude.dev/api/installer?os=windows&arch=x64&package=windows-exe)
-- **Linux x64:** [.deb](https://magnitude.dev/api/installer?os=linux&arch=x64&package=deb) · [.rpm](https://magnitude.dev/api/installer?os=linux&arch=x64&package=rpm) · [.pkg.tar.zst](https://magnitude.dev/api/installer?os=linux&arch=x64&package=pacman)
-- **Linux ARM64:** [.deb](https://magnitude.dev/api/installer?os=linux&arch=arm64&package=deb) · [.rpm](https://magnitude.dev/api/installer?os=linux&arch=arm64&package=rpm)
+- **A full reskin.** An editorial, ink-on-paper interface: huge page titles, numbered navigation (`01/ MODELS`), mono-caps labels, square corners, hairline rules and a navy accent. Dark and light themes.
+- **A real thinking-level picker.** Models that only have thinking *off* or *on* now get **Off / Light / Medium / High / Max**. Light, Medium and High cap the model's reasoning at 1,024, 4,096 and 16,384 tokens, so a small model can't think forever. Max leaves it uncapped.
+- **Reveal in Finder.** One button on every downloaded model (and in its menu) that opens the model's folder.
+- **A Metal compiler fix.** Newer macOS Metal compilers reject some of Magnitude's kernels (`decltype` of an address-space-qualified local), which made models fail on load. Edge includes the fix.
+- **Standalone app bundle.** The Edge app carries its own service and inference engine, so it launches like any other Mac app with nothing else to start.
+- **New brand.** New name, icon and illustrated empty states.
 
-Setting up a server? Install the CLI only:
+## Screenshots
+
+<p align="center">
+  <img alt="Models page" src="docs/edge/models.jpg" width="900">
+</p>
+<p align="center">
+  <img alt="Chat with Light thinking" src="docs/edge/chat.jpg" width="900">
+</p>
+
+## Download
+
+Get the latest `.dmg` from the [Releases page](https://github.com/SannidhiSriram-06/edge/releases/latest).
+
+**Requirements:** a Mac with Apple silicon (M1 or later). Intel Macs, Windows and Linux are not built for Edge yet. The upstream [Magnitude](https://github.com/magnitudedev/magnitude) installers cover those.
+
+1. Open the `.dmg` and drag **Edge** into **Applications**.
+2. Open Edge from Applications.
+
+### macOS says the app "can't be opened"
+
+Edge is signed ad hoc, not with a paid Apple Developer ID, and it is not notarized. macOS Gatekeeper will warn the first time. Pick one:
+
+- Right-click (or Control-click) **Edge** in Applications, choose **Open**, then **Open** again.
+- Or remove the quarantine flag once:
 
 ```sh
-curl -fsSL https://magnitude.dev/install.sh | sh     # macOS / Linux
-irm https://magnitude.dev/install.ps1 | iex          # Windows PowerShell
+xattr -dr com.apple.quarantine /Applications/Edge.app
 ```
 
-For more info, see [CLI only](https://docs.magnitude.dev/installation/cli-only). For Docker container installs, see [Docker](https://docs.magnitude.dev/installation/docker).
+If you would rather not trust a binary from the internet, [build it yourself](#build-from-source).
 
-## Why Magnitude?
+### Your data
 
-- **Use your whole machine:** streams experts from RAM and SSD, not just your GPU
-- **Tuned to your chip:** compiles and optimizes kernels per model on your exact hardware
-- **Works out of the box:** configures itself for your machine, no flags or manual tuning
-- **Built for concurrent agents:** flexing KV memory and shared prefix caches
-- **Works with your agent:** one click connects Pi, OpenCode, Hermes, Codex, and more
-- **Free, private, open source:** no token costs, nothing leaves your machine, Apache 2.0
+Edge keeps models, chats and settings in `~/.magnitude`, the same folder Magnitude uses. That means Edge picks up models you already downloaded, and it also means you should not run Edge and Magnitude at the same time.
 
-## How it runs on everyday hardware
+## Build from source
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks/machines-dark.svg">
-  <img alt="Decode speed of Qwen 3.8 Flash Next and DeepSeek V4.1 Flash across Mac mini M5 Pro, RTX 3090, DGX Spark, and RTX 5090" src="assets/benchmarks/machines-light.svg" width="800">
-</picture>
+You need macOS on Apple silicon, [Bun](https://bun.sh) (the version in `package.json`), and the Rust toolchain from `rust-toolchain.toml`.
 
-[View full benchmarks →](https://magnitude.dev/benchmarks)
+```sh
+bun install
 
-## FAQ
+# 1. Build the inference engine (see inference/AGENTS.md for options)
+bun run icn:build:release
 
-### How does it run models bigger than my memory?
+# 2. Build the desktop UI
+cd desktop && bun run build && cd ..
 
-Most large open models today are ultra sparse MoEs: they are split into hundreds of small parts called experts, and only ~5% activate for each token. Magnitude spreads the model into tiers (GPU VRAM holds the shared layers and most used experts, system RAM holds the next tier of frequently used experts, and your NVMe SSD holds the rest). On every token, Magnitude predicts and prefetches upcoming experts up from SSD to RAM to VRAM before the GPU needs them.
+# 3. Package, brand and ad hoc sign Edge.app
+bun scripts/build-local-app.ts
+```
 
-### Why is it faster than other local engines?
+`scripts/build-local-app.ts` writes the app to `dist-app/` (set `MAGNITUDE_APP_OUT` to change that), bundles the engine into the app, applies the Edge name and icon from `assets/brand/edge/`, and signs it ad hoc. Point `MAGNITUDE_ENGINE` at a different engine installation to bundle that one instead.
 
-Other engines ship one-size-fits-all kernels, because tuning each model for each chip by hand would take forever. Magnitude tunes kernels automatically on your actual chip when you download a model, pairs each model with its best speculative decoding drafter, and predicts and prefetches streamed experts off RAM and SSD ahead of time. [See the full benchmarks.](https://magnitude.dev/benchmarks)
+## What's under the hood
 
-### What hardware do I need?
+Edge keeps Magnitude's architecture:
 
-Any Apple Silicon, NVIDIA, AMD, or Intel GPU, or nothing but a CPU, on macOS, Linux, or Windows (desktop app, headless CLI, or Docker). VRAM needs to fit at least the active experts for a model; beyond that, the more experts you can cache in VRAM and RAM the faster it runs, and a faster NVMe SSD (like PCIe 5.0) speeds up anything that spills to disk. Magnitude profiles your machine and recommends the best models before you download anything.
+- `inference/` is the Rust engine, the Seismic kernel language and compiler, and native kernels for Metal, CUDA, Vulkan and CPU.
+- `packages/` holds the service, the client libraries and shared code.
+- `web/` is the React 19 and Tailwind 4 interface, which is where most of Edge's changes live.
+- `desktop/` is the Electron shell.
 
-### Which models can I run?
+The reskin follows the repo's own rules: one CSS entry (`web/src/styles/tailwind.css`), colors defined once in `packages/client-common/src/utils/palette.ts`, and no hex colors in components.
 
-Any GGUF model from Hugging Face in a supported family, including fine-tunes and other people's quants. We write optimized kernels for each of the most popular open-weight families, including sparse MoE models that stream from RAM and SSD. See the families and the models we recommend at [magnitude.dev/models](https://magnitude.dev/models).
+Why Magnitude is fast, which models and hardware it supports, and how it streams models larger than your memory are all covered in the [Magnitude README](https://github.com/magnitudedev/magnitude#readme) and [docs](https://docs.magnitude.dev).
 
-### Which agents work with it?
+## What changed from Magnitude
 
-One click connects Pi, OpenCode, Hermes, OpenClaw, Codex, Claude Code, Oh My Pi, and Cline. Anything else works through the OpenAI-compatible API.
+The Edge changes are kept small. Most are in `web/`, plus a handful of files for the thinking budgets (`packages/utils/src/reasoning-budget.ts`, `packages/acn/src/chat/`), Reveal in Finder (the desktop RPC chain) and the Metal fix (`inference/engine/kernels/kernels/metal/lib/projection/`). Edge is based on Magnitude 0.3.19.
 
-### Will streaming wear out my SSD or slow down my computer?
+## License
 
-No. Streaming model weights from your SSD is strictly read-only, so it causes zero flash wear. Magnitude also uses direct uncached reads instead of OS disk swap, and dynamically shrinks KV memory when sessions go idle so your computer stays responsive.
-
-### Is it free and private?
-
-Yes. Magnitude is 100% free and open source under Apache 2.0. Prompts, files, and models stay on your machine, with no token costs, API keys, or internet connection needed once a model is downloaded.
+Apache License 2.0, the same as Magnitude. See [LICENSE](LICENSE). Edge is a modified version of Magnitude; the changes are visible in this repository's history.

@@ -42,7 +42,8 @@ import {
   CircleNotchIcon,
 } from "@phosphor-icons/react"
 import { Button } from "./ui/button"
-import { MagnitudeMark } from "./magnitude-mark"
+import { PageEyebrow } from "./page-frame"
+import { ChatIdleFigure } from "./chat/idle-figure"
 import { ErrorNotice } from "./error-notice"
 import { SkeletonLine } from "./page-skeletons"
 import { CopyText, SentAt, errorText, none, number } from "./chat/shared"
@@ -287,16 +288,19 @@ function ChatView({
   const loadingConversation = id !== null && Result.isInitial(watched)
   return (
     <section aria-label="Chat" className="flex min-h-0 flex-1 flex-col">
-      <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
+      <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-4">
+        <PageEyebrow number="03">Local chat</PageEyebrow>
+        <Button variant="outline" size="lg" className="shrink-0" disabled={pending} onClick={() => startNewChat()}>
+          <PlusIcon />
+          New chat
+        </Button>
+      </div>
+      <div className="mb-3 shrink-0">
         {loadingConversation ? (
           <SkeletonLine className="h-7 text-[17px]" width="12rem" />
         ) : (
           <ChatTitle chat={chat?.chat ?? null} />
         )}
-        <Button variant="ghost" className="shrink-0" disabled={pending} onClick={() => startNewChat()}>
-          <PlusIcon />
-          New chat
-        </Button>
       </div>
       <div className="relative flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
@@ -317,18 +321,16 @@ function ChatView({
                 description={errorText(watched) ?? "Please try again."}
               />
             ) : !messages.length ? (
-              <div className="flex h-full min-h-40 items-center justify-center">
-                <MagnitudeMark className="size-12 opacity-20" />
-              </div>
+              <ChatIdleFigure />
             ) : (
               <div
                 ref={pinTranscript}
-                className="mx-auto max-w-[760px] space-y-8 pb-8 pt-7 pr-1"
+                className="max-w-[760px] space-y-8 pb-8 pt-7 pr-1"
               >
                 {messages.map((message, index) =>
                   message._tag === "user" ? (
                     <div key={message.id} className="chat-hover-group ml-auto flex w-fit max-w-[88%] flex-col items-end gap-2">
-                      <div className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-slate-150 px-4 py-3 text-sm leading-6 dark:bg-slate-800">
+                      <div className="max-w-full whitespace-pre-wrap break-words border border-slate-950 bg-white px-5 py-4 text-[15px] leading-6 dark:border-slate-750 dark:bg-slate-800">
                         {message.text}
                       </div>
                       <span className="chat-message-actions -mt-1">
@@ -353,7 +355,7 @@ function ChatView({
               </div>
             )}
           </div>
-          <div className="mx-auto w-full max-w-[760px] shrink-0 pb-4 pt-3">
+          <div className="relative w-full max-w-[760px] shrink-0 pb-12 pt-3">
             {active && chat && (
               <ChatRequestStatus
                 response={active}
@@ -383,7 +385,7 @@ function ChatView({
                 e.preventDefault()
                 void submit()
               }}
-              className="chat-composer rounded-xl border border-slate-300 bg-white p-3 transition-colors dark:border-slate-700 dark:bg-slate-850"
+              className="chat-composer border border-slate-950 bg-white transition-colors dark:border-slate-300 dark:bg-slate-850"
             >
               <textarea
                 ref={input}
@@ -419,9 +421,9 @@ function ChatView({
                     void submit()
                   }
                 }}
-                className="block max-h-48 min-h-14 w-full resize-none bg-transparent px-1 py-1 text-sm leading-6 outline-none dark:placeholder:text-slate-500"
+                className="block max-h-48 min-h-[72px] w-full resize-none bg-transparent px-6 pb-2 pt-5 text-[17px] leading-[26px] outline-none dark:placeholder:text-slate-500"
               />
-              <div className="mt-3 flex items-end justify-end gap-2">
+              <div className="mt-1 flex items-center justify-end gap-3 border-t border-slate-950 px-6 py-3.5 dark:border-slate-750">
                 {loadingConversation ? (
                   <ModelPickerSkeleton />
                 ) : (
@@ -438,7 +440,7 @@ function ChatView({
                 {active ? (
                   <Button
                     type="button"
-                    size="icon"
+                    size="icon-lg"
                     aria-label="Stop generation"
                     disabled={stopState.waiting}
                     onClick={() =>
@@ -450,7 +452,7 @@ function ChatView({
                 ) : (
                   <Button
                     type="submit"
-                    size="icon"
+                    size="icon-lg"
                     aria-label="Send message"
                     disabled={!canSend}
                   >

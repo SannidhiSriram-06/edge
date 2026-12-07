@@ -1,4 +1,5 @@
 import { type Effect, Option, type ParseResult, Schema } from "effect"
+import { thinkingBudgetOf } from "@magnitudedev/utils/reasoning-budget"
 import * as Native from "@magnitudedev/icn-protocol/schemas"
 import type { ChatAssistantMessage, ChatMessage, ResponseStarted } from "@magnitudedev/acn-protocol"
 
@@ -10,6 +11,16 @@ const field = <K extends string, A>(key: K, value: Option.Option<A>) =>
 
 const partsOf = (message: ChatAssistantMessage, tag: "text" | "reasoning") =>
   message.content.flatMap((part) => (part._tag === tag ? [part.text] : [])).join("")
+
+/** The engine's reasoning fields for an effort: a capped level is the engine's own thinking under a token cap. */
+export const reasoningFields = (effort: Option.Option<string>) =>
+  Option.match(effort, {
+    onNone: () => ({}),
+    onSome: (value) => {
+      const budget = thinkingBudgetOf(value)
+      return budget === null ? { reasoning_effort: value } : { reasoning_effort: "high", thinking_budget_tokens: budget }
+    },
+  })
 
 export const buildRequest = (
   history: readonly ChatMessage[],
@@ -36,7 +47,7 @@ export const buildRequest = (
         }]
       }),
     ],
-    ...field("reasoning_effort", started.reasoningEffort),
+    ...reasoningFields(started.reasoningEffort),
     ...field("temperature", settings.temperature),
     ...field("max_tokens", settings.maxOutputTokens),
     ...field("top_p", settings.topP),

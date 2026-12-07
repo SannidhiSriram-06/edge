@@ -11,6 +11,7 @@ import {
   rose,
   slate,
   violet,
+  navy,
 } from "@magnitudedev/client-common"
 
 const sourceRoot = fileURLToPath(new URL("../", import.meta.url))
@@ -55,10 +56,10 @@ describe("Tailwind styling boundary", () => {
       /(?:rgb|hsl)a?\((?!\s*0\s*,\s*0\s*,\s*0\s*,)/i
     )
 
-    const palettes = { blue, green, indigo, orange, red, rose, slate, violet }
+    const palettes = { blue, green, indigo, orange, red, rose, slate, violet, navy }
     const invalidTokens = Array.from(
       components.matchAll(
-        /\b(blue|green|indigo|orange|red|rose|slate|violet)-(\d+)\b/g
+        /\b(blue|green|indigo|orange|red|rose|slate|violet|navy)-(\d+)\b/g
       )
     )
       .filter(([, family, shade]) =>

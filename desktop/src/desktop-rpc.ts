@@ -14,6 +14,9 @@ export const OpenPathRequest = Schema.Struct({
 export type OpenPathRequest = typeof OpenPathRequest.Type
 export const OpenPathResult = Schema.Struct({ path: Schema.optionalWith(Schema.String, { as: "Option", exact: true }) })
 export const ChooseOpenPath = Rpc.make("ChooseOpenPath", { payload: OpenPathRequest, success: OpenPathResult, error: HostError }).pipe(atMostOnce)
+export const RevealPathRequest = Schema.Struct({ path: Schema.String })
+/** Shows a path in the system file manager. The desktop owns its service on the same computer, so a path the service reports is a path here. */
+export const RevealPath = Rpc.make("RevealPath", { payload: RevealPathRequest, success: Unit, error: HostError }).pipe(atMostOnce)
 export const InferenceHostRpcs = RpcGroup.make(
   Rpc.make("Observe", { payload: Unit, success: ApplicationSnapshot, error: HostError, stream: true }),
   Rpc.make("Actions", { payload: Unit, success: ApplicationAction, error: HostError, stream: true }),
@@ -23,6 +26,7 @@ export const InferenceHostRpcs = RpcGroup.make(
   Rpc.make("Retry", { payload: Unit, success: Unit, error: HostError }).pipe(atMostOnce),
   Rpc.make("ResolveQuitFailure", { payload: Schema.Struct({ decision: QuitFailureDecision }), success: Unit, error: HostError }).pipe(atMostOnce),
   ChooseOpenPath,
+  RevealPath,
 )
 export type InferenceHostClient = RpcClient.FromGroup<typeof InferenceHostRpcs, RpcClientError.RpcClientError>
 export interface DesktopApi {
@@ -35,6 +39,7 @@ export interface DesktopApi {
   readonly retry: () => Promise<void>
   readonly resolveQuitFailure: (decision: QuitFailureDecision) => Promise<void>
   readonly chooseOpenPath: (request: typeof OpenPathRequest.Encoded) => Promise<typeof OpenPathResult.Encoded>
+  readonly revealPath: (request: typeof RevealPathRequest.Encoded) => Promise<void>
 }
 
 export const DesktopRpcChannel = { request: "__magnitude:desktop-rpc:request", response: "__magnitude:desktop-rpc:response" } as const

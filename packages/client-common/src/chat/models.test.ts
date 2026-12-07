@@ -59,4 +59,17 @@ describe("Reasoning capabilities", () => {
     expect(reasoningEffortFor(model(null), Option.some(effort("high")))).toEqual(Option.none())
     expect(reasoningLevels(undefined)).toEqual([])
   })
+  it("adds capped levels between Off and Max for a model whose thinking is only a switch", () => {
+    const switchOnly = { mandatory: false, default_enabled: true, default_effort: "high", supported_efforts: ["none", "high"] }
+    expect(reasoningLevels(model(switchOnly))).toEqual([
+      { value: "none", label: "Off" },
+      { value: "budget-1024", label: "Light" },
+      { value: "budget-4096", label: "Medium" },
+      { value: "budget-16384", label: "High" },
+      { value: "high", label: "Max" },
+    ])
+    expect(reasoningLevels(model({ ...switchOnly, mandatory: true })).map((level) => level.label)).toEqual(["Light", "Medium", "High", "Max"])
+    expect(reasoningEffortFor(model(switchOnly), Option.some(effort("budget-4096")))).toEqual(Option.some("budget-4096"))
+    expect(reasoningEffortFor(model(switchOnly), Option.none())).toEqual(Option.some("high"))
+  })
 })

@@ -189,6 +189,7 @@ const makeApplicationSession = Effect.gen(function* () {
     saveAppearance: (preference: AppearancePreference) => host.appearance.save(preference),
     clientWindow: host.window,
     openPathDialog: Option.map(host.shell, shell => shell.chooseOpenPath),
+    revealPath: Option.map(host.shell, shell => shell.revealPath),
     application,
   }
 })

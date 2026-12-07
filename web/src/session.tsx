@@ -15,6 +15,9 @@ export const useSession = (): ApplicationSession => {
   return session
 }
 
+/** The application session where one is provided, else none: for a control that only a window with a native host shows. */
+export const useOptionalSession = (): ApplicationSession | null => useContext(SessionContext)
+
 export const useNavigate = () => {
   const session = useSession()
   return useAtomSet(useMemo(() => Atom.fn((page: ApplicationPage) => session.navigate(page)), [session]))

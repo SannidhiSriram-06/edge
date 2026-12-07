@@ -20,7 +20,8 @@
     "./atomic-file": "./src/atomic-file.ts",
     "./data-equivalence": "./src/data-equivalence.ts",
     "./guarded-command": "./src/guarded-command.ts",
-    "./log-file": "./src/log-file.ts"
+    "./log-file": "./src/log-file.ts",
+    "./reasoning-budget": "./src/reasoning-budget.ts"
   },
   "scripts": {
     "test": "bun test",

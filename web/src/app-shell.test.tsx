@@ -17,7 +17,7 @@ describe("NavigationDrawer", () => {
   it("renders a full-width drawer with Models, Connections, Chat, Docs and Settings", () => {
     const html = renderToStaticMarkup(<NavigationDrawer page="models" onClose={() => {}} />)
     expect(html).toContain('aria-label="Navigation"')
-    expect(html).toContain("w-64")
+    expect(html).toContain("w-72")
     expect(html).toContain("max-w-[85vw]")
     expect(html).not.toContain("-translate-x-full")
     expect(html).toContain("Magnitude")

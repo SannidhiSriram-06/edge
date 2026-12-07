@@ -3,6 +3,7 @@ import { Option } from "effect"
 import { Popover } from "@base-ui/react/popover"
 import type { InferenceModel, ReasoningEffort, ResponseReasoningEffort } from "@magnitudedev/sdk"
 import { reasoningEffortFor, reasoningLevels } from "@magnitudedev/client-common"
+import { thinkingBudgetOf } from "@magnitudedev/utils/reasoning-budget"
 import { CheckIcon } from "@phosphor-icons/react"
 import { NamedLogo, labForName } from "../model-logo"
 
@@ -23,6 +24,48 @@ export const thinkingSuffix = (model: InferenceModel | undefined, selected: Opti
   const effort = Option.getOrUndefined(reasoningEffortFor(model, selected))
   const label = levels.find(level => level.value === effort)?.label ?? levels[0]!.label
   return label === "Off" ? "Thinking off" : label
+}
+
+
+type Level = { readonly value: ReasoningEffort; readonly label: string }
+
+/** What a level means for a reply, in a line under the levels. */
+const levelCaption = (level: Level | undefined) => {
+  if (!level) return null
+  const budget = thinkingBudgetOf(level.value)
+  if (budget !== null) return `Thinks for up to ${budget.toLocaleString("en-US")} tokens before it answers.`
+  if (level.value === "none" || level.value === "off") return "No thinking: the reply starts at once."
+  if (level.label === "Max") return "No cap: it thinks for as long as the model needs."
+  return null
+}
+
+/**
+ * The thinking levels as a meter: a segment for each level, filled up to the chosen one, with the level's name under
+ * it and what it means under them all. Arrow keys step it, as they do anywhere in the picker.
+ */
+export function ThinkingLevels({ levels, effort, onEffort, label, className }: {
+  levels: readonly Level[]
+  effort: string | undefined
+  onEffort: (effort: ReasoningEffort) => void
+  label: string
+  className?: string
+}) {
+  const index = levels.findIndex(level => level.value === effort)
+  const caption = levelCaption(levels[index])
+  return <div className={className}>
+    <div role="radiogroup" aria-label={label} className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${levels.length}, minmax(0, 1fr))` }}>
+      {levels.map((level, at) => {
+        const chosen = at === index
+        const filled = at <= index && level.label !== "Off"
+        return <button key={level.value} type="button" role="radio" aria-checked={chosen} onClick={() => onEffort(level.value)}
+          className="group flex min-w-0 flex-col items-stretch gap-2 text-left outline-offset-4">
+          <span aria-hidden="true" className={`block h-3 border border-slate-950 transition-colors dark:border-slate-300 ${filled ? "bg-navy-600" : "bg-transparent group-hover:bg-navy-600/30"}`} />
+          <span className={`label-mono truncate text-[10px] ${chosen ? "font-semibold underline decoration-2 underline-offset-4" : "opacity-65 group-hover:opacity-100"}`}>{level.label}</span>
+        </button>
+      })}
+    </div>
+    {caption && <p className="mt-3 text-xs leading-4 text-slate-600 dark:text-slate-400">{caption}</p>}
+  </div>
 }
 
 /**
@@ -70,12 +113,9 @@ export function ModelPicker({ models, model, name, selected, onModel, onEffort, 
     <Popover.Portal>
       <Popover.Positioner side="top" align="end" sideOffset={6} className="isolate z-50">
         <Popover.Popup className="chat-popover w-80" onKeyDown={onKeyDown}>
-          {levels.length > 0 && <div className="model-picker-thinking">
-            <span>Thinking</span>
-            <div role="radiogroup" aria-label="Thinking level" className="model-picker-levels">
-              {levels.map(level => <button key={level.value} type="button" role="radio" aria-checked={level.value === effort}
-                onClick={() => onEffort(level.value)}>{level.label}</button>)}
-            </div>
+          {levels.length > 0 && <div className="border-b border-slate-950 px-3 pb-3 pt-3 dark:border-slate-700">
+            <div className="label-mono mb-3 flex items-center justify-between"><span>Thinking</span><span className="opacity-65">{suffix}</span></div>
+            <ThinkingLevels levels={levels} effort={effort} onEffort={onEffort} label="Thinking level" />
           </div>}
           <div ref={list} role="listbox" aria-label="Model" className="chat-popover-list">
             {models.map(entry => {

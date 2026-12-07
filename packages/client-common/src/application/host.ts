@@ -29,6 +29,8 @@ export interface HostShell {
   readonly presentModel: (value: typeof ModelTrayPresentation.Type) => Effect.Effect<void, ApplicationHostFailed>
   readonly resolveQuitFailure: (decision: QuitFailureDecision) => Effect.Effect<void, ApplicationHostFailed>
   readonly retryService: Effect.Effect<void, ApplicationHostFailed>
+  /** Shows a path the service reported in the system file manager. */
+  readonly revealPath: (path: string) => Effect.Effect<void, ApplicationHostFailed>
   readonly chooseOpenPath: (request: HostOpenPathRequest) => Effect.Effect<Option.Option<string>, ApplicationHostFailed>
   /** The desktop owner's own view of the service and tray, available even when ACN is down. */
   readonly application: Stream.Stream<ApplicationSnapshot, ApplicationHostFailed>

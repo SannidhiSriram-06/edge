@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react"
 import { Skeleton } from "../ui/skeleton"
 import { ActionTooltip } from "../ui/tooltip"
 import { Switch } from "../ui/switch"
-import { ArrowSquareOutIcon, CaretDownIcon, CheckIcon, CircleNotchIcon, CubeIcon, DesktopTowerIcon, DownloadSimpleIcon, GraphicsCardIcon, HardDrivesIcon, InfoIcon, LaptopIcon, MemoryIcon, MonitorIcon, SlidersHorizontalIcon, WarningCircleIcon } from "@phosphor-icons/react"
+import { ArrowSquareOutIcon, CaretDownIcon, CheckIcon, CircleNotchIcon, CubeIcon, DownloadSimpleIcon, GraphicsCardIcon, HardDrivesIcon, InfoIcon, MemoryIcon, SlidersHorizontalIcon, WarningCircleIcon } from "@phosphor-icons/react"
 import { formatContext, formatMemoryCapacity, formatStorageSize } from "@magnitudedev/client-common"
 import { cn } from "@/lib/utils"
 import { modelLabs, type ModelLab } from "../model-logo"
@@ -378,7 +378,6 @@ export function MachineStrip({ machine, formFactor }: { machine: MachineView; fo
   const active = activeMachineGpus(machine)
   const several = machine.gpus.length > 1
   const pooledBytes = active.reduce((sum, gpu) => sum + gpu.memoryBytes, 0)
-  const DeviceIcon = formFactor === "Laptop" ? LaptopIcon : formFactor === "Server" ? HardDrivesIcon : formFactor === "Desktop" ? DesktopTowerIcon : MonitorIcon
   const gpuSpecLabel = active.length > 1
     ? `${active.length} GPUs`
     : several
@@ -396,19 +395,18 @@ export function MachineStrip({ machine, formFactor }: { machine: MachineView; fo
       ? null
       : `${active.length} of ${machine.gpus.length} GPUs`
     : chipDetail
-  return <div aria-label={`Your machine: ${machine.name}`} className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-slate-500">
-    <span className="inline-flex min-w-0 items-center gap-1.5">
-      <DeviceIcon aria-hidden="true" className="size-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
-      <span>Your machine:</span>
-      <span className="truncate font-medium text-slate-700 dark:text-slate-200">{machine.name}</span>
-      {subtitle && <span className="truncate text-slate-500">{subtitle}</span>}
-    </span>
-    {specs.map(spec => <span key={spec.label} className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums">
-      <spec.icon aria-hidden="true" className="size-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
-      <span className="font-medium text-slate-700 dark:text-slate-200">{spec.value}</span>
-      <span>{spec.label}</span>
-    </span>)}
-  </div>
+  const row = "flex items-baseline justify-between gap-6 border-b border-slate-950 py-3 text-sm leading-5 dark:border-slate-750"
+  const key = "font-bold uppercase text-slate-950 dark:text-slate-200"
+  return <section aria-label={`Your machine: ${machine.name}`} className="mb-10 mt-14 border-t border-slate-950 dark:border-slate-750">
+    <div className={row}>
+      <span className={key}>Your machine</span>
+      <span className="flex min-w-0 items-baseline gap-2 text-right"><span className="truncate">{machine.name}</span>{subtitle && <span className="truncate text-slate-500">{subtitle}</span>}</span>
+    </div>
+    {specs.map(spec => <div key={spec.label} className={row}>
+      <span className={key}>{spec.label}</span>
+      <span className="tabular-nums">{spec.value}</span>
+    </div>)}
+  </section>
 }
 
 /** The machine everything is measured against: what it is and its numbers. */

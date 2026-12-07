@@ -1,4 +1,5 @@
 import { useRef, useState } from "react"
+import { ThinkingLevels } from "./model-picker"
 import { Option, Schema } from "effect"
 import { Result, useAtomSet, useAtomValue } from "@effect-atom/atom-react"
 import { type InferenceModel, RequestedResponseSettings, type SavedChatModelDefaults, ServingModelId } from "@magnitudedev/sdk"
@@ -93,9 +94,7 @@ function ModelSettings({ model, saved, context, contextLimit, contextMode, onOpe
       alert={Result.isFailure(saving) && !saving.waiting ? <ErrorNotice title="These settings weren’t saved" description={errorText(saving) ?? "Try again."} /> : undefined}
       control={customized && <button type="button" className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100" onClick={reset}>Reset to standard</button>} />
     {levels.length > 1 && <SettingsRow label="Thinking" hint="Where new chats start; each chat can change it beside Send."
-      control={<div role="radiogroup" aria-label="Default thinking level" className="model-picker-levels">
-        {levels.map(level => <button key={level.value} type="button" role="radio" aria-checked={level.value === effort} onClick={() => patch({ reasoningEffort: Option.some(level.value) })}>{level.label}</button>)}
-      </div>} />}
+      control={<ThinkingLevels levels={levels} effort={effort} onEffort={value => patch({ reasoningEffort: Option.some(value) })} label="Default thinking level" className="w-80 max-w-full" />} />}
     <div className="px-4 pb-5">
       {!valid(shown) && <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400">Some values are out of range, so they haven't been saved.</p>}
       <ChatSettingsFields settings={shown} patch={patch} context={context || undefined} contextLimit={contextLimit}

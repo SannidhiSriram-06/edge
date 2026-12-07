@@ -1,4 +1,5 @@
 import { Cause, Context, Data, DateTime, Effect, type Either, Equal, Layer, Option, Ref, Stream, SubscriptionRef } from "effect"
+import { hasThinkingBudgets, thinkingBudgetOf } from "@magnitudedev/utils/reasoning-budget"
 import type { Closure, EngineClosed, Emit, EventSettlementError, ProjectionReader } from "@magnitudedev/event-engine"
 import {
   Chat,
@@ -245,7 +246,8 @@ export const ChatServiceLive = Layer.scoped(
         const reasoning = Option.getOrNull(found.reasoning)
         if (
           reasoning === null ||
-          !reasoning.supported_efforts.includes(reasoningEffort.value) ||
+          !(reasoning.supported_efforts.includes(reasoningEffort.value) ||
+            (thinkingBudgetOf(reasoningEffort.value) !== null && hasThinkingBudgets(reasoning.supported_efforts))) ||
           (reasoning.mandatory && ["none", "off"].includes(reasoningEffort.value))
         ) {
           return yield* new InvalidChatRequest({ reason: "reasoning_unsupported" })

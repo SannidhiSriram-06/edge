@@ -34,6 +34,7 @@ const host = (application: Option.Option<Stream.Stream<ApplicationSnapshot>>): A
     resolveQuitFailure: () => Effect.void,
     retryService: Effect.void,
     chooseOpenPath: () => Effect.succeedNone,
+    revealPath: () => Effect.void,
     application,
   })),
 })

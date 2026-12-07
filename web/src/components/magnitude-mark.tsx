@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
-import lightMarkUrl from "../../../assets/brand/icon-light.svg"
-import darkMarkUrl from "../../../assets/brand/icon-dark.svg"
+import lightMarkUrl from "../../../assets/brand/edge/Edge-logo.svg"
+import darkMarkUrl from "../../../assets/brand/edge/Edge-logo.svg"
 
 export function MagnitudeMark({
   className,

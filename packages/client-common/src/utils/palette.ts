@@ -2,36 +2,59 @@
 // Color Palette — each hex defined exactly once
 // ============================================================================
 
-export const blue = {
-  50: '#f0f9ff',
-  100: '#e0f2fe',
-  200: '#bae6fd',
-  300: '#7dd3fc',
-  400: '#38bdf8',
-  500: '#0ea5e9',
-  600: '#0284c7',
-  700: '#0369a1',
-  800: '#075985',
-  900: '#0c4a6e',
+// Ink and paper: a neutral scale from the paper ground (50) to the ink (950).
+export const slate = {
+  50: '#f9f9f9',
+  100: '#f2f2f2',
+  150: '#ededed',
+  200: '#dcdcdc',
+  250: '#cfcfcf',
+  300: '#bdbdbd',
+  400: '#8f8f8f',
+  450: '#7a7a7a',
+  500: '#5f5f5f',
+  600: '#474747',
+  700: '#3a3a3a',
+  750: '#2f2f2f',
+  800: '#232323',
+  850: '#181818',
+  900: '#0e0e0e',
+  925: '#080808',
+  950: '#020202',
 } as const
 
-export const slate = {
-  50: '#f8fafc',
-  100: '#f1f5f9',
-  150: '#eaeff6',
-  200: '#e2e8f0',
-  250: '#d7dfe9',
-  300: '#cbd5e1',
-  400: '#94a3b8',
-  450: '#7d8fa4',
-  500: '#64748b',
-  600: '#475569',
-  700: '#334155',
-  750: '#293548',
-  800: '#1e293b',
-  850: '#172131',
-  900: '#0f1826',
-  925: '#0b1421',
+export const navy = {
+  100: '#dfe7fb',
+  200: '#b9c9f4',
+  300: '#8fa8ea',
+  400: '#5f7fdc',
+  500: '#3459c4',
+  600: '#1e3a9f',
+  700: '#162d7c',
+} as const
+
+export const orange = {
+  200: '#fbd5c0',
+  300: '#f7b08a',
+  400: '#f28a55',
+  500: '#ef6f2e',
+  600: '#c4511a',
+  700: '#9a3f12',
+} as const
+
+// The accent ramp: pale navy tints, the navy, the orange, then ink.
+// Light surfaces take 600-800 for actions and text, dark surfaces 300-500.
+export const blue = {
+  50: navy[100],
+  100: navy[200],
+  200: navy[300],
+  300: navy[400],
+  400: navy[300],
+  500: orange[500],
+  600: orange[600],
+  700: slate[950],
+  800: slate[800],
+  900: slate[950],
 } as const
 
 export const green = {
@@ -69,15 +92,6 @@ export const indigo = {
   500: '#4573ea',
   600: '#1d4ed8',
   700: '#1e40af',
-} as const
-
-export const orange = {
-  200: '#fde0b8',
-  300: '#f5c890',
-  400: '#e8a55c',
-  500: '#d48a38',
-  600: '#b87224',
-  700: '#965a1a',
 } as const
 
 export const red = {

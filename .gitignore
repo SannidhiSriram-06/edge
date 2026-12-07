@@ -32,3 +32,8 @@ packages/launcher/bin/magnitude.js
 packages/acn-protocol/src/rpc-version.ts
 
 .humanlayer/tasks/
+
+# Local app builds and installers
+/dist-app*/
+/dist-edge/
+/release-edge/

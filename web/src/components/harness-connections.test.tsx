@@ -46,7 +46,7 @@ it("sorts connected installations first and only shows verified configuration pa
   expect(rows).toEqual([installed, missing, connected])
   expect(render([connected])).toContain("bg-green-600")
   expect(render([connected])).toContain("/private/old-config.json")
-  expect(render([installed])).toContain("bg-slate-400")
+  expect(render([installed])).toContain("border-slate-950")
   expect(render([installed])).not.toContain("/private/old-config.json")
 })
 
