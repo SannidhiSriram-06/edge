@@ -17,7 +17,7 @@ import { isNewerVersion } from "@magnitudedev/release"
 import { LINUX_DESKTOP_EXECUTABLE_PATH } from "@magnitudedev/release/executables"
 import { ReleaseTarget, UpdateClientMetadata } from "@magnitudedev/release/hosted-update"
 import { makeAppearancePreferences, makeUpdatePreferences, UpdatePreferences } from "@magnitudedev/daemon-management/desktop-native"
-import { readUpdateConfiguration, isUpdateAcceptanceBuild } from "./update-config"
+import { readUpdateConfiguration, isUpdateAcceptanceBuild, edgeForkWithoutInAppUpdates } from "./update-config"
 import { NativeTrayFactory, NativeTrayFailed, TrayOwner, TrayOwnerLive, type TrayMenu } from "./tray-owner"
 import { CommandExecutor, FetchHttpClient } from "@effect/platform"
 import { NodeContext } from "@effect/platform-node"
@@ -141,7 +141,10 @@ const program = Effect.scoped(Effect.gen(function* () {
   if (earlyQuitRequested) yield* Queue.offer(quit, "Quit")
   const updateConfiguration = yield* readUpdateConfiguration.pipe(Effect.option)
   let startupFailure: Effect.Effect<void> = Effect.void
-  const updates = Option.isNone(updateConfiguration) ? unavailableApplicationUpdate("SetupFailed", "Application update configuration is invalid.")
+  // Edge is a fork: its releases are published on GitHub, never on magnitude.dev. The inherited updater trusts Magnitude's
+  // publisher key and would replace Edge with the upstream app, so Edge has no in-app application updates.
+  const updates = edgeForkWithoutInAppUpdates ? unavailableApplicationUpdate("NotInThisBuild", "Edge updates come from its GitHub releases page.")
+    : Option.isNone(updateConfiguration) ? unavailableApplicationUpdate("SetupFailed", "Application update configuration is invalid.")
     : isolatedProfile && !updateConfiguration.value.acceptance ? unavailableApplicationUpdate("NotInThisBuild", "Application updates are available in the installed Magnitude app.")
     : !app.isPackaged ? unavailableApplicationUpdate("NotInThisBuild", "Application update recovery is unavailable in this build.")
     : macInstallationReadOnly ? unavailableApplicationUpdate("NotInThisBuild", "Application updates must be installed by the user who owns this Magnitude installation.")
