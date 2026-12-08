@@ -30,7 +30,8 @@ for (const directory of packages) {
   await cp(engine, resolve(original, "Contents/Resources/inference"), { recursive: true })
   // Brand the bundle: name, icon (Finder/Dock icon plus the in-app window icon). The executable keeps its internal name.
   const plist = resolve(original, "Contents/Info.plist")
-  await $`/usr/libexec/PlistBuddy -c ${`Set :CFBundleName Magnitude`} -c ${`Set :CFBundleDisplayName ${appName}`} ${plist}`
+  // Its own bundle identifier, so macOS never treats Edge and an installed Magnitude as one app.
+  await $`/usr/libexec/PlistBuddy -c ${`Set :CFBundleName ${appName}`} -c ${"Set :CFBundleIdentifier dev.edge.desktop"} -c ${`Set :CFBundleDisplayName ${appName}`} ${plist}`
   await cp(resolve(brand, "Edge.icns"), resolve(original, "Contents/Resources/electron.icns"))
   await cp(resolve(brand, "application-icon.png"), resolve(original, "Contents/Resources/application-icon.png"))
   const renamed = resolve(directory, `${appName}.app`)

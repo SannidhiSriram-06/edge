@@ -29,7 +29,7 @@ export function OtherApps({ origin, model, platform, remote = false, networkAcce
         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-slate-800 dark:text-blue-400"><PlugsIcon aria-hidden="true" className="size-4" /></span>
         <div className="min-w-0">
           <h3 className="text-sm font-medium">OpenAI-compatible API</h3>
-          <p className="mt-0.5 text-xs text-slate-500">{remote ? "Served by the computer running Magnitude. Apps and agents on this device can use it." : "Served on your computer. Any app or agent can use it."} <DocsLink path="/integrations/other-agents">Learn more</DocsLink></p>
+          <p className="mt-0.5 text-xs text-slate-500">{remote ? "Served by the computer running Edge. Apps and agents on this device can use it." : "Served on your computer. Any app or agent can use it."} <DocsLink path="/integrations/other-agents">Learn more</DocsLink></p>
         </div>
       </div>
       <div className="mt-3 pl-11">

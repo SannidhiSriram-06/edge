@@ -112,7 +112,7 @@ const program = Effect.scoped(Effect.gen(function* () {
       Effect.provide(nativeMacUpdateAdmission(addonPath)))
     macInstallationReadOnly = leaseStatus === "ReadOnly"
     if (macInstallationReadOnly) {
-      yield* Effect.logWarning("Running Magnitude from an installation owned by another user; in-place updates are disabled.")
+      yield* Effect.logWarning("Running Edge from an installation owned by another user; in-place updates are disabled.")
     }
   }
   const preferenceWrites = yield* Effect.makeSemaphore(1)
@@ -141,13 +141,13 @@ const program = Effect.scoped(Effect.gen(function* () {
   if (earlyQuitRequested) yield* Queue.offer(quit, "Quit")
   const updateConfiguration = yield* readUpdateConfiguration.pipe(Effect.option)
   let startupFailure: Effect.Effect<void> = Effect.void
-  // Edge is a fork: its releases are published on GitHub, never on magnitude.dev. The inherited updater trusts Magnitude's
+  // Edge is a fork: its releases are published on GitHub, never on magnitude.dev. The inherited updater trusts Edge's
   // publisher key and would replace Edge with the upstream app, so Edge has no in-app application updates.
   const updates = edgeForkWithoutInAppUpdates ? unavailableApplicationUpdate("NotInThisBuild", "Edge updates come from its GitHub releases page.")
     : Option.isNone(updateConfiguration) ? unavailableApplicationUpdate("SetupFailed", "Application update configuration is invalid.")
-    : isolatedProfile && !updateConfiguration.value.acceptance ? unavailableApplicationUpdate("NotInThisBuild", "Application updates are available in the installed Magnitude app.")
+    : isolatedProfile && !updateConfiguration.value.acceptance ? unavailableApplicationUpdate("NotInThisBuild", "Application updates are available in the installed Edge app.")
     : !app.isPackaged ? unavailableApplicationUpdate("NotInThisBuild", "Application update recovery is unavailable in this build.")
-    : macInstallationReadOnly ? unavailableApplicationUpdate("NotInThisBuild", "Application updates must be installed by the user who owns this Magnitude installation.")
+    : macInstallationReadOnly ? unavailableApplicationUpdate("NotInThisBuild", "Application updates must be installed by the user who owns this Edge installation.")
     : yield* Effect.gen(function* () {
       const privateFiles = (process.platform === "win32" ? windowsPrivateFilePermissions(addonPath) : unixPrivateFilePermissions).pipe(Layer.provideMerge(NodeContext.layer))
       if (process.platform === "win32") {
@@ -261,13 +261,13 @@ const program = Effect.scoped(Effect.gen(function* () {
       else result.setContextMenu(menu)
     }
     return { tray: result, syncTheme, setMenu }
-  }, catch: () => new NativeTrayFailed({ message: "Magnitude could not register its tray icon." }) }), value => Effect.sync(() => {
+  }, catch: () => new NativeTrayFailed({ message: "Edge could not register its tray icon." }) }), value => Effect.sync(() => {
     nativeTheme.removeListener("updated", value.syncTheme)
     value.tray.destroy()
   })).pipe(
     Effect.map(({ setMenu }) => ({ setMenu: (menu: TrayMenu) => Effect.try({
       try: () => setMenu(menu),
-      catch: () => new NativeTrayFailed({ message: "Magnitude could not update its tray menu." }),
+      catch: () => new NativeTrayFailed({ message: "Edge could not update its tray menu." }),
     }) })),
   ) })
   let window: BrowserWindow | undefined
@@ -345,9 +345,9 @@ const program = Effect.scoped(Effect.gen(function* () {
   }
   const harnessEnvironment = yield* resolveHarnessEnvironment().pipe(Effect.provide(guardedCommandLayer(join(dirname(addonPath), "magnitude-command"))), Effect.forkScoped)
   const loginStartupObservation = Stream.repeatEffectWithSchedule(loginStartup.read.pipe(
-    Effect.map(state => state._tag === "Unavailable" ? { ...state, message: isolatedProfile || !app.isPackaged ? "Launch at login isn’t available in this development or test build. Install Magnitude to enable it." : "Launch at login needs attention. Check Magnitude in your system startup settings." } : state),
+    Effect.map(state => state._tag === "Unavailable" ? { ...state, message: isolatedProfile || !app.isPackaged ? "Launch at login isn’t available in this development or test build. Install Edge to enable it." : "Launch at login needs attention. Check Edge in your system startup settings." } : state),
     Effect.tapError(Effect.logError),
-    Effect.catchAll(() => Effect.succeed({ _tag: "Unavailable" as const, message: "Couldn’t check launch at login. Check Magnitude in your system startup settings." }))), Schedule.spaced("2 seconds"))
+    Effect.catchAll(() => Effect.succeed({ _tag: "Unavailable" as const, message: "Couldn’t check launch at login. Check Edge in your system startup settings." }))), Schedule.spaced("2 seconds"))
   /** Requests from any client, relayed by ACN; replies precede restarts and quits. */
   const ownerAgent: OwnerAgent = {
     state: Stream.zipLatest(updates.changes, loginStartupObservation.pipe(Stream.changesWith((a, b) => a._tag === b._tag))).pipe(Stream.map(([update, login]) => ({
@@ -421,7 +421,7 @@ const program = Effect.scoped(Effect.gen(function* () {
     Retry: () => service.retry.pipe(Effect.as({})),
     ResolveQuitFailure: ({ decision }) => Ref.getAndSet(pendingQuitDecision, Option.none()).pipe(
       Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: pending => Deferred.succeed(pending, decision) })), Effect.as({})),
-    RevealPath: ({ path }) => Effect.try({ try: () => shell.showItemInFolder(path), catch: () => new HostError({ message: "Magnitude couldn’t show this in the file manager." }) }).pipe(Effect.as({})),
+    RevealPath: ({ path }) => Effect.try({ try: () => shell.showItemInFolder(path), catch: () => new HostError({ message: "Edge couldn’t show this in the file manager." }) }).pipe(Effect.as({})),
     ChooseOpenPath: chooseOpenPath(options => dialog.showOpenDialog(window!, options)),
   })
   yield* RpcServer.layer(InferenceHostRpcs).pipe(Layer.provide(handlers), Layer.provide(makeElectronRpcServerLayer(ipcMain)), Layer.build)
@@ -474,7 +474,7 @@ const program = Effect.scoped(Effect.gen(function* () {
       const current = yield* Ref.get(state)
       if (exiting || current?._tag === "Stopping" || current?._tag === "Stopped") return
       const retry = yield* rendererRecovery.crashed
-      if (!retry) yield* Ref.set(model, unavailableModel("Window unavailable · Open Magnitude to retry"))
+      if (!retry) yield* Ref.set(model, unavailableModel("Window unavailable · Open Edge to retry"))
       yield* refreshTray
       if (retry) yield* loadRenderer(value)
     })))
@@ -488,7 +488,7 @@ const program = Effect.scoped(Effect.gen(function* () {
         }))
         if (!isCurrentWindow()) return
         yield* rendererRecovery.loadFailed
-        yield* Ref.set(model, unavailableModel("Window unavailable · Open Magnitude to retry"))
+        yield* Ref.set(model, unavailableModel("Window unavailable · Open Edge to retry"))
         yield* refreshTray
       }))
     })
@@ -542,7 +542,7 @@ const program = Effect.scoped(Effect.gen(function* () {
   const installCli: Effect.Effect<void, Effect.Effect.Error<NonNullable<typeof cliLink>["install"]>> = cliLink?.install ?? Effect.void
   const cliResult = <A, E>(operation: Effect.Effect<A, E>) => operation.pipe(
     Effect.tapError(Effect.logError),
-    Effect.catchAll(() => showNotice({ title: "Couldn’t install the command-line tool", description: "Magnitude couldn’t register its terminal command. Check that your application is installed in a writable location." })),
+    Effect.catchAll(() => showNotice({ title: "Couldn’t install the command-line tool", description: "Edge couldn’t register its terminal command. Check that your application is installed in a writable location." })),
   )
   Menu.setApplicationMenu(Menu.buildFromTemplate(buildApplicationMenu(process.platform, {
     open: page => run(show(page)), quit: requestQuit,
@@ -584,7 +584,7 @@ const program = Effect.scoped(Effect.gen(function* () {
   }
 })).pipe(Effect.provide(nativeHostLayer(addonPath)), Effect.provideService(ProcessGroupController, ProcessGroupControllerLive))
 Effect.runPromiseExit(program.pipe(
-  Effect.tapErrorCause(cause => Effect.logFatal("Magnitude stopped unexpectedly", cause)),
+  Effect.tapErrorCause(cause => Effect.logFatal("Edge stopped unexpectedly", cause)),
   Effect.provide(desktopLogLayer(dataDir)),
 )).then(Exit.match({
   onSuccess: intent => {
@@ -611,7 +611,7 @@ Effect.runPromiseExit(program.pipe(
       void Effect.runPromiseExit(install).then(result => {
         if (Exit.isFailure(result)) {
           console.error(Cause.pretty(result.cause))
-          if (reopenAfterUpdate) dialog.showErrorBox("Magnitude could not install the update", "The update remains pending. Open Magnitude and try again.")
+          if (reopenAfterUpdate) dialog.showErrorBox("Edge could not install the update", "The update remains pending. Open Edge and try again.")
         }
         app.quit()
       })
@@ -625,7 +625,7 @@ Effect.runPromiseExit(program.pipe(
     if (!canPresentErrors) { exiting = true; app.exit(1); return }
     const detail = startupFailureDetail(cause, process.platform === "darwin" && app.isPackaged && runsFromDiskImage(app.getPath("exe")))
     void app.whenReady().then(() => {
-      if (!background && !systemShutdownRequested) dialog.showErrorBox("Magnitude couldn’t continue", detail)
+      if (!background && !systemShutdownRequested) dialog.showErrorBox("Edge couldn’t continue", detail)
       exiting = true
       app.exit(1)
     })

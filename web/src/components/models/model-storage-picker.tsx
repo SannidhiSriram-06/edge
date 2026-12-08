@@ -86,7 +86,7 @@ export function ModelStorageInline({ freeDiskBytes }: { freeDiskBytes: number | 
 
   return <div className="relative inline-flex max-w-full flex-col items-start">
     <FolderPicker open={choosing} onOpenChange={setChoosing} initialPath={Option.some(current.path)}
-      title="Choose a folder for downloaded models" description="Folders on the computer running Magnitude." confirmLabel="Use this folder"
+      title="Choose a folder for downloaded models" description="Folders on the computer running Edge." confirmLabel="Use this folder"
       onChoose={path => applyPath(Option.some(path))} />
     <button ref={trigger} type="button" disabled={busy} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(value => !value)}
       title={`Download location: ${current.path}`}

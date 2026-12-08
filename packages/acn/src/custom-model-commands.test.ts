@@ -64,8 +64,8 @@ const bound = { _tag: "Bound", method: { _tag: "DFlash" }, memoryBytes: 900 }
 const nativeCandidate = (overrides: Record<string, unknown> = {}) => Schema.decodeUnknownSync(NativeDrafterCandidate)({
   category: "CuratedDrafter",
   reference: drafterReference,
-  name: "Magnitude DFlash for Model",
-  label: "Magnitude DFlash",
+  name: "Edge DFlash for Model",
+  label: "Edge DFlash",
   lineage: "Lineage",
   method: { _tag: "DFlash" },
   onThisComputer: false,
@@ -401,7 +401,7 @@ describe("finding models", () => {
     expect(serviceResult._tag === "Left" && serviceResult.left).toMatchObject({
       _tag: "ModelSourceUnavailable",
       reason: "ServiceUnreachable",
-      message: "Magnitude couldn't reach its inference service. Try again in a moment.",
+      message: "Edge couldn't reach its inference service. Try again in a moment.",
     })
   })
 
@@ -502,7 +502,7 @@ describe("finding models", () => {
     expect(rejected._tag === "Left" && rejected.left).toMatchObject({
       _tag: "ModelSourceUnavailable",
       reason: "Unreadable",
-      message: "Magnitude couldn't read this file. It may be incomplete, damaged, or use a format Magnitude doesn't support yet.",
+      message: "Edge couldn't read this file. It may be incomplete, damaged, or use a format Edge doesn't support yet.",
       retryable: false,
     })
 
@@ -584,7 +584,7 @@ describe("finding models", () => {
     })
   })
 
-  it("says a repository without GGUF files has none Magnitude can use", async () => {
+  it("says a repository without GGUF files has none Edge can use", async () => {
     const { run } = harness({
       inspectFailure: {
         _tag: "GeneratedClientRemoteError",
@@ -592,7 +592,7 @@ describe("finding models", () => {
         body: {
           error: {
             code: "hugging_face_repository_without_gguf",
-            message: "This repository has no GGUF files Magnitude can use.",
+            message: "This repository has no GGUF files Edge can use.",
           },
         },
       },
@@ -601,7 +601,7 @@ describe("finding models", () => {
     expect(result._tag === "Left" && result.left).toMatchObject({
       _tag: "ModelSourceUnavailable",
       reason: "Unavailable",
-      message: "This repository has no GGUF files Magnitude can use.",
+      message: "This repository has no GGUF files Edge can use.",
       retryable: false,
     })
   })
@@ -622,7 +622,7 @@ describe("finding models", () => {
       ],
     })
     const result = await run((commands) => commands.listDrafterCandidates({ _tag: "Model", modelId: foundId }, Option.some("z-lab/d:dflash.gguf")).pipe(Effect.map(({ candidates }) => candidates)))
-    expect(result.map(({ label }) => label)).toEqual(["Large", "Small", "Magnitude DFlash", "Built in"])
+    expect(result.map(({ label }) => label)).toEqual(["Large", "Small", "Edge DFlash", "Built in"])
     expect(recorded.drafterRequests[0]).toMatchObject({ _tag: "Model", modelId: foundId, other: Option.some("z-lab/d:dflash.gguf") })
   })
 })
@@ -683,7 +683,7 @@ describe("a drafter entered by hand that is a listed candidate's file", () => {
 
   it("attaches the listed curated drafter when its file is chosen by its Hugging Face path", async () => {
     const recommendedDrafter = {
-      category: "CuratedDrafter", reference: drafterReference, name: "Magnitude DFlash for Model", label: "Magnitude DFlash",
+      category: "CuratedDrafter", reference: drafterReference, name: "Edge DFlash for Model", label: "Edge DFlash",
       lineage: "Lineage", method: { _tag: "DFlash" }, onThisComputer: true, sizeBytes: 900, verdict: bound, automatic: true,
     }
     const recommended = harness({
@@ -1057,7 +1057,7 @@ describe("drafter changes", () => {
   it("keeps Auto, and picking the recommended drafter, saved as Auto; another drafter is pinned without its method", async () => {
     const other = { _tag: "Local", path: "/drafters/dspark.gguf" } as const
     const recommendedDrafter = {
-      category: "CuratedDrafter", reference: drafterReference, name: "Magnitude DFlash for Model", label: "Magnitude DFlash",
+      category: "CuratedDrafter", reference: drafterReference, name: "Edge DFlash for Model", label: "Edge DFlash",
       lineage: "Lineage", method: { _tag: "DFlash" }, onThisComputer: true, sizeBytes: 900, verdict: bound, automatic: true,
     }
     const { run } = harness({
@@ -1166,7 +1166,7 @@ describe("removal by origin", () => {
     expect(config.hidden).toEqual([foundId])
   })
 
-  it("removes only Magnitude's copy of an added model also found in llama.cpp, and never hides it", async () => {
+  it("removes only Edge's copy of an added model also found in llama.cpp, and never hides it", async () => {
     const { run, recorded } = harness({
       customModels: [nativeCustomModel({
         modelId: addedId,
@@ -1221,11 +1221,11 @@ describe("removal by origin", () => {
       removeFilesFailure: {
         _tag: "GeneratedClientRemoteError",
         status: 409,
-        body: { error: { code: "model_removal_busy", message: "Magnitude is still loading or stopping a model.", retryable: true } },
+        body: { error: { code: "model_removal_busy", message: "Edge is still loading or stopping a model.", retryable: true } },
       },
     })
     const refused = await run((commands) => commands.remove(addedId).pipe(Effect.flip))
-    expect(refused).toMatchObject({ message: "Magnitude is still loading or stopping a model.", retryable: true })
+    expect(refused).toMatchObject({ message: "Edge is still loading or stopping a model.", retryable: true })
   })
 
   it("refuses to hide a model added from Hugging Face, and hides a found one", async () => {
@@ -1238,7 +1238,7 @@ describe("removal by origin", () => {
     }))
     expect(result.added).toMatchObject({
       code: "managed_model_not_hideable",
-      message: `${addedId} was added to Magnitude, so it can't be hidden. Remove it with \`magnitude models rm ${addedId}\` instead.`,
+      message: `${addedId} was added to Edge, so it can't be hidden. Remove it with \`magnitude models rm ${addedId}\` instead.`,
     })
     expect(result.hidden).toEqual([foundId])
   })
@@ -1409,7 +1409,7 @@ describe("drafter and download recovery", () => {
       })],
     })
     const result = await run((commands) => commands.listDrafterCandidates({ _tag: "Model", modelId: addedId }, Option.none()).pipe(Effect.map(({ candidates }) => candidates)))
-    expect(result.map(({ label }) => label)).toEqual(["Magnitude DFlash"])
+    expect(result.map(({ label }) => label)).toEqual(["Edge DFlash"])
     expect(recorded.drafterRequests.at(-1)).toMatchObject({
       _tag: "Candidate",
       candidate: { source: { _tag: "HuggingFace", repository: "owner/model-GGUF", commit: "c0ffee" }, target: ["model-Q4_K_M.gguf"] },
@@ -1676,7 +1676,7 @@ describe("Explore models found elsewhere", () => {
   const owned = HuggingFaceFormModelIdSchema.make("hf:unsloth/Qwen3.6-27B-GGUF/Qwen3.6-27B-UD-Q4_K_XL.gguf")
   const cachePath = "/nonexistent-home/.cache/huggingface/hub/models--o--r/snapshots/c/m.gguf"
 
-  it("hides an Explore model found externally by its canonical ID, refuses one Magnitude owns, and unhides by alias", async () => {
+  it("hides an Explore model found externally by its canonical ID, refuses one Edge owns, and unhides by alias", async () => {
     const alias = "qwen3.6-35b-a3b:gguf:q4"
     const { run } = harness({
       exploreRows: [

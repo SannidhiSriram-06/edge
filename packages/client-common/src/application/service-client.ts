@@ -12,7 +12,7 @@ const settled = (service: Settled): Effect.Effect<void, ServiceStartFailed> => {
     case "Failed":
     case "CleanupFailed": return Effect.fail(new ServiceStartFailed({ message: service.message }))
     case "Stopping":
-    case "Stopped": return Effect.fail(new ServiceStartFailed({ message: "Magnitude stopped its service." }))
+    case "Stopped": return Effect.fail(new ServiceStartFailed({ message: "Edge stopped its service." }))
   }
 }
 
@@ -28,7 +28,7 @@ const ownerStarter = (application: HostShell["application"]): MagnitudeServiceSt
     Stream.runHead,
     Effect.mapError((error) => new ServiceStartFailed({ message: error.message })),
     Effect.flatMap(Option.match({
-      onNone: () => Effect.fail(new ServiceStartFailed({ message: "Magnitude stopped reporting its service." })),
+      onNone: () => Effect.fail(new ServiceStartFailed({ message: "Edge stopped reporting its service." })),
       onSome: settled,
     })),
     Stream.fromEffect,

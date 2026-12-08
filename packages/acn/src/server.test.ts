@@ -51,7 +51,7 @@ describe("ACN startup failure presentation", () => {
   it("bounds multiline messages and keeps defects in diagnostics", () => {
     expect(acnStartupFailureDetail(Cause.fail(new Error("Engine unavailable\nprivate diagnostic stack")))).toBe("Engine unavailable")
     expect(acnStartupFailureDetail(Cause.fail(new Error("x".repeat(2000))))).toHaveLength(500)
-    expect(acnStartupFailureDetail(Cause.die(new Error("private defect")))).toBe("Magnitude service could not start. See diagnostics for details.")
+    expect(acnStartupFailureDetail(Cause.die(new Error("private defect")))).toBe("Edge service could not start. See diagnostics for details.")
   })
 })
 

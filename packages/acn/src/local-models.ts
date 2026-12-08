@@ -100,7 +100,7 @@ const failure = (code: string, message: string, retryable = false): ModelFailure
 
 const unavailableAssessment = failure(
   "model_assessment_failed",
-  "Magnitude could not assess this model on this computer.",
+  "Edge could not assess this model on this computer.",
   true,
 )
 

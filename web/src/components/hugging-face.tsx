@@ -18,7 +18,7 @@ import { SkeletonLine } from "./page-skeletons"
 import type { CandidateNotice } from "./candidate-errors"
 
 const failureNotice = (cause: Cause.Cause<unknown>, title: string): NoticeContent => Option.match(Cause.failureOption(cause), {
-  onSome: error => ({ title, description: error instanceof HuggingFaceSignInFailed ? error.message : "Couldn’t reach the Magnitude service. Try again." }),
+  onSome: error => ({ title, description: error instanceof HuggingFaceSignInFailed ? error.message : "Couldn’t reach the Edge service. Try again." }),
   onNone: () => ({ title, description: "Try again." }),
 })
 

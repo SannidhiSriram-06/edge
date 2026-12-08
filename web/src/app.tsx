@@ -92,7 +92,7 @@ const moveModelsCommand = (platform: string, from: string, to: string) => platfo
   ? `robocopy "${from}" "${to}" /E /MOVE`
   : `mv "${from}/"* "${to}/"`
 
-/** The computer Magnitude runs on: its photo, name, memory and free disk. */
+/** The computer Edge runs on: its photo, name, memory and free disk. */
 function ThisMachine() {
   const hardware = useLocalInferenceHardware()
   const gpuPicker = useMachineGpuPicker(Result.isSuccess(hardware) ? hardware.value : null)
@@ -149,7 +149,7 @@ function ModelsPage({ observation }: { observation: ServiceObservation }) {
     {ready && Result.isSuccess(hardware) ? <MachineStrip machine={machineView(hardware.value)} formFactor={hardware.value.identity.formFactor} /> : <div className="mb-5" />}
     <div>
       {ready ? <ModelsScreen onExplore={explore} empty={<NoModelsYet memory={memory} />} />
-        : Result.isFailure(observation.service) ? <ErrorNotice title="Magnitude needs your attention" description="The inference service is unavailable." />
+        : Result.isFailure(observation.service) ? <ErrorNotice title="Edge needs your attention" description="The inference service is unavailable." />
         : <ModelsSkeleton startingService />}
     </div>
   </>
@@ -196,9 +196,9 @@ function DesktopHarnessConnections({ canConnect, models, defaultModel, platform,
   const error = !busy && firstFailure([connecting, disconnecting])
   return <>
     {error && Result.isFailure(error) && <ErrorNotice title={Result.isFailure(disconnecting) ? "Couldn’t disconnect this agent" : "Couldn’t connect this agent"} description="Check the agent’s configuration before trying again. Some changes may not have completed." />}
-    {Result.isFailure(rows) ? <ErrorNotice title="Couldn’t check your connections" description="Connection status is unavailable. Magnitude will check again automatically." />
+    {Result.isFailure(rows) ? <ErrorNotice title="Couldn’t check your connections" description="Connection status is unavailable. Edge will check again automatically." />
       : !Result.isSuccess(rows) ? <ConnectionsSkeleton />
-      : rows.value._tag === "Unavailable" ? <ErrorNotice title="Couldn’t check your connections" description="Magnitude can’t read the saved connection information. Check that its configuration is accessible." />
+      : rows.value._tag === "Unavailable" ? <ErrorNotice title="Couldn’t check your connections" description="Edge can’t read the saved connection information. Check that its configuration is accessible." />
       : <HarnessConnections connections={rows.value.connections} busy={busy} canConnect={canConnect} models={models} defaultModel={defaultModel} platform={platform}
           onConnect={harness => connect({ harness, model: selectedModel, installSkill: true })} onDisconnect={harness => disconnect({ harness })} />}
   </>
@@ -229,9 +229,9 @@ function LaunchAtLoginRow() {
   const current = Result.isSuccess(state) ? state.value : null
   const enabled = current?._tag === "Enabled" || current?._tag === "RequiresApproval"
   const hint = current?._tag === "Unavailable" ? current.message
-    : current?._tag === "RequiresApproval" ? "Allow Magnitude in your system login settings to finish enabling startup."
+    : current?._tag === "RequiresApproval" ? "Allow Edge in your system login settings to finish enabling startup."
     : "Starts in the background with its tray icon."
-  const alert = !change.waiting && Result.isFailure(change) ? <ErrorNotice title="Couldn’t update launch at login" description="Check Magnitude’s status in your system startup settings." /> : Result.isFailure(state) ? <ErrorNotice title="Couldn’t check launch at login" description="Magnitude can’t confirm whether it will open when you sign in." /> : undefined
+  const alert = !change.waiting && Result.isFailure(change) ? <ErrorNotice title="Couldn’t update launch at login" description="Check Edge’s status in your system startup settings." /> : Result.isFailure(state) ? <ErrorNotice title="Couldn’t check launch at login" description="Edge can’t confirm whether it will open when you sign in." /> : undefined
   return <SettingsRow label="Launch at login" hint={Result.isInitial(state) ? <SkeletonLine className="h-4 text-xs" width="160px" /> : hint} alert={alert}
     control={current && <Switch aria-label="Launch at login" checked={enabled} disabled={current._tag === "Unavailable" || change.waiting} onCheckedChange={checked => set(checked)} />} />
 }
@@ -256,9 +256,9 @@ function ModelStorageRow() {
   const switchedLive = current !== null && current.path === current.active && previousPath !== null && previousPath !== current.active
   return <>
     <FolderPicker open={choosing} onOpenChange={setChoosing} initialPath={current ? Option.some(current.path) : Option.none()}
-      title="Choose a folder for downloaded models" description="Folders on the computer running Magnitude." confirmLabel="Use this folder"
+      title="Choose a folder for downloaded models" description="Folders on the computer running Edge." confirmLabel="Use this folder"
       onChoose={path => applyPath(Option.some(path))} />
-    <SettingsRow label="Model storage" alert={!busy && failure ? <ErrorNotice title="The model folder wasn’t saved" description={Option.getOrElse(refusal, () => "Check that the folder is available and writable, then try again.")} /> : Result.isFailure(settings) ? <ErrorNotice title="Couldn’t read the model folder setting" description="The folder used by the running service has not been changed." /> : current && Option.isSome(current.warning) ? <ErrorNotice severity="warning" title="The saved model folder can’t be used" description="Magnitude is using the default folder instead. Choose a folder the Magnitude service can write to." /> : undefined}
+    <SettingsRow label="Model storage" alert={!busy && failure ? <ErrorNotice title="The model folder wasn’t saved" description={Option.getOrElse(refusal, () => "Check that the folder is available and writable, then try again.")} /> : Result.isFailure(settings) ? <ErrorNotice title="Couldn’t read the model folder setting" description="The folder used by the running service has not been changed." /> : current && Option.isSome(current.warning) ? <ErrorNotice severity="warning" title="The saved model folder can’t be used" description="Edge is using the default folder instead. Choose a folder the Edge service can write to." /> : undefined}
       hint={current ? <span className="block truncate" title={current.path}>Current path is <span className="text-slate-700 dark:text-slate-300" data-testid="model-storage-path">{current.path}</span>{current.source === "Default" && " (default)"}</span>  : Result.isInitial(settings) ? <SkeletonLine className="h-4 text-xs" width="220px" /> : undefined}
       control={<>
         {(current?.source === "Configured" || (current && Option.isSome(current.warning))) && <Button size="sm" variant="ghost" disabled={busy} onClick={() => applyPath(Option.none())}>Use default</Button>}
@@ -280,7 +280,7 @@ function useRestartPending() {
   const storageValue = Result.isSuccess(storage) ? storage.value : null
   return { storageValue, storagePending: storageValue !== null && storageValue.path !== storageValue.active, network: Result.isSuccess(network) && network.value.pending ? Option.some(network.value) : Option.none() }
 }
-/** Restarts Magnitude where its owner can, telling remote viewers first that they will be disconnected. */
+/** Restarts Edge where its owner can, telling remote viewers first that they will be disconnected. */
 function RestartRequired({ storage, network }: { storage: Option.Option<ModelStorageSettings>; network: Option.Option<NetworkAccessSettings> }) {
   const client = useAgentClient()
   const platform = useServerPlatform()
@@ -295,7 +295,7 @@ function RestartRequired({ storage, network }: { storage: Option.Option<ModelSto
       onRestart={() => disconnect.warn("Restart", () => restartApplication({}))}>
       {Option.isSome(storage) && <details className="mt-2 text-xs text-slate-600 dark:text-slate-400">
         <summary className="w-fit cursor-pointer rounded py-0.5 hover:underline focus-visible:outline-2 focus-visible:outline-blue-500">Moving existing models</summary>
-        <p className="my-2">Existing downloads stay in the previous folder. To move them, quit Magnitude, run this command, then open Magnitude again.</p>
+        <p className="my-2">Existing downloads stay in the previous folder. To move them, quit Edge, run this command, then open Edge again.</p>
         <CopyCommand command={moveModelsCommand(platform, storage.value.active, storage.value.path)} label="Copy move command" />
       </details>}
     </RestartNotice>
@@ -327,7 +327,7 @@ function NetworkAccessRows() {
   const reachable = current ? Option.getOrUndefined(reachableAt(current)) : undefined
   return <>
     {disconnect.dialog}
-    <SettingsRow label="Network access" hint={current ? <>{managed ? "Set by the container: it accepts connections on every interface with an API key. MAGNITUDE_NETWORK_KEY sets the key and MAGNITUDE_ALLOWED_HOSTS adds host names. " : "Let other devices on your network use Magnitude for inference. "}<a href={managed ? "https://docs.magnitude.dev/installation/docker" : "https://docs.magnitude.dev/api/network-access"} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-medium text-slate-700 hover:underline dark:text-slate-300">{managed ? "Docker guide" : "Network access guide"}<ArrowUpRightIcon aria-hidden="true" className="size-3" /></a></> : Result.isInitial(settings) ? <SkeletonLine className="h-4 text-xs" width="240px" /> : undefined}
+    <SettingsRow label="Network access" hint={current ? <>{managed ? "Set by the container: it accepts connections on every interface with an API key. MAGNITUDE_NETWORK_KEY sets the key and MAGNITUDE_ALLOWED_HOSTS adds host names. " : "Let other devices on your network use Edge for inference. "}<a href={managed ? "https://docs.magnitude.dev/installation/docker" : "https://docs.magnitude.dev/api/network-access"} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-medium text-slate-700 hover:underline dark:text-slate-300">{managed ? "Docker guide" : "Network access guide"}<ArrowUpRightIcon aria-hidden="true" className="size-3" /></a></> : Result.isInitial(settings) ? <SkeletonLine className="h-4 text-xs" width="240px" /> : undefined}
       alert={!busy && failure ? <ErrorNotice title="Network settings weren’t saved" description="Your previous saved settings are still in use." /> : Result.isFailure(settings) ? <ErrorNotice title="Couldn’t read network settings" description="The running service’s network settings have not been changed." /> : current && Option.isSome(current.warning) ? <ErrorNotice severity="warning" title="The saved network address is invalid" description="All interfaces are selected. Choose an address below to save a valid setting." /> : undefined}
       control={current && <Switch aria-label="Network access" checked={current.enabled} disabled={busy} onCheckedChange={checked => checked ? update({ enabled: Option.some(true) }) : disconnect.warn("TurnOffNetworkAccess", () => update({ enabled: Option.some(false) }))} />}>
       {current?.pending && !managed && <div className="mt-2"><RestartRequired storage={Option.none()} network={Option.some(current)} /></div>}
@@ -388,10 +388,10 @@ function AboutRow() {
   const pinned = pinnedVersionOf(snapshot)
   const version = runningVersion
     ? Option.match(pinned, {
-      onNone: () => `Magnitude ${runningVersion}`,
-      onSome: value => value === runningVersion ? `Magnitude ${runningVersion} · Pinned` : `Magnitude ${runningVersion} · Pinned to ${value}`,
+      onNone: () => `Edge ${runningVersion}`,
+      onSome: value => value === runningVersion ? `Edge ${runningVersion} · Pinned` : `Edge ${runningVersion} · Pinned to ${value}`,
     })
-    : Result.isFailure(health) ? "Magnitude" : <SkeletonLine className="h-5 text-sm" width="120px" />
+    : Result.isFailure(health) ? "Edge" : <SkeletonLine className="h-5 text-sm" width="120px" />
   const current: UpdateTransfer | undefined = snapshot?.transfer
   const message = !current ? Result.isFailure(observation) ? "Update status unavailable." : "Reading update status…"
     : current._tag === "Idle" ? Option.match(pinned, {
@@ -408,7 +408,7 @@ function AboutRow() {
     : current._tag === "Staging" ? `Preparing version ${current.version}…`
     : current._tag === "Ready" ? `Version ${current.version} is ready. Restarting stops the running model and service.`
     : current._tag === "ImageAvailable" ? `Version ${current.version} is available. Pull the new image and recreate the container.`
-    : current._tag === "Closed" ? "Magnitude is quitting…" : current._tag === "Unavailable" ? "Updates aren’t available right now." : undefined
+    : current._tag === "Closed" ? "Edge is quitting…" : current._tag === "Unavailable" ? "Updates aren’t available right now." : undefined
   const actionFailure = firstFailure([checking, downloading, restarting, discarding])
   const checkFailed = snapshot?.check._tag === "Failed"
   const installable = current?._tag === "Ready" || current?._tag === "InstallationFailed"
@@ -499,8 +499,8 @@ function VersionRow() {
     <ConfirmDialog
       open={confirmTarget !== null}
       onOpenChange={open => { if (!open) setSelectedTarget(null) }}
-      title={confirmTarget ? (isRevert ? `Revert to Magnitude ${confirmTarget}?` : `Switch to Magnitude ${confirmTarget}?`) : ""}
-      description={confirmTarget ? `Magnitude will download ${confirmTarget}, pin to it, and pause automatic updates.` : undefined}
+      title={confirmTarget ? (isRevert ? `Revert to Edge ${confirmTarget}?` : `Switch to Edge ${confirmTarget}?`) : ""}
+      description={confirmTarget ? `Edge will download ${confirmTarget}, pin to it, and pause automatic updates.` : undefined}
       confirmLabel={confirmTarget ? `Install ${confirmTarget}` : "Install"}
       onConfirm={() => {
         if (!confirmTarget) return
@@ -518,7 +518,7 @@ function VersionRow() {
           </Button>
         )}
         <Select items={choices} value={currentValue} onValueChange={onSelect} disabled={disabled}>
-          <SelectTrigger aria-label="Magnitude release" className="w-44 text-[13px]"><SelectValue /></SelectTrigger>
+          <SelectTrigger aria-label="Edge release" className="w-44 text-[13px]"><SelectValue /></SelectTrigger>
           <SelectContent>{choices.map(choice => <SelectItem key={choice.value} value={choice.value}>{choice.label}</SelectItem>)}</SelectContent>
         </Select>
       </div>}>
@@ -536,8 +536,8 @@ function SignOutRow() {
   const action = useMemo(() => Atom.fn((_: void) => signOut(origin)), [origin])
   const run = useAtomSet(action)
   const signingOut = useAtomValue(action)
-  return <SettingsRow label="Signed in from another device" hint={`This browser controls Magnitude at ${new URL(origin).host}.`}
-    alert={Result.isFailure(signingOut) && !signingOut.waiting ? <ErrorNotice title="Couldn’t sign out" description="Check that this device can still reach Magnitude, then try again." /> : undefined}
+  return <SettingsRow label="Signed in from another device" hint={`This browser controls Edge at ${new URL(origin).host}.`}
+    alert={Result.isFailure(signingOut) && !signingOut.waiting ? <ErrorNotice title="Couldn’t sign out" description="Check that this device can still reach Edge, then try again." /> : undefined}
     control={<Button size="sm" variant="outline" disabled={signingOut.waiting} onClick={() => run()}>Sign out</Button>} />
 }
 type SettingsTab = "general" | "chat" | "storage" | "network" | "usage" | "about"
@@ -638,16 +638,16 @@ export function App() {
       : service?._tag === "Reconnecting" ? <ReconnectingToMagnitude />
       : service?._tag === "Failed" || service?._tag === "CleanupFailed" ? <MagnitudeCouldNotStart service={service} canRetry={observation.canRetry} onOpenStatus={() => navigate("settings")} />
       : main === "chat" ? <ChatPage observation={observation} />
-      : main === "connections" ? <><PageEyebrow number="02">Connections</PageEyebrow><h1 className={`${pageLayout.pageTitle} mt-12`}>Connections</h1><p className={`${pageLayout.pageSubtitle} mb-12`}>Point your coding agents at Magnitude.</p><Connections serviceReady={service?._tag === "Ready"} selectedModel={Option.none()} /></>
+      : main === "connections" ? <><PageEyebrow number="02">Connections</PageEyebrow><h1 className={`${pageLayout.pageTitle} mt-12`}>Connections</h1><p className={`${pageLayout.pageSubtitle} mb-12`}>Point your coding agents at Edge.</p><Connections serviceReady={service?._tag === "Ready"} selectedModel={Option.none()} /></>
       : <ModelsPage key={visit} observation={observation} />}
     </AppShell>
     {page !== main && <SettingsModal key={page} observation={observation} initial={settingsTabFor(page)} onClose={() => navigate(main)} />}
   </SidebarUpdateProvider></>
 }
-/** Shown while a browser's own retries run after its connection drops, as it does when Magnitude restarts. */
+/** Shown while a browser's own retries run after its connection drops, as it does when Edge restarts. */
 function ReconnectingToMagnitude() {
-  return <ErrorNotice className="mt-8" severity="info" title="Reconnecting to Magnitude…"
-    description="The connection to the Magnitude service was interrupted, as it is when Magnitude restarts." />
+  return <ErrorNotice className="mt-8" severity="info" title="Reconnecting to Edge…"
+    description="The connection to the Edge service was interrupted, as it is when Edge restarts." />
 }
 /**
  * In place of the page when the desktop's service failed to start: every request would fail the same way, so one
@@ -663,8 +663,8 @@ function MagnitudeCouldNotStart({ service, canRetry, onOpenStatus }: {
   const retrying = useAtomValue(session.retryService)
   const reason = service.message.split("\n").map(line => line.trim()).find(line => line !== "") ?? ""
   return <ErrorNotice className="mt-8"
-    title={service._tag === "CleanupFailed" ? "Magnitude couldn’t confirm its service stopped" : "Magnitude’s service couldn’t start"}
-    description={service._tag === "CleanupFailed" ? "Some background work may still be running. Quit Magnitude to retry cleanup." : reason.length > 240 ? `${reason.slice(0, 240)}…` : reason || undefined}
+    title={service._tag === "CleanupFailed" ? "Edge couldn’t confirm its service stopped" : "Edge’s service couldn’t start"}
+    description={service._tag === "CleanupFailed" ? "Some background work may still be running. Quit Edge to retry cleanup." : reason.length > 240 ? `${reason.slice(0, 240)}…` : reason || undefined}
     actions={<>
       {service._tag === "Failed" && canRetry && <NoticeAction disabled={retrying.waiting} onClick={() => retry()}>{retrying.waiting ? "Retrying…" : "Retry"}</NoticeAction>}
       <NoticeAction onClick={onOpenStatus}>See status</NoticeAction>
@@ -676,8 +676,8 @@ function CannotReachMagnitude() {
   const reconnectAction = useMemo(() => Atom.fn((_: void) => attempt), [attempt])
   const reconnect = useAtomSet(reconnectAction)
   const reconnecting = useAtomValue(reconnectAction)
-  return <ErrorNotice className="mt-8" title="Can’t reach Magnitude"
-    description="This page can’t connect to the Magnitude service and keeps trying. Check that Magnitude is running on that computer and that this device can reach it."
+  return <ErrorNotice className="mt-8" title="Can’t reach Edge"
+    description="This page can’t connect to the Edge service and keeps trying. Check that Edge is running on that computer and that this device can reach it."
     actions={<NoticeAction disabled={reconnecting.waiting} onClick={() => reconnect()}>Reconnect</NoticeAction>} />
 }
 /** Electron main couldn't confirm background work stopped while quitting; the user decides what happens next. */
@@ -689,11 +689,11 @@ function QuitFailureDialog() {
   return <AlertDialog open={open} onOpenChange={next => { if (!next && open) resolve("KeepOpen") }}>
     <AlertDialogContent>
       <AlertDialogHeader>
-        <AlertDialogTitle>Magnitude could not finish quitting</AlertDialogTitle>
-        <AlertDialogDescription>Background processes could not be confirmed stopped. Retry Quit tries to stop background work again. Force Quit closes Magnitude even though some background processes may still be running.</AlertDialogDescription>
+        <AlertDialogTitle>Edge could not finish quitting</AlertDialogTitle>
+        <AlertDialogDescription>Background processes could not be confirmed stopped. Retry Quit tries to stop background work again. Force Quit closes Edge even though some background processes may still be running.</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
-        <AlertDialogCancel disabled={resolving.waiting} onClick={() => resolve("KeepOpen")}>Keep Magnitude Open</AlertDialogCancel>
+        <AlertDialogCancel disabled={resolving.waiting} onClick={() => resolve("KeepOpen")}>Keep Edge Open</AlertDialogCancel>
         <Button variant="outline" disabled={resolving.waiting} onClick={() => resolve("ForceQuit")}>Force Quit</Button>
         <AlertDialogAction disabled={resolving.waiting} onClick={() => resolve("RetryQuit")}>Retry Quit</AlertDialogAction>
       </AlertDialogFooter>

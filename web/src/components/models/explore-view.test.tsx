@@ -60,11 +60,11 @@ describe("Explore models", () => {
     expect(html).not.toContain("Recommended for your machine")
   })
 
-  it("shows Magnitude Pick cards with a quiet Hugging Face search prompt underneath in the idle state", () => {
+  it("shows Edge Pick cards with a quiet Hugging Face search prompt underneath in the idle state", () => {
     const pick = makePick("gemma-4-12b", "Gemma 4 12B", "Smartest that runs well here")
     const html = render("", { _tag: "Idle", picks: [pick] })
     expect(html).toContain("Gemma 4 12B")
-    expect(html).toContain("Magnitude Pick")
+    expect(html).toContain("Edge Pick")
     expect(html).toContain("Smartest that runs well here")
     expect(html).toContain("Or search for anything else — Hugging Face results show here")
     expect(html.indexOf("Gemma 4 12B")).toBeLessThan(html.indexOf("Or search for anything else"))
@@ -72,16 +72,16 @@ describe("Explore models", () => {
     expect(html).not.toContain("Only models from US developers")
   })
 
-  it("pins matching Magnitude Picks above Searching Hugging Face", () => {
+  it("pins matching Edge Picks above Searching Hugging Face", () => {
     const pick = makePick("qwen3.8-27b", "Qwen3.8 27B")
     const html = render("qwen", { _tag: "Searching", picks: [pick] })
     expect(html).toContain("Qwen3.8 27B")
-    expect(html).toContain("Magnitude Pick")
+    expect(html).toContain("Edge Pick")
     expect(html).toContain("Searching Hugging Face…")
     expect(html.indexOf("Qwen3.8 27B")).toBeLessThan(html.indexOf("Searching Hugging Face…"))
   })
 
-  it("pins matching Magnitude Picks first above Hugging Face results", () => {
+  it("pins matching Edge Picks first above Hugging Face results", () => {
     const pick = makePick("gemma-4-12b", "Gemma 4 12B")
     const hfModel: OfferedModel = {
       ...pick.model,
@@ -98,12 +98,12 @@ describe("Explore models", () => {
       rows: [{ _tag: "Offered", model: hfModel, prefetched: false }],
       more: null,
     })
-    expect(html).toContain("Magnitude Pick")
+    expect(html).toContain("Edge Pick")
     expect(html).toContain("Gemma 4 12B GGUF")
-    expect(html.indexOf("Magnitude Pick")).toBeLessThan(html.indexOf("Gemma 4 12B GGUF"))
+    expect(html.indexOf("Edge Pick")).toBeLessThan(html.indexOf("Gemma 4 12B GGUF"))
   })
 
-  it("says no other models on Hugging Face matched when a Magnitude Pick matched but HF returned nothing", () => {
+  it("says no other models on Hugging Face matched when a Edge Pick matched but HF returned nothing", () => {
     const pick = makePick("gemma-4-12b", "Gemma 4 12B")
     const html = render("gemma 4 12b", { _tag: "Results", picks: [pick], rows: [], more: null })
     expect(html).toContain("Gemma 4 12B")

@@ -45,12 +45,12 @@ type SignInError = SignInFailure | ServiceUnavailable | InvalidServiceResponse
 const failureMessage = (failure: Option.Option<SignInError>) => {
   const value = Option.getOrUndefined(failure)
   if (value?._tag === "SignInThrottled") return { title: "Too many attempts", description: `Wait ${value.retryAfterSeconds === 1 ? "a second" : `${value.retryAfterSeconds} seconds`}, then try again.` }
-  if (value?._tag !== "SignInRefused") return { title: "Can’t reach Magnitude", description: "Check that Magnitude is running on that computer and that this device can reach it." }
+  if (value?._tag !== "SignInRefused") return { title: "Can’t reach Edge", description: "Check that Edge is running on that computer and that this device can reach it." }
   switch (value.reason) {
     case "WrongKey": return { title: "That key didn’t work", description: "Check docker logs or MAGNITUDE_NETWORK_KEY, or read network.apiKey in /data/.magnitude/config.json." }
     case "NoKey": return { title: "No key is set", description: "Set MAGNITUDE_NETWORK_KEY or restart the container to generate a key." }
-    case "NetworkAccessOff": return { title: "Network access is off", description: "Turn on Network access in Settings on the computer running Magnitude." }
-    case "CrossOrigin": return { title: "Couldn’t sign in", description: "Open Magnitude using its own address, then try again." }
+    case "NetworkAccessOff": return { title: "Network access is off", description: "Turn on Network access in Settings on the computer running Edge." }
+    case "CrossOrigin": return { title: "Couldn’t sign in", description: "Open Edge using its own address, then try again." }
   }
 }
 
@@ -63,7 +63,7 @@ export function SignIn({ origin, keyConfigured, onSignedIn }: { origin: string; 
   const error = Result.isFailure(result) && !result.waiting ? failureMessage(Result.error(result)) : undefined
   return <main className="flex min-h-dvh items-center justify-center bg-slate-50 px-4 py-10 text-slate-900 dark:bg-slate-925 dark:text-slate-100">
     <div className="w-full max-w-sm">
-      <div className="mb-6 flex items-center gap-2.5"><MagnitudeMark className="size-8" /><span className="font-heading text-lg font-semibold">Magnitude</span></div>
+      <div className="mb-6 flex items-center gap-2.5"><MagnitudeMark className="size-8" /><span className="font-heading text-lg font-semibold">Edge</span></div>
       <form className="rounded-lg border border-slate-300 bg-white p-6 dark:border-slate-750 dark:bg-slate-850" onSubmit={event => { event.preventDefault(); if (key.trim()) submit(key.trim()) }}>
         <h1 className="font-heading text-xl font-semibold tracking-tight">Sign in</h1>
         {keyConfigured ? <>
@@ -91,27 +91,27 @@ export type DisconnectWarning = "TurnOffNetworkAccess" | "RegenerateKey" | "Stop
 const warnings: Record<DisconnectWarning, { title: string; description: string; confirmLabel: string }> = {
   TurnOffNetworkAccess: {
     title: "Turn off network access?",
-    description: "This browser is connected over the network. The next time Magnitude restarts, including for an automatic update, remote access stops: this browser and every other device, app and agent lose access, and only someone on the computer running Magnitude can turn it back on.",
+    description: "This browser is connected over the network. The next time Edge restarts, including for an automatic update, remote access stops: this browser and every other device, app and agent lose access, and only someone on the computer running Edge can turn it back on.",
     confirmLabel: "Turn off",
   },
   RegenerateKey: {
     title: "Regenerate the key?",
-    description: "When Magnitude restarts, the current key stops working. This browser will be signed out, and you’ll need the new key to sign in again.",
+    description: "When Edge restarts, the current key stops working. This browser will be signed out, and you’ll need the new key to sign in again.",
     confirmLabel: "Regenerate",
   },
   StopRequiringKey: {
     title: "Stop requiring the key?",
-    description: "When Magnitude restarts, any device that can reach this computer can use it for inference without a key. Only do this on a network you trust. This browser still needs the key to sign in.",
+    description: "When Edge restarts, any device that can reach this computer can use it for inference without a key. Only do this on a network you trust. This browser still needs the key to sign in.",
     confirmLabel: "Stop requiring",
   },
   ChangeAddress: {
     title: "Change the address?",
-    description: "When Magnitude restarts, it accepts connections only on the address you choose. This browser may not be able to reconnect.",
+    description: "When Edge restarts, it accepts connections only on the address you choose. This browser may not be able to reconnect.",
     confirmLabel: "Change address",
   },
   Restart: {
-    title: "Restart Magnitude?",
-    description: "This browser will be disconnected while Magnitude restarts, then reconnects on its own.",
+    title: "Restart Edge?",
+    description: "This browser will be disconnected while Edge restarts, then reconnects on its own.",
     confirmLabel: "Restart",
   },
 }

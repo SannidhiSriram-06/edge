@@ -11,11 +11,11 @@ export const reachableAt = (settings: NetworkReach): Option.Option<string> => !s
 
 /** Why a restart is needed, from what the service serves now against what is saved. */
 export const restartReason = (pending: { readonly storage: boolean; readonly network: Option.Option<NetworkReach> }): string => {
-  if (pending.storage) return Option.isSome(pending.network) ? "Magnitude is still using the previous model folder and network settings." : "Magnitude is still using the previous model folder."
+  if (pending.storage) return Option.isSome(pending.network) ? "Edge is still using the previous model folder and network settings." : "Edge is still using the previous model folder."
   const network = Option.getOrUndefined(pending.network)
-  if (network?.enabled && network.reachableAddresses.length === 0) return "Network access starts when Magnitude restarts. Until then, only this computer can connect."
-  if (network && !network.enabled && network.reachableAddresses.length > 0) return "Other devices can still connect until Magnitude restarts."
-  return "Magnitude is still using the previous network settings."
+  if (network?.enabled && network.reachableAddresses.length === 0) return "Network access starts when Edge restarts. Until then, only this computer can connect."
+  if (network && !network.enabled && network.reachableAddresses.length > 0) return "Other devices can still connect until Edge restarts."
+  return "Edge is still using the previous network settings."
 }
 
 /** Presentation only, and placed in the flow of whatever shows it, so it never covers other content. */
@@ -28,9 +28,9 @@ export function RestartNotice({ reason, canRestart, failed, restarting, onRestar
   readonly children?: ReactNode
 }) {
   return <ErrorNotice severity={failed ? "error" : "info"}
-    title={failed ? "Magnitude couldn’t restart" : "Restart to apply your changes"}
-    description={canRestart ? reason : `${reason} Restart the Magnitude server to apply them.`}
-    actions={canRestart ? <NoticeAction disabled={restarting} onClick={onRestart}>Restart Magnitude</NoticeAction> : undefined}>
+    title={failed ? "Edge couldn’t restart" : "Restart to apply your changes"}
+    description={canRestart ? reason : `${reason} Restart the Edge server to apply them.`}
+    actions={canRestart ? <NoticeAction disabled={restarting} onClick={onRestart}>Restart Edge</NoticeAction> : undefined}>
     {children}
   </ErrorNotice>
 }

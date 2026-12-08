@@ -1,9 +1,9 @@
 import { Cause, Option } from "effect"
 import { DataFolderUnusable } from "@magnitudedev/daemon-management/desktop-native"
 
-export const STARTUP_FAILED = "Quit Magnitude and open it again. If it still won’t start, reinstall the application. Your downloaded models and configuration are stored separately."
+export const STARTUP_FAILED = "Quit Edge and open it again. If it still won’t start, reinstall the application. Your downloaded models and configuration are stored separately."
 
-export const RUNNING_FROM_DISK_IMAGE = "Magnitude is running from its disk image. Drag it to your Applications folder, then open it from there."
+export const RUNNING_FROM_DISK_IMAGE = "Edge is running from its disk image. Drag it to your Applications folder, then open it from there."
 
 /** Whether a macOS app runs from a mounted disk image or a read-only copy macOS made of a downloaded app. */
 export const runsFromDiskImage = (executable: string): boolean =>

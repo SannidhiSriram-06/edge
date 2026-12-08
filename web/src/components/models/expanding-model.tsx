@@ -80,7 +80,7 @@ export function ExpandingModel({ model, note, featured = false, expanded, onTogg
         model.country === "US" && "🇺🇸",
       ]} />
   const badge = featured
-    ? <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium leading-4 text-blue-700 dark:border-blue-500/35 dark:bg-blue-900/35 dark:text-blue-300"><StarIcon weight="fill" aria-hidden="true" className="size-3 shrink-0" />Magnitude Pick</span>
+    ? <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium leading-4 text-blue-700 dark:border-blue-500/35 dark:bg-blue-900/35 dark:text-blue-300"><StarIcon weight="fill" aria-hidden="true" className="size-3 shrink-0" />Edge Pick</span>
     : undefined
   return <ModelCardShell lab={model.lab} title={model.name} badge={badge} note={note} quant={current} sizeLabel={sizeLabel}
     disclosure={model.catalog && !featured ? "check" : "chevron"} featured={featured} active={expanded} onSelect={onToggle} detail={detail}>

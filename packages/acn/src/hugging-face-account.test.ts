@@ -25,7 +25,7 @@ import {
 
 type TokenReply = { readonly status: number; readonly body: Record<string, unknown> }
 
-/** A stub Hugging Face authorization server that records what Magnitude sends. */
+/** A stub Hugging Face authorization server that records what Edge sends. */
 const startStubHub = () => {
   const tokenRequests: URLSearchParams[] = []
   const deviceRequests: URLSearchParams[] = []
@@ -172,7 +172,7 @@ describe("Hugging Face sign-in", () => {
     expect(result.forgedStatus).toBe(400)
     expect(result.stillSigningIn).toEqual({ _tag: "SigningIn", method: "Browser" })
     expect(result.page).toMatchObject({ status: 200 })
-    expect(result.page.text).toContain("Signed in to Magnitude")
+    expect(result.page.text).toContain("Signed in to Edge")
     expect(hub.tokenRequests).toHaveLength(1)
     const exchange = hub.tokenRequests[0]!
     expect(exchange.get("grant_type")).toBe("authorization_code")

@@ -39,7 +39,7 @@ const fileName = (path: string): string => path.split(/[\\/]/).at(-1) ?? path
 
 /**
  * Matches a direct drafter reference against Explore's curated drafters to give it its curated
- * presentation name (e.g. "Magnitude DFlash for Qwen3.6 35B-A3B").
+ * presentation name (e.g. "Edge DFlash for Qwen3.6 35B-A3B").
  */
 export const curatedDrafterNaming = (
   explore: readonly ExploreModelSource[],

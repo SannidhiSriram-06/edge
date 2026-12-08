@@ -286,7 +286,7 @@ export const exploreFirst = (repository: string, offered: readonly { readonly mo
   return model ? { _tag: "Offered", model } : { _tag: "Repository", repository }
 }
 
-/** Maximum curated Magnitude Picks pinned above Hugging Face search results. */
+/** Maximum curated Edge Picks pinned above Hugging Face search results. */
 const MAX_MATCHING_PICKS = 3
 
 /** Splits text into lowercase search tokens, separating punctuation and letter↔digit boundaries (`qwen3.8` → `["qwen", "3.8"]`). */
@@ -712,7 +712,7 @@ function useSearchResults(
   return { _tag: "Results", rows, more }
 }
 
-/** Explore models on the service's data: curated Magnitude Picks in idle & matching search, plus Hugging Face search. */
+/** Explore models on the service's data: curated Edge Picks in idle & matching search, plus Hugging Face search. */
 export function Explore(props: ExploreProps) {
   const client = useAgentClient()
   const account = useAtomValue(client.HuggingFace.GetHuggingFaceAccount({})).result

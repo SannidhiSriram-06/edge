@@ -29,7 +29,7 @@ export const installOwnerGuard = Effect.try({
     const native = createRequire(import.meta.url)(addon) as { guardParent: (fd: number) => void }
     native.guardParent(0)
   },
-  catch: error => new AcnOwnerUnavailable({ message: `Magnitude must be launched by its desktop owner: ${String(error)}` }),
+  catch: error => new AcnOwnerUnavailable({ message: `Edge must be launched by its desktop owner: ${String(error)}` }),
 })
 
 const openOwnerChannel = process.platform === "win32" ? Effect.gen(function* () {

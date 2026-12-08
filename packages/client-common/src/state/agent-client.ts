@@ -1,5 +1,5 @@
 /**
- * The connection's Effect Query client for the composed Magnitude boundary.
+ * The connection's Effect Query client for the composed Edge boundary.
  *
  * ACN capabilities and client-common orchestration share one operation graph,
  * runtime, QueryClient, registry, and ACN change drain. The serving-only

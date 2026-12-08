@@ -11,7 +11,7 @@ import {
   type ResolvedAutomaticLocation,
 } from "./icn/discovery-roots"
 
-/** What Magnitude scans: automatic locations resolved on this host, then the user's folders and files. */
+/** What Edge scans: automatic locations resolved on this host, then the user's folders and files. */
 export interface ModelLocationsApi {
   readonly environment: DiscoveryEnvironment
   readonly resolve: Effect.Effect<readonly ResolvedAutomaticLocation[]>

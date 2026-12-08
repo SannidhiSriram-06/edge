@@ -39,7 +39,7 @@ export interface HostShell {
 /**
  * What the machine showing the UI provides. Electron provides every group; a browser provides only
  * viewer preferences. Pages show a control when its capability is present. Everything about the machine
- * running Magnitude, including its owner, comes from ACN instead.
+ * running Edge, including its owner, comes from ACN instead.
  */
 export interface ApplicationHost {
   readonly window: Option.Option<HostWindow>

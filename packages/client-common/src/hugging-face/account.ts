@@ -11,7 +11,7 @@ export const huggingFaceSignedOutMessage = (reason: HuggingFaceSignedOutReason):
   switch (reason) {
     case "Denied": return "Sign-in was declined on Hugging Face."
     case "Expired": return "The sign-in wasn’t finished in time. Try again."
-    case "Failed": return "Magnitude couldn’t sign in to Hugging Face. Try again."
+    case "Failed": return "Edge couldn’t sign in to Hugging Face. Try again."
     case "SessionExpired": return "Your Hugging Face sign-in expired. Sign in again."
   }
 }

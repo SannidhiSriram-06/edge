@@ -31,10 +31,10 @@ describe("unreadableModelLocationMessage", () => {
   it("tells a system Ollama install how to fix the permission or move its models", () => {
     const message = unreadableModelLocationMessage("Ollama")
     expect(message).toContain("give your account read access to it")
-    expect(message).toContain("or set OLLAMA_MODELS to a folder you can read (Magnitude also scans the default folders)")
+    expect(message).toContain("or set OLLAMA_MODELS to a folder you can read (Edge also scans the default folders)")
   })
 
   it("asks for read access for every other location", () => {
-    expect(unreadableModelLocationMessage("LmStudio")).toBe("Magnitude doesn’t have permission to read this folder. Give your account read access to it.")
+    expect(unreadableModelLocationMessage("LmStudio")).toBe("Edge doesn’t have permission to read this folder. Give your account read access to it.")
   })
 })

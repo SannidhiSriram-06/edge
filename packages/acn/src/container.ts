@@ -28,7 +28,7 @@ export const readContainerInstallation = (environment: Readonly<Record<string, s
   const supplied = Option.fromNullable(environment.MAGNITUDE_NETWORK_KEY?.trim()).pipe(Option.filter(key => key.length > 0))
   const networkKey = Option.filter(supplied, Schema.is(NetworkKey))
   if (Option.isSome(supplied) && Option.isNone(networkKey)) {
-    yield* Effect.logWarning("Ignoring MAGNITUDE_NETWORK_KEY: it must be 16 to 512 printable characters without spaces. Magnitude uses the saved or a generated key instead.")
+    yield* Effect.logWarning("Ignoring MAGNITUDE_NETWORK_KEY: it must be 16 to 512 printable characters without spaces. Edge uses the saved or a generated key instead.")
   }
   const allowedHosts = (environment.MAGNITUDE_ALLOWED_HOSTS ?? "").split(",").map(host => host.trim().toLowerCase()).filter(host => host.length > 0)
   return Option.some<ContainerInstallation>({ networkKey, allowedHosts })

@@ -79,7 +79,7 @@ export function OfferedModelsSkeleton({ count = 3, firstOpened = false, footer =
  */
 export function ModelsSkeleton({ startingService = false }: { startingService?: boolean }) {
   return <div>
-    {startingService && <span role="status" className="sr-only">Starting Magnitude…</span>}
+    {startingService && <span role="status" className="sr-only">Starting Edge…</span>}
     <LoadingRegion label="Loading your models">
       <SkeletonLine className="h-5 text-sm" width="22rem" />
     </LoadingRegion>

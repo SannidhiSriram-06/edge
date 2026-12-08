@@ -41,7 +41,7 @@ export interface ChatDraft {
 }
 
 export const defaultResponseSettings = Schema.decodeUnknownSync(RequestedResponseSettings)({
-  systemPrompt: "You are a helpful assistant chatting inside Magnitude, an app that runs AI models on the user's hardware.",
+  systemPrompt: "You are a helpful assistant chatting inside Edge, an app that runs AI models on the user's hardware.",
   stop: [],
 })
 

@@ -470,7 +470,7 @@ const localModels = async (
 }
 
 /**
- * Claude Code sends Magnitude's placeholder only when it has no Anthropic login, so such a request
+ * Claude Code sends Edge's placeholder only when it has no Anthropic login, so such a request
  * can never succeed upstream. Its Claude models (subagents and background work use the Claude model
  * tiers) are served by a local model instead.
  */
@@ -530,7 +530,7 @@ const proxyClassifiedRequest = async (
       : await loadedLocalModel(source, icn, fetchTarget, signal)
     if (canonicalModel === undefined) {
       return anthropicGatewayError(
-        `No local model is loaded in Magnitude to serve ${body.model}. Load a model in Magnitude, or choose an ${LOCAL_ANTHROPIC_MODEL_PREFIX} model.`,
+        `No local model is loaded in Edge to serve ${body.model}. Load a model in Edge, or choose an ${LOCAL_ANTHROPIC_MODEL_PREFIX} model.`,
         400,
         "invalid_request_error",
       )
@@ -881,7 +881,7 @@ const stripHermesModelPathPrefix = (targetPath: string): string => {
 /**
  * Hermes OpenAI-compatible proxy. Hermes v0.23.6+ treats leading `hf:` and
  * `local:` model prefixes as built-in provider aliases (`huggingface` / `custom`)
- * during startup routing, so Magnitude exposes local models to Hermes under
+ * during startup routing, so Edge exposes local models to Hermes under
  * `magnitude-local/<canonicalId>` and strips that prefix on requests to ICN.
  */
 export const proxyHermesInferenceRequest = async (

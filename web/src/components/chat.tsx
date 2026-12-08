@@ -57,6 +57,13 @@ import { ChatSkeleton, ChatTranscriptSkeleton, ModelPickerSkeleton } from "./cha
 import { submitBlocked } from "./chat/submit-blocked"
 import { MESSAGE_CHARS, PASTE_TOO_LONG, noticeAfterEdit, pasteTooLong } from "./chat/paste"
 import { useNavigate } from "../session"
+
+/** Starting points offered before the first message, so an empty chat is never a blank box. */
+const SUGGESTED_PROMPTS = [
+  "Explain how you run on my computer",
+  "Summarize an idea in three bullet points",
+  "Help me debug a problem",
+] as const
 import type { ServiceObservation } from "../service-view"
 
 export function ChatPage({ observation }: { observation?: ServiceObservation }) {
@@ -66,7 +73,7 @@ export function ChatPage({ observation }: { observation?: ServiceObservation }) 
     const service = Result.isSuccess(observation.service) ? observation.service.value : null
     if (service?._tag !== "Ready") {
       if (Result.isFailure(observation.service)) {
-        return <ErrorNotice title="Magnitude needs your attention" description="The inference service is unavailable." />
+        return <ErrorNotice title="Edge needs your attention" description="The inference service is unavailable." />
       }
       return <ChatSkeleton startingService />
     }
@@ -379,6 +386,23 @@ function ChatView({
               >
                 Check this model’s values in Settings → Chat before sending.
               </p>
+            )}
+            {!messages.length && composerText.length === 0 && (
+              <div className="mb-3 flex flex-wrap gap-2" aria-label="Suggested prompts">
+                {SUGGESTED_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    className="label-mono border border-slate-950 px-3 py-1.5 text-left text-[11px] hover:bg-navy-600 hover:text-white dark:border-slate-750"
+                    onClick={() => {
+                      setDraft({ ...draft, text: prompt, submitted: null })
+                      input.current?.focus()
+                    }}
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
             )}
             <form
               onSubmit={(e) => {

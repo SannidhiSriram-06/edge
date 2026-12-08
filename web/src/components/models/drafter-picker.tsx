@@ -128,8 +128,8 @@ function OtherDrafter({ other, check }: { other: EnteredDrafter; check: (referen
     {other._tag === "Failed"
       ? <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400">{other.message}</p>
       : other._tag === "Checked" && Option.isNone(other.entered)
-        ? <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400">Magnitude couldn't find a drafter there.</p>
-        : <p className="mt-1.5 text-[11px] text-slate-500">Magnitude loads it with this model to check it pairs, and how much memory it adds.</p>}
+        ? <p className="mt-1.5 text-[11px] text-red-600 dark:text-red-400">Edge couldn't find a drafter there.</p>
+        : <p className="mt-1.5 text-[11px] text-slate-500">Edge loads it with this model to check it pairs, and how much memory it adds.</p>}
   </div>
 }
 

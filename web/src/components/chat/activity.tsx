@@ -38,7 +38,7 @@ const budgetLabel = (ms: number) =>
 const substatuses = {
   starting: "Connecting to inference",
   model_queued: "Awaiting model availability",
-  preparing_model: "Planning device execution",
+  preparing_model: "Planning device execution; the model loads once, then replies start fast",
   compiling: "Building kernels for this device (one-time, usually under 1 min)",
   queued: "Awaiting execution",
   optimizing: "Optimizing kernels for this device",

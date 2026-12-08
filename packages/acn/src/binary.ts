@@ -76,12 +76,12 @@ const doctor = Command.make("doctor", {}, () =>
 ).pipe(Command.withDescription("Verify packaged ACN runtime dependencies"))
 
 const acn = Command.make(ACN_EXECUTABLE_NAME, { port, debug, dataDir }, launchServer).pipe(
-  Command.withDescription("Magnitude Agent Control Node"),
+  Command.withDescription("Edge Agent Control Node"),
   Command.withSubcommands([serve, server, version, coordinationRevision, doctor]),
 )
 
 const cli = Command.run(acn, {
-  name: "Magnitude ACN",
+  name: "Edge ACN",
   version: ACN_VERSION,
 })
 

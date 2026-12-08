@@ -33,7 +33,7 @@ export interface AutomaticLocationCandidates {
 
 /**
  * Every distinct directory of one automatic location, each with whether it exists and can be read,
- * and the location's state across them. Magnitude scans all of them.
+ * and the location's state across them. Edge scans all of them.
  */
 export interface ResolvedAutomaticLocation {
   readonly kind: AutomaticModelLocationKind
@@ -179,8 +179,8 @@ export const readLmStudioSettings = (environment: DiscoveryEnvironment) => Effec
 const isPermissionDenied = (error: PlatformError) => error._tag === "SystemError" && error.reason === "PermissionDenied"
 
 /**
- * `Found` for a directory Magnitude can list, `Unreadable` when the directory or a folder above it
- * denies Magnitude permission, and `NotFound` otherwise.
+ * `Found` for a directory Edge can list, `Unreadable` when the directory or a folder above it
+ * denies Edge permission, and `NotFound` otherwise.
  */
 export const directoryState = (path: string): Effect.Effect<ModelLocationState, never, FileSystem.FileSystem> => Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem

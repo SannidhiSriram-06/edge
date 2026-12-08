@@ -118,7 +118,7 @@ const thousands = (tokens: number): string => `${tokens / 1_000}K`
 
 /** The explanation behind an estimated speed's info icon. */
 export const localModelSpeedTooltip =
-  `Decode speed with ${localModelSpeedRangeContexts.map(thousands).join("–")} tokens of context; short conversations decode faster. Estimated from measurements of your machine running Magnitude's own kernels. Actual performance will differ. Does not include speculative decoding.`
+  `Decode speed with ${localModelSpeedRangeContexts.map(thousands).join("–")} tokens of context; short conversations decode faster. Estimated from measurements of your machine running Edge's own kernels. Actual performance will differ. Does not include speculative decoding.`
 
 /** The estimate whose context depth is nearest `contextTokens`. */
 const nearestSample = (

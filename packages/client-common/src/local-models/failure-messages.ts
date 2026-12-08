@@ -15,7 +15,7 @@ export const modelDownloadFailureMessage = (failure: ModelAcquisitionFailure): s
       return "Couldn’t reach the model source. Check your connection and try again."
     case "CorruptDownload": return "The downloaded file couldn’t be verified. Try the download again."
     case "LocalStorageFailure":
-      return "Magnitude couldn’t write the model to disk. Check disk access and try again."
+      return "Edge couldn’t write the model to disk. Check disk access and try again."
     case "Internal": return failure.message
   }
 }
@@ -25,21 +25,21 @@ export const unsupportedReasonMessage = (reason: UnsupportedReason): string => {
   switch (reason._tag) {
     case "Architecture": return `No kernels for the ${reason.architecture} architecture`
     case "WeightTypes":
-      return `Uses ${joinWithAnd(reason.types.map(({ ggmlType }) => ggmlType))} weights, which Magnitude doesn't support yet`
-    case "RopeScaling": return "Uses rope frequency scaling, which Magnitude doesn't support yet"
-    case "UnrecognizedTensor": return `Has parts Magnitude doesn't recognize (${reason.name})`
-    case "UnrecognizedMetadata": return `Has parts Magnitude doesn't recognize (${reason.key})`
-    case "MissingMetadata": return `Is missing a setting Magnitude needs (${reason.key})`
-    case "Tokenizer": return "Uses a tokenizer Magnitude doesn't support"
+      return `Uses ${joinWithAnd(reason.types.map(({ ggmlType }) => ggmlType))} weights, which Edge doesn't support yet`
+    case "RopeScaling": return "Uses rope frequency scaling, which Edge doesn't support yet"
+    case "UnrecognizedTensor": return `Has parts Edge doesn't recognize (${reason.name})`
+    case "UnrecognizedMetadata": return `Has parts Edge doesn't recognize (${reason.key})`
+    case "MissingMetadata": return `Is missing a setting Edge needs (${reason.key})`
+    case "Tokenizer": return "Uses a tokenizer Edge doesn't support"
     case "ChatTemplate": return "Its chat template can't be read"
-    case "TiedOutputHead": return "Uses a tied output layer, which Magnitude doesn't support yet"
+    case "TiedOutputHead": return "Uses a tied output layer, which Edge doesn't support yet"
     case "DraftArchitecture": return `Drafting with a separate ${reason.architecture} file isn't supported yet`
     case "TargetMismatch": return "Its drafter wasn't built for this model"
     case "KernelDomain":
     case "Backend": return `Its layer sizes aren't supported on this ${backendDevice(reason.backend)}`
-    case "Unreadable": return "Magnitude can't read this file"
-    case "UnsupportedFormat": return "Stored in a format Magnitude can't read yet"
-    case "Unknown": return reason.detail.trim() === "" ? "Magnitude can't run this model" : `Magnitude can't run this model (${reason.detail.trim()})`
+    case "Unreadable": return "Edge can't read this file"
+    case "UnsupportedFormat": return "Stored in a format Edge can't read yet"
+    case "Unknown": return reason.detail.trim() === "" ? "Edge can't run this model" : `Edge can't run this model (${reason.detail.trim()})`
   }
 }
 
@@ -79,10 +79,10 @@ export const unsupportedReasonGroups = (reasons: ReadonlyArray<UnsupportedReason
   return [...groups.values()].map(({ reason, parts }) => ({ reason, count: parts.size }))
 }
 
-/** One group's reason: "Has parts Magnitude doesn't recognize (60 tensors)" for many unrecognized parts. */
+/** One group's reason: "Has parts Edge doesn't recognize (60 tensors)" for many unrecognized parts. */
 export const unsupportedReasonGroupMessage = ({ reason, count }: UnsupportedReasonGroup): string => {
-  if (count > 1 && reason._tag === "UnrecognizedTensor") return `Has parts Magnitude doesn't recognize (${count} tensors)`
-  if (count > 1 && reason._tag === "UnrecognizedMetadata") return `Has parts Magnitude doesn't recognize (${count} metadata keys)`
+  if (count > 1 && reason._tag === "UnrecognizedTensor") return `Has parts Edge doesn't recognize (${count} tensors)`
+  if (count > 1 && reason._tag === "UnrecognizedMetadata") return `Has parts Edge doesn't recognize (${count} metadata keys)`
   return unsupportedReasonMessage(reason)
 }
 
@@ -90,11 +90,11 @@ export const unsupportedReasonGroupMessage = ({ reason, count }: UnsupportedReas
 export const unsupportedReasonMessages = (reasons: ReadonlyArray<UnsupportedReason>): ReadonlyArray<string> =>
   unsupportedReasonGroups(reasons).map(unsupportedReasonGroupMessage)
 
-/** Why a Hugging Face search result can't be added: the architecture Magnitude doesn't run yet, or model files it can't read. */
+/** Why a Hugging Face search result can't be added: the architecture Edge doesn't run yet, or model files it can't read. */
 export const searchResultUnsupportedMessage = (reasons: ReadonlyArray<UnsupportedReason>): string => {
   const architecture = reasons.find((reason) => reason._tag === "Architecture")
-  if (architecture?._tag === "Architecture") return `Magnitude doesn't run ${architecture.architecture} yet`
-  if (reasons.some((reason) => reason._tag === "Unreadable")) return "Magnitude can't read this repository's model files"
+  if (architecture?._tag === "Architecture") return `Edge doesn't run ${architecture.architecture} yet`
+  if (reasons.some((reason) => reason._tag === "Unreadable")) return "Edge can't read this repository's model files"
   return unsupportedReasonMessages(reasons).join(". ")
 }
 
@@ -110,7 +110,7 @@ export const drafterNotUsableMessage = ({ reasons }: Pick<DrafterNotUsable, "rea
 /** Why a version was refused before anything downloaded. */
 export const modelVersionNotRunnableMessage = ({ version, verdict }: Pick<ModelVersionNotRunnable, "version" | "verdict">): string =>
   verdict._tag === "Unsupported"
-    ? `Magnitude can't run ${version}: ${unsupportedReasonMessages(verdict.reasons).join("; ")}.`
+    ? `Edge can't run ${version}: ${unsupportedReasonMessages(verdict.reasons).join("; ")}.`
     : `${version} needs ${formatMemorySize(verdict.deficitBytes, { rounding: "up" })} more memory than this computer can provide.`
 
 const joinWithAnd = (values: ReadonlyArray<string>): string =>
@@ -119,5 +119,5 @@ const joinWithAnd = (values: ReadonlyArray<string>): string =>
 /** Why a model location reads "Can’t read", and what the user can do about it. */
 export const unreadableModelLocationMessage = (kind: ModelLocationKind): string =>
   kind === "Ollama"
-    ? "Magnitude doesn’t have permission to read this folder. A system Ollama service keeps its models in a folder that belongs to the ollama user: give your account read access to it, or set OLLAMA_MODELS to a folder you can read (Magnitude also scans the default folders)."
-    : "Magnitude doesn’t have permission to read this folder. Give your account read access to it."
+    ? "Edge doesn’t have permission to read this folder. A system Ollama service keeps its models in a folder that belongs to the ollama user: give your account read access to it, or set OLLAMA_MODELS to a folder you can read (Edge also scans the default folders)."
+    : "Edge doesn’t have permission to read this folder. Give your account read access to it."

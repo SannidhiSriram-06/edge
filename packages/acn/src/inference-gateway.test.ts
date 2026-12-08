@@ -133,7 +133,7 @@ describe("Anthropic inference gateway", () => {
     expect(await forwarded?.text()).toBe(body)
   })
 
-  test("serves Claude models carrying Magnitude's placeholder credential from the loaded local model", async () => {
+  test("serves Claude models carrying Edge's placeholder credential from the loaded local model", async () => {
     const requests: Array<Request> = []
     const instances = {
       revision: 3,

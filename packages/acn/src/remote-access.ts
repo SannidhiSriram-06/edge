@@ -210,7 +210,7 @@ const encodeFailure = Schema.encodeSync(SignInFailure)
 const decodeSignIn = Schema.decodeUnknown(SignInRequest)
 
 const REMOTE_APP_LOCAL_ONLY_MESSAGE =
-  "The Magnitude app is available only on the computer running Magnitude, or through an SSH tunnel."
+  "The Edge app is available only on the computer running Edge, or through an SSH tunnel."
 
 /** `GET` reports how this caller is admitted, `POST` signs in with the key, and `/end` signs out. */
 export const installRemoteAccessRoutes = (router: HttpLayerRouter.HttpRouter, remote: RemoteAccessApi) => Effect.gen(function* () {

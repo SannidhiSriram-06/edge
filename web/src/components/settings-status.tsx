@@ -50,12 +50,12 @@ export function SettingsStatus({ observation }: { observation: ServiceObservatio
     : residency?._tag === "Stopping" ? "Stopping model" : null
   const fraction = residency?._tag === "Loading" && isMeasuredModelLoadStage(residency.stage) ? residency.fraction : null
   const indicator = serviceIndicator({ ready, unavailable, modelActive: active !== undefined })
-  const serviceLabel = ready ? "Magnitude service running" : unavailable ? "Magnitude service unavailable"
-    : service?._tag === "Reconnecting" ? "Reconnecting to Magnitude" : "Magnitude service starting"
+  const serviceLabel = ready ? "Edge service running" : unavailable ? "Edge service unavailable"
+    : service?._tag === "Reconnecting" ? "Reconnecting to Edge" : "Edge service starting"
   const title = active ? formatLocalModelDisplayName(active.model)
-    : unavailable ? "Magnitude is unavailable"
-    : service?._tag === "Reconnecting" ? "Reconnecting to Magnitude"
-    : !ready ? "Starting Magnitude"
+    : unavailable ? "Edge is unavailable"
+    : service?._tag === "Reconnecting" ? "Reconnecting to Edge"
+    : !ready ? "Starting Edge"
     : Result.isFailure(models) ? "Model status unavailable"
     : "No model loaded"
   const resident = residency === undefined ? Option.none() : residentModelAllocation(residency)
@@ -119,14 +119,14 @@ export function SettingsStatus({ observation }: { observation: ServiceObservatio
       </div>
       <MemoryFigures allocation={allocation} hardware={Result.value(hardware)} reading={reading} pendingLabel={pendingLabel} {...(placement ? { placement } : {})} />
       <div className="empty:hidden space-y-2 px-4 pb-3">
-        {service && "message" in service && <ErrorNotice title={service._tag === "CleanupFailed" ? "Couldn’t confirm the service has stopped" : "The service couldn’t start"} description={service._tag === "CleanupFailed" ? "Some background work may still be running. Quit Magnitude to retry cleanup." : service.message} />}
-        {Result.isFailure(observation.service) && <ErrorNotice title="Couldn’t read service status" description="Magnitude can’t confirm the service’s current state." />}
-        {service?._tag === "Unreachable" && <ErrorNotice title="Can’t reach Magnitude" description="Check that Magnitude is running and this device can reach it. This page keeps trying to reconnect." />}
-        {Result.isFailure(models) && ready && <ErrorNotice title="Couldn’t read model status" description="Magnitude can’t confirm which model is loaded or its memory usage." />}
+        {service && "message" in service && <ErrorNotice title={service._tag === "CleanupFailed" ? "Couldn’t confirm the service has stopped" : "The service couldn’t start"} description={service._tag === "CleanupFailed" ? "Some background work may still be running. Quit Edge to retry cleanup." : service.message} />}
+        {Result.isFailure(observation.service) && <ErrorNotice title="Couldn’t read service status" description="Edge can’t confirm the service’s current state." />}
+        {service?._tag === "Unreachable" && <ErrorNotice title="Can’t reach Edge" description="Check that Edge is running and this device can reach it. This page keeps trying to reconnect." />}
+        {Result.isFailure(models) && ready && <ErrorNotice title="Couldn’t read model status" description="Edge can’t confirm which model is loaded or its memory usage." />}
         {Option.isSome(stopping.failure) && <ErrorNotice title="Couldn’t stop the model" description={stopping.failure.value} />}
-        {Result.isFailure(retrying) && !retrying.waiting && <ErrorNotice title="Couldn’t retry the service" description="Try again, or restart Magnitude." />}
-        {Result.isFailure(reconnecting) && !reconnecting.waiting && <ErrorNotice title="Couldn’t reconnect" description="Check that Magnitude is running. This page keeps trying automatically." />}
-        {Option.isSome(observation.tray) && observation.tray.value._tag === "Unavailable" && <ErrorNotice severity="warning" title="The tray icon isn’t available" description="Closing this window keeps Magnitude running. Open it again from your applications menu." />}
+        {Result.isFailure(retrying) && !retrying.waiting && <ErrorNotice title="Couldn’t retry the service" description="Try again, or restart Edge." />}
+        {Result.isFailure(reconnecting) && !reconnecting.waiting && <ErrorNotice title="Couldn’t reconnect" description="Check that Edge is running. This page keeps trying automatically." />}
+        {Option.isSome(observation.tray) && observation.tray.value._tag === "Unavailable" && <ErrorNotice severity="warning" title="The tray icon isn’t available" description="Closing this window keeps Edge running. Open it again from your applications menu." />}
       </div>
     </div>
   </section>

@@ -13,7 +13,7 @@ import { ExpandingModel, type OfferedModel } from "./expanding-model"
 import type { Recommendation } from "./recommendations"
 import type { QuantView } from "./view"
 
-/** A family Magnitude runs, as the "What runs in Magnitude" list names it. */
+/** A family Edge runs, as the "What runs in Edge" list names it. */
 export interface RunnableFamily {
   readonly lab: ModelLab | undefined
   readonly models: string
@@ -21,9 +21,9 @@ export interface RunnableFamily {
 }
 
 export const runnableSummary = (families: readonly RunnableFamily[]) =>
-  `Magnitude runs models built on ${families.filter(family => !family.comingSoon).map(family => family.models).join(", ")}, including their fine-tunes.`
+  `Edge runs models built on ${families.filter(family => !family.comingSoon).map(family => family.models).join(", ")}, including their fine-tunes.`
 
-/** The one place that says which models Magnitude runs, beside the Explore models title: by lab and generation, fine-tunes included. */
+/** The one place that says which models Edge runs, beside the Explore models title: by lab and generation, fine-tunes included. */
 export function WhatRuns({ families }: { families: readonly RunnableFamily[] }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -34,7 +34,7 @@ export function WhatRuns({ families }: { families: readonly RunnableFamily[] }) 
     return () => document.removeEventListener("mousedown", close)
   }, [open])
   return <div ref={ref} className="relative">
-    <Button size="sm" variant="ghost" onClick={() => setOpen(value => !value)}><InfoIcon />What runs in Magnitude</Button>
+    <Button size="sm" variant="ghost" onClick={() => setOpen(value => !value)}><InfoIcon />What runs in Edge</Button>
     {open && <div className="absolute right-0 top-9 z-20 w-80 rounded-lg border border-slate-200 bg-white p-3 shadow-lg dark:border-slate-750 dark:bg-slate-850">
       <ul className="space-y-2">{families.map(family => <li key={family.models} className="flex items-center gap-2.5 text-[13px]">
         {family.lab && <LabLogo lab={family.lab} className="size-4" />}<span className="flex-1">{family.models}</span>{family.comingSoon && <Badge tone="amber">Coming soon</Badge>}
@@ -216,7 +216,7 @@ export function ExploreIdle({ withPicks = false }: { withPicks?: boolean }) {
   </div>
 }
 
-/** Explore models, a view of the Models page: curated Magnitude Picks in idle & matching search, plus Hugging Face search. */
+/** Explore models, a view of the Models page: curated Edge Picks in idle & matching search, plus Hugging Face search. */
 export function ExploreView({ query, setQuery, results, families, owned, download, drafters, contexts, notices, useOpened, huggingFace, onExpand, onPrefetch }: {
   query: string; setQuery: (value: string) => void
   results: ExploreResults; families: readonly RunnableFamily[]; owned: ReadonlySet<string>; download: (model: OfferedModel, quant: QuantView) => ReactNode
@@ -285,14 +285,14 @@ export function ExploreView({ query, setQuery, results, families, owned, downloa
       </> : results.more?._tag === "Manual" ? <div>
         <p className="max-w-lg text-[13px] text-slate-500">
           {pickCards
-            ? `No other models in the most downloaded Hugging Face results for “${query.trim()}” run in Magnitude yet.`
-            : `No models in the most downloaded Hugging Face results for “${query.trim()}” run in Magnitude yet. ${runnableSummary(families)}`}
+            ? `No other models in the most downloaded Hugging Face results for “${query.trim()}” run in Edge yet.`
+            : `No models in the most downloaded Hugging Face results for “${query.trim()}” run in Edge yet. ${runnableSummary(families)}`}
         </p>
         <div className="mt-3"><Button variant="outline" size="sm" onClick={results.more.onMore}>Check more results</Button></div>
       </div> : <p className="max-w-lg text-[13px] text-slate-500">
         {pickCards
           ? `No other models on Hugging Face match “${query.trim()}”.`
-          : `No models on Hugging Face that run in Magnitude match “${query.trim()}”. ${runnableSummary(families)}`}
+          : `No models on Hugging Face that run in Edge match “${query.trim()}”. ${runnableSummary(families)}`}
       </p>}
     </>}
   </>

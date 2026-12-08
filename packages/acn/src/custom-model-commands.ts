@@ -113,7 +113,7 @@ const baseRelation: Record<Native.HuggingFaceBaseRelation, HuggingFaceBaseRelati
 
 const managedHideRefusal = (modelId: ModelId) => new LocalModelMutationFailed({
   code: "managed_model_not_hideable",
-  message: `${modelId} was added to Magnitude, so it can't be hidden. Remove it with \`magnitude models rm ${modelId}\` instead.`,
+  message: `${modelId} was added to Edge, so it can't be hidden. Remove it with \`magnitude models rm ${modelId}\` instead.`,
   retryable: false,
 })
 
@@ -203,9 +203,9 @@ export const repositoryNotFoundMessage = (signedIn: boolean): string => signedIn
   : "Repository not found, or it's private or gated. Check the name, or sign in to Hugging Face if you have access."
 export const referencedRepository = (reference: string): string =>
   /^(?:https?:\/\/(?:www\.)?(?:huggingface\.co|hf\.co)\/)?([\w.-]+\/[\w.-]+)/.exec(reference.trim())?.[1] ?? reference
-export const noGgufFilesMessage = "This repository has no GGUF files Magnitude can use."
-export const unreadableFileMessage = "Magnitude couldn't read this file. It may be incomplete, damaged, "
-  + "or use a format Magnitude doesn't support yet."
+export const noGgufFilesMessage = "This repository has no GGUF files Edge can use."
+export const unreadableFileMessage = "Edge couldn't read this file. It may be incomplete, damaged, "
+  + "or use a format Edge doesn't support yet."
 export const huggingFaceSearchFailedMessage = "Hugging Face search failed. Check your connection and try again."
 
 const remoteType = (cause: GeneratedClientError<unknown>): string | undefined => {
@@ -249,7 +249,7 @@ export const candidateFailure = (reference: string, signedIn: boolean) => (cause
     case "GeneratedClientIncompleteStreamError":
       return new ModelSourceUnavailable({
         reason: "ServiceUnreachable",
-        message: "Magnitude couldn't reach its inference service. Try again in a moment.",
+        message: "Edge couldn't reach its inference service. Try again in a moment.",
         retryable: true,
       })
     case "GeneratedClientInputError":
@@ -397,7 +397,7 @@ export const CustomModelCommandsLive: Layer.Layer<
         .pipe(Option.map((reasons) => productUnsupportedReasons(reasons, "")))),
     }).pipe(Effect.mapError(() => new ModelSourceUnavailable({
       reason: "Unreadable",
-      message: "The inference service described this model in a form Magnitude doesn't understand.",
+      message: "The inference service described this model in a form Edge doesn't understand.",
       retryable: false,
     })))
   })
@@ -587,7 +587,7 @@ export const CustomModelCommandsLive: Layer.Layer<
         })),
       }).pipe(Effect.mapError(() => new ModelSourceUnavailable({
         reason: "Unreadable",
-        message: "The inference service described this model's context options in a form Magnitude doesn't understand.",
+        message: "The inference service described this model's context options in a form Edge doesn't understand.",
         retryable: false,
       })))
     })
@@ -605,7 +605,7 @@ export const CustomModelCommandsLive: Layer.Layer<
         onNone: () => Effect.fail(new InvalidModelReference({ reference: key, message: "This drafter isn't available for this model." })),
         onSome: (other) => listNativeDrafterCandidates(target, Option.some(other)).pipe(
           Effect.flatMap(({ entered }) => Option.match(entered, {
-            onNone: () => Effect.fail(new InvalidModelReference({ reference: other, message: "Magnitude couldn't check this drafter." })),
+            onNone: () => Effect.fail(new InvalidModelReference({ reference: other, message: "Edge couldn't check this drafter." })),
             onSome: Effect.succeed,
           })),
         ),

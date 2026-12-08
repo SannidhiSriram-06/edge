@@ -23,7 +23,7 @@ export const modelLocationsSummary = (locations: readonly ModelLocation[]): stri
   const automatic = locations.flatMap(location => location.kind !== "Folder" && location.state === "Found" && location.enabled ? [locationNames[location.kind]] : [])
   const folders = locations.filter(location => location.kind === "Folder").length
   const parts = [...(automatic.length > 0 ? [automatic.join(", ")] : []), ...(folders > 0 ? [folderCount(folders)] : [])]
-  return parts.length > 0 ? parts.join(" · ") : "Magnitude isn’t looking anywhere else for models"
+  return parts.length > 0 ? parts.join(" · ") : "Edge isn’t looking anywhere else for models"
 }
 
 const pathText = "block truncate text-xs text-slate-500"
@@ -31,7 +31,7 @@ const sectionHeading = "font-heading text-sm font-semibold"
 const listClass = "divide-y divide-slate-200 rounded-lg border border-slate-200 dark:divide-slate-750 dark:border-slate-750"
 const rowClass = "flex items-center gap-3 px-3 py-2"
 
-/** The directories a location row lists, each marked when Magnitude can't read it or it isn't there. */
+/** The directories a location row lists, each marked when Edge can't read it or it isn't there. */
 const locationPaths = (location: ModelLocation) => shownModelLocationPaths(location).map(({ path, state }) =>
   <span key={path} className={pathText} title={path}>{state === "Found" ? path : `${state === "Unreadable" ? "Can’t read" : "Not found"} · ${path}`}</span>)
 
@@ -43,7 +43,7 @@ const folderPath = (folder: ModelLocation) => folder.paths[0].path
 
 /**
  * Manage…: the automatic locations here with an on/off switch for each, listing every directory
- * found and any Magnitude can't read with what to do about it, the ones not found tucked away, then
+ * found and any Edge can't read with what to do about it, the ones not found tucked away, then
  * your folders.
  */
 export function ModelLocationsManager({ locations, busy, notice, onToggle, onRemove, onAdd }: {
@@ -88,7 +88,7 @@ export function ModelLocationsManager({ locations, busy, notice, onToggle, onRem
       </div>
       <p className="text-xs text-slate-500">{folders.length === 0
         ? "Add a folder of GGUF files no other app manages, such as an external drive. Files added to it later appear automatically."
-        : "Magnitude watches these folders, so files added or deleted later appear or disappear."}</p>
+        : "Edge watches these folders, so files added or deleted later appear or disappear."}</p>
       {folders.length > 0 && <ul className={listClass}>
         {folders.map(folder => <li key={folderPath(folder)} className={rowClass}>
           <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{folderName(folderPath(folder))}</span>{locationPaths(folder)}{unreadableHint(folder)}</span>
@@ -99,7 +99,7 @@ export function ModelLocationsManager({ locations, busy, notice, onToggle, onRem
   </div>
 }
 
-/** Settings → Storage: one row summarizing where Magnitude looks, with Manage… opening the details as a view of Settings. */
+/** Settings → Storage: one row summarizing where Edge looks, with Manage… opening the details as a view of Settings. */
 export function ModelLocationsRow({ onManage }: { onManage: () => void }) {
   const client = useAgentClient()
   const locations = useAtomValue(client.Models.ListModelLocations({})).result
@@ -107,11 +107,11 @@ export function ModelLocationsRow({ onManage }: { onManage: () => void }) {
     hint={Result.isSuccess(locations) ? modelLocationsSummary(locations.value.locations)
       : Result.isFailure(locations) ? undefined
       : <SkeletonLine className="h-4 text-xs" width="220px" />}
-    alert={Result.isFailure(locations) ? <ErrorNotice title="Couldn’t read model locations" description="Magnitude keeps looking in the locations it already uses." /> : undefined}
+    alert={Result.isFailure(locations) ? <ErrorNotice title="Couldn’t read model locations" description="Edge keeps looking in the locations it already uses." /> : undefined}
     control={<Button size="sm" variant="outline" disabled={!Result.isSuccess(locations)} onClick={onManage}>Manage…</Button>} />
 }
 
-/** Model locations as a view of Settings: where Magnitude looks for GGUF files, which it reads and never changes. */
+/** Model locations as a view of Settings: where Edge looks for GGUF files, which it reads and never changes. */
 export function ModelLocationsView() {
   const client = useAgentClient()
   const locations = useAtomValue(client.Models.ListModelLocations({})).result
@@ -131,13 +131,13 @@ export function ModelLocationsView() {
     : Result.isFailure(toggling) ? { title: "The location wasn’t changed", description: "Try again." }
     : undefined
   return <>
-    <p className="mb-5 text-[13px] text-slate-600 dark:text-slate-400">Where Magnitude looks for GGUF files. It reads them and never changes them.</p>
-    {Result.isFailure(locations) ? <ErrorNotice title="Couldn’t read model locations" description="Magnitude keeps looking in the locations it already uses." />
+    <p className="mb-5 text-[13px] text-slate-600 dark:text-slate-400">Where Edge looks for GGUF files. It reads them and never changes them.</p>
+    {Result.isFailure(locations) ? <ErrorNotice title="Couldn’t read model locations" description="Edge keeps looking in the locations it already uses." />
       : Result.isSuccess(locations) ? <ModelLocationsManager locations={locations.value.locations} busy={busy} notice={notice}
         onToggle={(kind, enabled) => setEnabled({ kind, enabled })} onRemove={path => removeFolder({ path })} onAdd={chooseFolder} />
       : <SkeletonLine className="h-4 text-xs" width="220px" />}
     <FolderPicker open={choosing} onOpenChange={setChoosing} initialPath={Option.none()} title="Add a folder of models"
-      description="Folders on the computer running Magnitude. Magnitude reads GGUF files there and never changes them." confirmLabel="Add this folder"
+      description="Folders on the computer running Edge. Edge reads GGUF files there and never changes them." confirmLabel="Add this folder"
       onChoose={path => addFolder({ path })} />
   </>
 }

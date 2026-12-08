@@ -2,7 +2,7 @@ import { Connections as Rpcs, type HarnessConnectionsSnapshot } from "@magnitude
 import { Group } from "@magnitudedev/effect-query";
 import { mutation, query, streamQuery } from "./bind";
 
-/** The latest inspection of every supported harness on the machine running Magnitude. */
+/** The latest inspection of every supported harness on the machine running Edge. */
 const WatchHarnessConnections = streamQuery(
   Rpcs.watchHarnessConnections,
   (client) => client.connections.watchHarnessConnections,

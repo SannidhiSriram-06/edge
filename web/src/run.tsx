@@ -23,7 +23,7 @@ import { RemoteAccessProvider, SignIn } from "./remote-access"
 
 export interface ApplicationEntry<E> {
   readonly host: ApplicationHost
-  /** The Magnitude service this window manages. */
+  /** The Edge service this window manages. */
   readonly origin: Effect.Effect<string, E>
   readonly navigation: "memory" | "location"
   /** Whether this window may be on another device and so may need to sign in; a browser may. */
@@ -47,7 +47,7 @@ function SessionGate({ platform }: { platform: string | undefined }) {
   const client = useAgentClient()
   const session = useAtomValue(useMemo(() => client.runtime.atom(ApplicationSession), [client]))
   if (Result.isSuccess(session)) return <SessionProvider session={session.value}><App /></SessionProvider>
-  if (Result.isFailure(session)) return <div className="p-6"><ErrorNotice title="Magnitude couldn’t open" description="Reload this window. If it still won’t open, restart Magnitude." /></div>
+  if (Result.isFailure(session)) return <div className="p-6"><ErrorNotice title="Edge couldn’t open" description="Reload this window. If it still won’t open, restart Edge." /></div>
   return <BootShell platform={platform} />
 }
 
@@ -57,7 +57,7 @@ export const renderApplication = <E,>(entry: ApplicationEntry<E>) => {
   const renderWithBoundary = (content: ReactNode) => root.render(
     <ErrorBoundary
       className="p-6"
-      title="Magnitude ran into an unexpected error"
+      title="Edge ran into an unexpected error"
       description="Reload this window to continue."
       actionLabel="Reload"
       onReset={() => window.location.reload()}
@@ -93,6 +93,6 @@ export const renderApplication = <E,>(entry: ApplicationEntry<E>) => {
   })
   Effect.runPromise(boot).catch(error => {
     console.error(error)
-    root.render(<div className="p-6"><ErrorNotice title="Magnitude couldn’t open" description="Quit Magnitude and open it again." /></div>)
+    root.render(<div className="p-6"><ErrorNotice title="Edge couldn’t open" description="Quit Edge and open it again." /></div>)
   })
 }

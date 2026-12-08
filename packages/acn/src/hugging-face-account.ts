@@ -32,7 +32,7 @@ import {
 import { MagnitudeStorage, type HuggingFaceCredential } from "@magnitudedev/storage"
 import { AcnChanges } from "./changes"
 
-/** Magnitude's public Hugging Face OAuth app: no secret, loopback redirects on any port. */
+/** Edge's public Hugging Face OAuth app: no secret, loopback redirects on any port. */
 export interface HuggingFaceOAuthSettings {
   readonly hubUrl: string
   readonly clientId: string
@@ -374,7 +374,7 @@ export const HuggingFaceAccountLive: Layer.Layer<
       const url = new URL(request.url, "http://127.0.0.1")
       if (url.pathname !== "/callback") return HttpServerResponse.text("Not found", { status: 404 })
       if (url.searchParams.get("state") !== expectedState) {
-        return callbackPage("This sign-in link is out of date", "Start signing in to Hugging Face again from Magnitude.", 400)
+        return callbackPage("This sign-in link is out of date", "Start signing in to Hugging Face again from Edge.", 400)
       }
       yield* Deferred.succeed(callback, {
         code: Option.fromNullable(url.searchParams.get("code")),
@@ -385,8 +385,8 @@ export const HuggingFaceAccountLive: Layer.Layer<
         Effect.orElseSucceed(() => false),
       )
       return succeeded
-        ? callbackPage("Signed in to Magnitude", "You can close this tab.", 200)
-        : callbackPage("Magnitude couldn’t sign in to Hugging Face", "Close this tab and try again from Magnitude.", 400)
+        ? callbackPage("Signed in to Edge", "You can close this tab.", 200)
+        : callbackPage("Edge couldn’t sign in to Hugging Face", "Close this tab and try again from Edge.", 400)
     })
     const body = Effect.gen(function* () {
       const server = yield* BunHttpServer.make({ hostname: "127.0.0.1", port: 0 })
@@ -425,7 +425,7 @@ export const HuggingFaceAccountLive: Layer.Layer<
     )
     yield* runFlow(attemptId, body)
     const authorizationUrl = yield* Deferred.await(authorization).pipe(
-      Effect.mapError(() => signInFailed("Magnitude couldn’t start signing in to Hugging Face. Try again.")),
+      Effect.mapError(() => signInFailed("Edge couldn’t start signing in to Hugging Face. Try again.")),
     )
     return { attemptId, authorizationUrl }
   })
@@ -435,7 +435,7 @@ export const HuggingFaceAccountLive: Layer.Layer<
     const device = yield* postForm("/oauth/device", { client_id: settings.clientId, scope: settings.scopes }, DeviceAuthorization).pipe(
       Effect.tapError(attemptFailed(attemptId)),
       Effect.mapError((failure) => signInFailed(failure._tag === "OAuthUnavailable"
-        ? "Magnitude couldn’t reach Hugging Face. Check your internet connection, then try again."
+        ? "Edge couldn’t reach Hugging Face. Check your internet connection, then try again."
         : "Hugging Face didn’t start the sign-in. Try again.")),
     )
     const interval = Math.max(1, Math.ceil(device.interval ?? 5))
@@ -494,7 +494,7 @@ export const HuggingFaceAccountLive: Layer.Layer<
       Effect.zipRight(FiberHandle.clear(flow)),
       Effect.zipRight(FiberHandle.clear(renewal)),
       Effect.zipRight(storage.auth.removeHuggingFace),
-      Effect.mapError(() => signInFailed("Magnitude couldn’t remove the saved Hugging Face sign-in. Try again.")),
+      Effect.mapError(() => signInFailed("Edge couldn’t remove the saved Hugging Face sign-in. Try again.")),
       Effect.zipRight(update(() => ({ credential: Option.none(), attempt: Option.none(), signedOutReason: Option.none() }))),
     ),
   })

@@ -54,7 +54,7 @@ const fromConfig = (models: Option.Option<CustomModelsConfig>) => Option.getOrEl
 
 const saveFailed = new LocalModelMutationFailed({
   code: "custom_models_save_failed",
-  message: "Your model choices could not be saved. Check access to the Magnitude configuration and try again.",
+  message: "Your model choices could not be saved. Check access to the Edge configuration and try again.",
   retryable: true,
 })
 

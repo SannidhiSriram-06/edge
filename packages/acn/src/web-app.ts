@@ -38,7 +38,7 @@ const CONTENT_TYPES: Record<string, string> = {
 export const WEB_APP_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 const NOT_BUILT = [
-  "Magnitude local service.",
+  "Edge local service.",
   "",
   "The browser app has not been built in this checkout. Run `bun run --filter @magnitudedev/web build`,",
   "or start the Vite entry with `bun run --filter @magnitudedev/web dev`.",

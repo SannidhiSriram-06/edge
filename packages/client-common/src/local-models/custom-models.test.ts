@@ -43,7 +43,7 @@ describe("unsupported reasons in the UI", () => {
       reference: "owner/model-GGUF:Q2_K",
       version: "Q2_K",
       verdict: { _tag: "Unsupported", reasons: [reason({ _tag: "WeightTypes", types: [{ ggmlType: "Q2_K", tensorCount: 2 }] })] },
-    }))).toBe("Magnitude can't run Q2_K: Uses Q2_K weights, which Magnitude doesn't support yet.")
+    }))).toBe("Edge can't run Q2_K: Uses Q2_K weights, which Edge doesn't support yet.")
     expect(modelVersionNotRunnableMessage(new ModelVersionNotRunnable({
       reference: "owner/model-GGUF:Q8_0",
       version: "Q8_0",
@@ -59,7 +59,7 @@ describe("unsupported reasons in the UI", () => {
     expect(drafterNotUsableMessage(new DrafterNotUsable({
       reference: "LiquidAI/LFM2.5-1.2B-Instruct-DSpark-GGUF/LFM2.5-1.2B-Instruct-DSpark-Q4_K_M.gguf",
       reasons: [reason({ _tag: "MissingMetadata", key: "dflash.attention.causal" })],
-    }))).toBe("This drafter can't be used with this model: Is missing a setting Magnitude needs (dflash.attention.causal).")
+    }))).toBe("This drafter can't be used with this model: Is missing a setting Edge needs (dflash.attention.causal).")
     expect(drafterNotUsableMessage(new DrafterNotUsable({ reference: "x", reasons: [] })))
       .toBe("This drafter can't be used with this model.")
   })
@@ -83,20 +83,20 @@ describe("unsupported reasons in the UI", () => {
       { _tag: "UnsupportedFormat" },
     ].map((value) => unsupportedReasonMessage(reason(value)))).toEqual([
       "No kernels for the deepseek4 architecture",
-      "Uses IQ1_M weights, which Magnitude doesn't support yet",
-      "Uses rope frequency scaling, which Magnitude doesn't support yet",
-      "Has parts Magnitude doesn't recognize (rope_freqs.weight)",
-      "Has parts Magnitude doesn't recognize (llama.rope.scaling.type)",
-      "Is missing a setting Magnitude needs (dflash.attention.causal)",
-      "Uses a tokenizer Magnitude doesn't support",
+      "Uses IQ1_M weights, which Edge doesn't support yet",
+      "Uses rope frequency scaling, which Edge doesn't support yet",
+      "Has parts Edge doesn't recognize (rope_freqs.weight)",
+      "Has parts Edge doesn't recognize (llama.rope.scaling.type)",
+      "Is missing a setting Edge needs (dflash.attention.causal)",
+      "Uses a tokenizer Edge doesn't support",
       "Its chat template can't be read",
-      "Uses a tied output layer, which Magnitude doesn't support yet",
+      "Uses a tied output layer, which Edge doesn't support yet",
       "Drafting with a separate nemotron_h_moe file isn't supported yet",
       "Its drafter wasn't built for this model",
       "Its layer sizes aren't supported on this GPU",
       "Its layer sizes aren't supported on this GPU",
-      "Magnitude can't read this file",
-      "Stored in a format Magnitude can't read yet",
+      "Edge can't read this file",
+      "Stored in a format Edge can't read yet",
     ])
   })
 
@@ -118,18 +118,18 @@ describe("unsupported reasons in the UI", () => {
     expect(unsupportedReasonMessage(reason({
       _tag: "WeightTypes",
       types: [{ ggmlType: "Q2_K", tensorCount: 2 }, { ggmlType: "IQ1_M", tensorCount: 40 }, { ggmlType: "TQ1_0", tensorCount: 1 }],
-    }))).toBe("Uses Q2_K, IQ1_M, and TQ1_0 weights, which Magnitude doesn't support yet")
+    }))).toBe("Uses Q2_K, IQ1_M, and TQ1_0 weights, which Edge doesn't support yet")
     expect(unsupportedReasonMessage(reason({ _tag: "SlidingWindow", detail: "window 4096" })))
-      .toBe("Magnitude can't run this model (window 4096)")
+      .toBe("Edge can't run this model (window 4096)")
     expect(unsupportedReasonMessage(reason({ _tag: "SlidingWindow", detail: "" })))
-      .toBe("Magnitude can't run this model")
+      .toBe("Edge can't run this model")
   })
 
   it("says a search result's architecture isn't run yet", () => {
     expect(searchResultUnsupportedMessage([reason({ _tag: "Architecture", architecture: "deepseek4" })]))
-      .toBe("Magnitude doesn't run deepseek4 yet")
+      .toBe("Edge doesn't run deepseek4 yet")
     expect(searchResultUnsupportedMessage([reason({ _tag: "Unreadable" })]))
-      .toBe("Magnitude can't read this repository's model files")
+      .toBe("Edge can't read this repository's model files")
   })
 
   it("collapses reasons that read the same", () => {
@@ -147,12 +147,12 @@ describe("unsupported reasons in the UI", () => {
       reason({ _tag: "UnrecognizedMetadata", key: "gemma4.b" }),
       reason({ _tag: "Architecture", architecture: "deepseek4" }),
     ])).toEqual([
-      "Has parts Magnitude doesn't recognize (60 tensors)",
-      "Has parts Magnitude doesn't recognize (2 metadata keys)",
+      "Has parts Edge doesn't recognize (60 tensors)",
+      "Has parts Edge doesn't recognize (2 metadata keys)",
       "No kernels for the deepseek4 architecture",
     ])
     expect(unsupportedReasonMessages([reason({ _tag: "UnrecognizedTensor", name: "blk.15.attn_k" })]))
-      .toEqual(["Has parts Magnitude doesn't recognize (blk.15.attn_k)"])
+      .toEqual(["Has parts Edge doesn't recognize (blk.15.attn_k)"])
   })
 })
 
@@ -165,7 +165,7 @@ const candidate = (overrides: Partial<DrafterCandidate>): DrafterCandidate => ({
     commit: "main",
     path: HuggingFaceArtifactSelectorSchema.make("Setup-Model-DFlash.gguf"),
   },
-  name: "Magnitude DFlash for Setup Model",
+  name: "Edge DFlash for Setup Model",
   label: "Trained for Setup Model",
   sizeBytes: 900_000_000,
   lineage: "Lineage",
@@ -325,7 +325,7 @@ describe("custom models in client projections", () => {
     expect(localModelIsInstalled(found)).toBe(true)
     expect(localModelProviderModelId(found)).toEqual(Option.some(customModelId))
     expect(localModelSourceTag(found)).toEqual(Option.some("Hugging Face cache"))
-    expect(localModelSourceTag(makeSetupModel(true))).toEqual(Option.some("Magnitude"))
+    expect(localModelSourceTag(makeSetupModel(true))).toEqual(Option.some("Edge"))
     expect(localModelSourceTag(makeSetupModel(false))).toEqual(Option.none())
     expect(catalogVariantOfName([makeSetupModel(false)], found.presentation.variantOf)).toEqual(Option.some("Setup Model"))
     expect(catalogVariantOfName([], Option.some(HuggingFaceFormModelIdSchema.make("hf:owner/other/other-q4.gguf")))).toEqual(Option.none())
@@ -383,9 +383,9 @@ describe("repositories where nothing runs", () => {
   it("says why no version runs from the engine's verdicts", () => {
     expect(noRunnableVersionReason([version("Q8_0", tooLarge)])).toEqual(Option.some("Every version is too large for this machine."))
     expect(noRunnableVersionReason([version("Q4_K_M", unsupportedTensors(60)), version("Q8_0", unsupportedTensors(60))]))
-      .toEqual(Option.some("Magnitude can't run any version: Has parts Magnitude doesn't recognize (60 tensors)."))
+      .toEqual(Option.some("Edge can't run any version: Has parts Edge doesn't recognize (60 tensors)."))
     expect(noRunnableVersionReason([version("Q8_0", tooLarge), version("Q4_K_M", unsupportedTensors(1))]))
-      .toEqual(Option.some("Some versions are too large for this machine, and Magnitude can't run the others: Has parts Magnitude doesn't recognize (blk.0.attn_k)."))
+      .toEqual(Option.some("Some versions are too large for this machine, and Edge can't run the others: Has parts Edge doesn't recognize (blk.0.attn_k)."))
   })
 
   it("counts a part once however many versions name it", () => {
@@ -395,13 +395,13 @@ describe("repositories where nothing runs", () => {
     })
     const versions = Array.from({ length: 24 }, (_, index) => version(`V${index}`, recurrentLayers))
     expect(noRunnableVersionReason(versions))
-      .toEqual(Option.some("Magnitude can't run any version: Has parts Magnitude doesn't recognize (qwen35.attention.recurrent_layers)."))
+      .toEqual(Option.some("Edge can't run any version: Has parts Edge doesn't recognize (qwen35.attention.recurrent_layers)."))
     const ropeFrequencies = assessment({
       _tag: "Unsupported",
       reasons: [reason({ _tag: "UnrecognizedTensor", name: "rope_freqs.weight" })],
     })
     expect(noRunnableVersionReason(Array.from({ length: 15 }, (_, index) => version(`V${index}`, ropeFrequencies))))
-      .toEqual(Option.some("Magnitude can't run any version: Has parts Magnitude doesn't recognize (rope_freqs.weight)."))
+      .toEqual(Option.some("Edge can't run any version: Has parts Edge doesn't recognize (rope_freqs.weight)."))
   })
 
   it("says nothing when some version fits or hasn't been checked", () => {

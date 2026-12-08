@@ -7,13 +7,14 @@ import { formatContext, formatStorageSize } from "@magnitudedev/client-common"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
+import { FLOATING_MENU_ATTRIBUTE, FloatingMenu } from "../ui/floating-menu"
 import { HuggingFaceLogo, LabLogo, modelLabs, type ModelLab } from "../model-logo"
 import { cn } from "@/lib/utils"
 import { ContextText, LabMark, PlacementBar, RepositoryLink, Speed } from "./parts"
 import type { QuantView } from "./view"
 import { FailureDetails } from "../failure-details"
 
-/** A model on this computer, with where it lives and what Magnitude could tell about its source. */
+/** A model on this computer, with where it lives and what Edge could tell about its source. */
 export interface OwnedModel {
   readonly modelId: string
   readonly name: string
@@ -59,9 +60,17 @@ function useDismiss(open: boolean, close: () => void) {
   const ref = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     if (!open) return
-    const listener = (event: MouseEvent) => { if (!ref.current?.contains(event.target as Node)) close() }
+    const target = (event: Event) => event.target instanceof Element ? event.target : null
+    const listener = (event: MouseEvent) => { if (!ref.current?.contains(target(event)) && !target(event)?.closest(`[${FLOATING_MENU_ATTRIBUTE}]`)) close() }
+    const dismiss = () => close()
     document.addEventListener("mousedown", listener)
-    return () => document.removeEventListener("mousedown", listener)
+    window.addEventListener("resize", dismiss)
+    document.addEventListener("scroll", dismiss, true)
+    return () => {
+      document.removeEventListener("mousedown", listener)
+      window.removeEventListener("resize", dismiss)
+      document.removeEventListener("scroll", dismiss, true)
+    }
   }, [open, close])
   return ref
 }
@@ -107,14 +116,14 @@ function FilterMenu({ filters, setFilters, labs }: { filters: ModelFilters; setF
   const active = (filters.lab ? 1 : 0) + (filters.usOnly ? 1 : 0)
   return <span ref={ref} className="relative">
     <Button size="icon-sm" variant={active > 0 ? "secondary" : "ghost"} aria-label={active > 0 ? `Filter (${active} on)` : "Filter"} title="Filter" onClick={() => setOpen(value => !value)}><FunnelSimpleIcon /></Button>
-    {open && <div className="absolute right-0 top-8 z-20 w-56 border border-slate-950 bg-white p-1.5 text-[13px] text-slate-800 shadow-lg dark:border-slate-750 dark:bg-slate-850 dark:text-slate-200">
+    {open && <FloatingMenu trigger={ref} className="w-56 border border-slate-950 bg-white p-1.5 text-[13px] text-slate-800 shadow-lg dark:border-slate-750 dark:bg-slate-850 dark:text-slate-200">
       <p className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-slate-500">Lab</p>
       {[null, ...labs].map(lab => <button key={lab?.name ?? "any"} type="button" onClick={() => setFilters({ ...filters, lab })} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-navy-600 hover:text-white dark:hover:bg-navy-600 dark:hover:text-white">
         {lab ? <LabLogo lab={lab} className="size-4" /> : <CubeIcon className="size-4 text-slate-400" />}{lab?.name ?? "Any lab"}{(filters.lab?.name ?? null) === (lab?.name ?? null) && <CheckIcon className="ml-auto size-3.5 text-blue-600" />}
       </button>)}
       <div className="my-1 border-t border-slate-200 dark:border-slate-750" />
       <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-navy-600 hover:text-white dark:hover:bg-navy-600 dark:hover:text-white"><input type="checkbox" checked={filters.usOnly} onChange={event => setFilters({ ...filters, usOnly: event.target.checked })} className="accent-blue-600" />Only US developers</label>
-    </div>}
+    </FloatingMenu>}
   </span>
 }
 
@@ -130,13 +139,13 @@ function ModelMenu({ model, onExploreQuants, onRemove }: { model: OwnedModel; on
   const shown = useReveal()
   return <span ref={ref} className="relative">
     <Button size="icon-sm" variant="ghost" aria-label="More" onClick={() => setOpen(value => !value)}><DotsThreeIcon className="size-4" /></Button>
-    {open && <div className="absolute right-0 top-8 z-20 w-48 border border-slate-950 bg-white p-1 text-[13px] text-slate-800 shadow-lg dark:border-slate-750 dark:bg-slate-850 dark:text-slate-200">
+    {open && <FloatingMenu trigger={ref} className="w-48 border border-slate-950 bg-white p-1 text-[13px] text-slate-800 shadow-lg dark:border-slate-750 dark:bg-slate-850 dark:text-slate-200">
       <button type="button" onClick={() => { setOpen(false); onExploreQuants() }} className={item}><MagnifyingGlassIcon className="size-3.5" />Explore other quants</button>
       {shown && model.location && <button type="button" onClick={() => { setOpen(false); shown.reveal(model.location!) }} className={item}><FolderOpenIcon className="size-3.5" />{shown.label}</button>}
       {model.found
         ? <button type="button" onClick={() => { setOpen(false); onRemove() }} className={item}><EyeSlashIcon className="size-3.5" />Hide</button>
         : <button type="button" onClick={() => { setOpen(false); setConfirming(true) }} className={cn(item, "text-red-600 dark:text-red-400")}><TrashIcon className="size-3.5" />Delete…</button>}
-    </div>}
+    </FloatingMenu>}
     <Dialog open={confirming} onOpenChange={setConfirming}>
       <DialogContent showCloseButton={false}>
         <DialogTitle className="font-heading text-base font-semibold">Delete {model.name}{model.quant.bits > 0 ? ` ${model.quant.bits}-bit` : ""}?</DialogTitle>
@@ -231,7 +240,7 @@ function Details({ model, onDrafter, onContext, onQuickContext }: {
   </div>
 }
 
-export function Unrunnable({ files, title = "Doesn’t run in Magnitude yet" }: { files: readonly UnrunnableFile[]; title?: string }) {
+export function Unrunnable({ files, title = "Doesn’t run in Edge yet" }: { files: readonly UnrunnableFile[]; title?: string }) {
   const [open, setOpen] = useState(false)
   if (files.length === 0) return null
   return <div className="mt-3">

@@ -69,8 +69,8 @@ describe("a window's service connection", () => {
   it("fails with the owner's message when the service could not start", async () => {
     const owner = Effect.runSync(SubscriptionRef.make(snapshot(new Starting({ attempt: 0, health: Option.none() }))))
     const { exit } = await connect(Option.some(owner.changes), () =>
-      SubscriptionRef.set(owner, snapshot(new Failed({ message: "Magnitude service could not start." }))))
-    expect(exit).toEqual(Exit.fail(expect.objectContaining({ _tag: "ServiceStartFailed", message: "Magnitude service could not start." })))
+      SubscriptionRef.set(owner, snapshot(new Failed({ message: "Edge service could not start." }))))
+    expect(exit).toEqual(Exit.fail(expect.objectContaining({ _tag: "ServiceStartFailed", message: "Edge service could not start." })))
   })
 
   it("reports a browser's unreachable service at once", async () => {
