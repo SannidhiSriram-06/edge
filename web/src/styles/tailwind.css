@@ -1,7 +1,8 @@
 @import "@fontsource-variable/inter-tight/wght.css";
 @import "@fontsource-variable/inter-tight/wght-italic.css";
 @import "@fontsource-variable/geist-mono/wght.css";
-@import "@fontsource-variable/space-grotesk/wght.css";
+@import "@fontsource/chakra-petch/500.css";
+@import "@fontsource/chakra-petch/600.css";
 @import "tailwindcss" source(none);
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -153,7 +154,7 @@
 
   --font-sans: "Inter Tight Variable", "Inter Tight", "Helvetica Neue", Arial, system-ui, sans-serif;
   --font-heading: "Inter Tight Variable", "Inter Tight", "Helvetica Neue", Arial, system-ui, sans-serif;
-  --font-display: "Chakra Petch", "Space Grotesk Variable", "Space Grotesk", "Inter Tight Variable", sans-serif;
+  --font-display: "Chakra Petch", "Inter Tight Variable", sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
     "Liberation Mono", monospace;
 

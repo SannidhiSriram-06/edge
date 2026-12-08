@@ -15,7 +15,7 @@
     "@effect/platform": "^0.96.0",
     "@fontsource-variable/geist-mono": "^5.3.1",
     "@fontsource-variable/inter-tight": "^5.3.1",
-    "@fontsource-variable/space-grotesk": "^5.3.1",
+    "@fontsource/chakra-petch": "^5.3.1",
     "@magnitudedev/client-common": "workspace:*",
     "@magnitudedev/sdk": "workspace:*",
     "@phosphor-icons/react": "^2.1.10",

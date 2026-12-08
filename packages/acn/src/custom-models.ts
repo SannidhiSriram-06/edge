@@ -306,9 +306,13 @@ export const localModelsConfiguration = (
       }),
     }]
   }),
-  contexts: Option.some(Object.entries(config.contexts).flatMap(([modelId, tokens]): readonly Native.ContextAttachment[] =>
-    tokens !== undefined && isCanonicalModelId(modelId)
-      ? [{ modelId, context: { _tag: "Fixed", tokens } }]
-      : [],
-  )),
+  // Left out while empty: an engine built before per-model contexts rejects the field, and an absent one means none.
+  contexts: Option.liftPredicate(
+    Object.entries(config.contexts).flatMap(([modelId, tokens]): readonly Native.ContextAttachment[] =>
+      tokens !== undefined && isCanonicalModelId(modelId)
+        ? [{ modelId, context: { _tag: "Fixed", tokens } }]
+        : [],
+    ),
+    attachments => attachments.length > 0,
+  ),
 })

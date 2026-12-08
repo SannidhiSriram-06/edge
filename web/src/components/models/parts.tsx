@@ -540,7 +540,7 @@ export function ModelCardShell({ lab, title, badge, note, detail, quant, sizeLab
     active
       ? "border-blue-600 ring-1 ring-blue-600/30 dark:border-blue-400"
       : featured
-        ? "border-blue-300 hover:border-blue-400 dark:border-blue-500/45 dark:hover:border-blue-400/70"
+        ? "border-slate-950 dark:border-slate-450"
         : "border-slate-200 hover:border-slate-300 dark:border-slate-750 dark:hover:border-slate-700",
   )}>
     {/* The card opens from a button laid over it, so the repository link in its line is beside the button, not inside it. */}
@@ -553,7 +553,7 @@ export function ModelCardShell({ lab, title, badge, note, detail, quant, sizeLab
       </span>
       <span className="flex items-center gap-4">
         <span className="grid grid-cols-[84px_minmax(64px,120px)] gap-4 text-right">
-          <span><span className="block text-[15px] font-medium tabular-nums text-slate-900 dark:text-slate-100">{quant.fits && quant.speed !== null ? `~${formatSpeed(quant.speed)}` : "—"}</span><span className="block whitespace-nowrap text-[11px] text-slate-500">{quant.phrase ?? fitLabel(quant)}</span></span>
+          <span><span className="block font-display text-[18px] font-semibold leading-6 tabular-nums text-slate-900 dark:text-slate-100">{quant.fits && quant.speed !== null ? `~${formatSpeed(quant.speed)}` : "—"}</span><span className="block whitespace-nowrap text-[11px] text-slate-500">{quant.phrase ?? fitLabel(quant)}</span></span>
           <span className="min-w-0"><span className="block text-[15px] font-medium tabular-nums text-slate-900 dark:text-slate-100">{formatStorageSize(quant.sizeBytes)}</span><span className="block truncate whitespace-nowrap text-[11px] text-slate-500">{sizeLabel}</span></span>
         </span>
         {disclosure === "chevron"
