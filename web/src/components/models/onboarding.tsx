@@ -90,7 +90,19 @@ export function Onboarding({ machine, gpuPicker, preparation, discovered, unrunn
       <DialogTitle className="font-heading text-lg font-semibold">Choose a model</DialogTitle>
       <Button variant="ghost" size="sm" onClick={onFinish}>Skip</Button>
     </div>
-    <div ref={body} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto bg-slate-50 px-6 pb-6 pt-5 outline-none dark:bg-slate-900/40">
+    <div className="flex min-h-0 flex-1">
+    <aside aria-hidden="true" className="hidden w-[220px] shrink-0 flex-col justify-between bg-slate-950 p-6 text-slate-50 dark:bg-slate-900 md:flex">
+      <div>
+        <p className="font-heading text-[22px] font-semibold leading-7 tracking-[-0.015em]">Welcome to Edge</p>
+        <p className="mt-2 text-[13px] text-slate-300">Models run on this computer. Nothing leaves it.</p>
+      </div>
+      <ol className="space-y-3 font-mono text-xs">
+        <li className="flex items-center gap-2"><span className={`size-2 ${measuring ? "bg-violet-400" : "bg-green-400"}`} />{measuring ? "Reading your machine" : machine ? machine.name : "Your machine"}</li>
+        <li className="flex items-center gap-2"><span className={`size-2 ${measuring ? "bg-slate-600" : "bg-orange-500"}`} />Choose a model</li>
+        <li className="flex items-center gap-2"><span className="size-2 bg-slate-600" />Start chatting</li>
+      </ol>
+    </aside>
+    <div ref={body} tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-slate-50 px-6 pb-6 pt-5 outline-none dark:bg-slate-900/40">
       <div>{machine ? <MachineCard machine={machine} gpuPicker={gpuPicker} /> : <MachineCardSkeleton />}</div>
       {roomNote && <p className="mt-3 flex items-center gap-2 px-1 text-sm text-slate-600 dark:text-slate-400"><InfoIcon className="size-4 shrink-0" />{roomNote}</p>}
       {preparation && <PreparationProgress steps={preparation} />}
@@ -120,6 +132,7 @@ export function Onboarding({ machine, gpuPicker, preparation, discovered, unrunn
       <RecommendedForYourMachine recommendations={recommendations} placeholder={measuring ? <OfferedModelsSkeleton firstOpened /> : null} benchmark={null}
         usOnly={usOnly} setUsOnly={setUsOnly} owned={owned} selection={selection} className={roomNote && !preparation && discovered.length === 0 ? "mt-5" : "mt-8"} />
 
+    </div>
     </div>
     <div className="flex items-center justify-between gap-4 border-t border-slate-200 px-6 py-4 dark:border-slate-750">
       <div className="min-w-0 flex-1">{storage}</div>

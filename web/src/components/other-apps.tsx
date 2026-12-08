@@ -23,8 +23,8 @@ export function OtherApps({ origin, model, platform, remote = false, networkAcce
   const [showExample, setShowExample] = useState(false)
   const baseUrl = `${origin}/inference/v1`
   return <section aria-label="Other apps and agents">
-    <h2 className={pageLayout.harnessHeading}>Other apps and agents</h2>
-    <article className={`${pageLayout.harnessGrid} ${pageLayout.harnessCard}`}>
+    <h2 className={pageLayout.harnessHeading}>Endpoint</h2>
+    <article className={`${pageLayout.harnessGrid} ${pageLayout.harnessCard} border-l-4 border-l-green-400`}>
       <div className="flex min-w-0 items-center gap-3">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-slate-800 dark:text-blue-400"><PlugsIcon aria-hidden="true" className="size-4" /></span>
         <div className="min-w-0">

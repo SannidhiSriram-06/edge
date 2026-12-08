@@ -32,7 +32,7 @@ import {
   type Icon,
 } from "@phosphor-icons/react"
 import { CopyCommand } from "./components/copy-command"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { Atom, Result, useAtomValue, useAtomSet, useAtomMount } from "@effect-atom/atom-react"
 import { Cause, Effect, Equivalence, Option } from "effect"
 import { type LocalModelsState, type ProviderModelId } from "@magnitudedev/sdk"
@@ -51,9 +51,13 @@ import {
   useLocalInferenceHardware,
   formatStorageSize,
   localModelConnectionOptions,
+  useLocalModelMutations,
 } from "@magnitudedev/client-common"
 import { appearanceReadError } from "./appearance"
 import { useNavigate, useServerPlatform, useSession } from "./session"
+import { CommandPalette, usePaletteShortcuts } from "./components/command-palette"
+import { EngineStrip } from "./components/engine-strip"
+import { ServingDeck } from "./components/models/serving-deck"
 import { useReconnectAttempt, useServiceObservation, type ServiceObservation, type ServiceView } from "./service-view"
 import { signOut, useDisconnectWarning, useRemoteAccess, viewerPlatform } from "./remote-access"
 import { useNarrowViewport } from "./lib/viewport"
@@ -146,12 +150,13 @@ function ModelsPage({ observation }: { observation: ServiceObservation }) {
       </div>
       {ready ? <ExploreModelsButton onClick={() => explore({ query: "", first: null })} /> : <Skeleton aria-hidden="true" className="h-9 w-36" />}
     </div>
-    {ready && Result.isSuccess(hardware) ? <MachineStrip machine={machineView(hardware.value)} formFactor={hardware.value.identity.formFactor} /> : <div className="mb-5" />}
-    <div>
+    {ready && <ServingDeck />}
+    <div className="mt-6">
       {ready ? <ModelsScreen onExplore={explore} empty={<NoModelsYet memory={memory} />} />
         : Result.isFailure(observation.service) ? <ErrorNotice title="Edge needs your attention" description="The inference service is unavailable." />
         : <ModelsSkeleton startingService />}
     </div>
+    {ready && Result.isSuccess(hardware) ? <MachineStrip machine={machineView(hardware.value)} formFactor={hardware.value.identity.formFactor} /> : null}
   </>
 }
 function Connections({ serviceReady, selectedModel }: { serviceReady: boolean; selectedModel: Option.Option<ProviderModelId> }) {
@@ -178,10 +183,10 @@ function Connections({ serviceReady, selectedModel }: { serviceReady: boolean; s
   return <div className="flex flex-col gap-6">
     {!serviceReady && <p className="text-sm text-slate-500">{desktop ? "Configuration checks are available. Check the service in Settings before connecting a harness." : "Check the service in Settings before setting up an agent."}</p>}
     {serviceReady && !canConnect && !Result.isInitial(models) && <ErrorNotice severity={Result.isFailure(models) ? "error" : "info"} title={Result.isFailure(models) ? "Couldn’t check available models" : "Download a model to connect an agent"} description={Result.isFailure(models) ? "Check the service in Settings." : "Choose a compatible model. It doesn’t need to be loaded."} actions={!Result.isFailure(models) && <Button variant="outline" size="sm" className="mt-1" onClick={() => navigate("models")}>Open Models</Button>} />}
+    {Option.isSome(apiOrigin) && <OtherApps origin={apiOrigin.value} model={defaultModel} platform={remote ? viewerPlatform() : platform} remote={remote} networkAccess={Result.isSuccess(network) && network.value.enabled} onOpenSettings={() => navigate("settings")} />}
     {desktop
       ? <DesktopHarnessConnections canConnect={canConnect} models={commandModels} defaultModel={defaultModel} platform={platform} selectedModel={selectedModel} />
       : Option.isSome(apiOrigin) && <HarnessSetupList defaultModel={defaultModel} origin={apiOrigin.value} remote={remote} platform={viewerPlatform()} />}
-    {Option.isSome(apiOrigin) && <OtherApps origin={apiOrigin.value} model={defaultModel} platform={remote ? viewerPlatform() : platform} remote={remote} networkAccess={Result.isSuccess(network) && network.value.enabled} onOpenSettings={() => navigate("settings")} />}
   </div>
 }
 /** One-click connections, for the desktop app only: it runs where the agents run. */
@@ -560,7 +565,6 @@ function SettingsModal({ observation, initial, onClose }: { observation: Service
   const client = useAgentClient()
   const navigate = useNavigate()
   const { remote } = useRemoteAccess()
-  const narrow = useNarrowViewport()
   const [tab, setTab] = useState(initial)
   const [locations, setLocations] = useState(false)
   const refreshUpdateState = useAtomSet(client.Application.RefreshApplicationUpdateState)
@@ -568,21 +572,14 @@ function SettingsModal({ observation, initial, onClose }: { observation: Service
   useAtomMount(useMemo(() => Atom.make(Effect.all([Atom.refresh(client.Configuration.GetModelStorage({})), Atom.refresh(client.Configuration.GetNetworkAccess({})), Atom.refresh(client.Models.ListModelLocations({}))], { discard: true })), [client]))
   const choose = (next: SettingsTab) => { setLocations(false); setTab(next) }
   return <AppModal title="Settings" onClose={onClose}>
-    <div className={narrow ? "flex min-h-0 flex-1 flex-col" : "flex min-h-0 flex-1"}>
-      {narrow
-        ? <div className="shrink-0 border-b border-slate-200 px-6 py-3 dark:border-slate-750">
-            <Select items={settingsTabs.map(({ key, label }) => ({ value: key, label }))} value={tab} onValueChange={next => { if (next) choose(next as SettingsTab) }}>
-              <SelectTrigger aria-label="Settings section" className="w-full text-[13px]"><SelectValue /></SelectTrigger>
-              <SelectContent>{settingsTabs.map(({ key, label }) => <SelectItem key={key} value={key}>{label}</SelectItem>)}</SelectContent>
-            </Select>
-          </div>
-        : <nav aria-label="Settings sections" className="flex w-44 shrink-0 flex-col gap-0.5 border-r border-slate-200 p-3 dark:border-slate-750">
-            {settingsTabs.map(({ key, label, icon: TabIcon }) =>
-              <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => choose(key)}
-                className={`flex h-8 items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-medium ${tab === key ? "bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
-                <TabIcon className="size-4 shrink-0" />{label}
-              </button>)}
-          </nav>}
+    <div className="flex min-h-0 flex-1">
+      <nav aria-label="Settings sections" className="flex w-[136px] shrink-0 flex-col gap-0.5 border-r border-slate-200 bg-slate-100 py-2 dark:border-slate-700 dark:bg-slate-900">
+        {settingsTabs.map(({ key, label, icon: TabIcon }) =>
+          <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => choose(key)}
+            className={`flex h-8 items-center gap-2 px-3 text-left text-[13px] ${tab === key ? "bg-slate-50 font-semibold text-slate-950 shadow-[inset_2px_0_0_var(--magnitude-orange-500)] dark:bg-slate-800 dark:text-slate-150" : "text-slate-600 hover:bg-slate-150 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+            <TabIcon className="size-4 shrink-0" />{label}
+          </button>)}
+      </nav>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {locations ? <>
           <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-6 py-3 dark:border-slate-750">
@@ -633,7 +630,12 @@ export function App() {
     : (service === null && !Result.isFailure(observation.service)) || service?._tag === "Starting" ? "starting"
     : "unavailable"
   const platform = Option.getOrUndefined(Option.map(session.clientWindow, window => window.platform))
-  return <><HostNotices /><QuitFailureDialog />{onboarding && <OnboardingScreen />}<SidebarUpdateProvider><AppShell page={main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<RestartRequiredBar />}>
+  const [palette, setPalette] = useState(false)
+  const { stop } = useLocalModelMutations()
+  const togglePalette = useCallback(() => setPalette(open => !open), [])
+  usePaletteShortcuts({ toggle: togglePalette, navigate, stop })
+  const ready = service?._tag === "Ready"
+  return <><HostNotices /><QuitFailureDialog />{ready && <CommandPalette open={palette} onOpenChange={setPalette} navigate={navigate} />}{onboarding && <OnboardingScreen />}<SidebarUpdateProvider><AppShell page={main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<><RestartRequiredBar />{ready && <EngineStrip onOpenPalette={togglePalette} />}</>}>
       {service?._tag === "Unreachable" ? <CannotReachMagnitude />
       : service?._tag === "Reconnecting" ? <ReconnectingToMagnitude />
       : service?._tag === "Failed" || service?._tag === "CleanupFailed" ? <MagnitudeCouldNotStart service={service} canRetry={observation.canRetry} onOpenStatus={() => navigate("settings")} />

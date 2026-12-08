@@ -395,17 +395,9 @@ export function MachineStrip({ machine, formFactor }: { machine: MachineView; fo
       ? null
       : `${active.length} of ${machine.gpus.length} GPUs`
     : chipDetail
-  const row = "flex items-baseline justify-between gap-6 border-b border-slate-200 py-3 text-sm leading-5 dark:border-slate-750"
-  const key = "font-bold uppercase text-slate-950 dark:text-slate-200"
-  return <section aria-label={`Your machine: ${machine.name}`} className="mb-10 mt-14 border-t border-slate-200 dark:border-slate-750">
-    <div className={row}>
-      <span className={key}>Your machine</span>
-      <span className="flex min-w-0 items-baseline gap-2 text-right"><span className="truncate">{machine.name}</span>{subtitle && <span className="truncate text-slate-500">{subtitle}</span>}</span>
-    </div>
-    {specs.map(spec => <div key={spec.label} className={row}>
-      <span className={key}>{spec.label}</span>
-      <span className="tabular-nums">{spec.value}</span>
-    </div>)}
+  const facts = [machine.name, ...(subtitle ? [subtitle] : []), ...specs.map(spec => `${spec.value} ${spec.label}`)]
+  return <section aria-label={`Your machine: ${machine.name}`} className="mt-8 border-t border-slate-200 pt-3 dark:border-slate-700">
+    <p className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">{facts.join(" · ")}</p>
   </section>
 }
 
