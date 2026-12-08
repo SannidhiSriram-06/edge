@@ -11,6 +11,14 @@ import { buildDesktopApplication } from "../packages/release/scripts/build/deskt
 import { runAppleBuild } from "../packages/release/scripts/apple/compile-bun"
 import { ACN_COORDINATION_REVISION, MAGNITUDE_VERSION } from "@magnitudedev/version"
 
+// The service runs the engine installation bundled below only under a development identity ("+dev."); under a release
+// identity it downloads and runs the published engine instead, so this app would never run the engine built here.
+// `bun packages/version/scripts/generate-version.ts --dev` writes that identity; run it before the desktop build.
+if (!MAGNITUDE_VERSION.includes("+dev.")) {
+  throw new Error(
+    `MAGNITUDE_VERSION is ${MAGNITUDE_VERSION}, not a development identity: run \`bun packages/version/scripts/generate-version.ts --dev\`, then \`bun run build\` in desktop/, then this script`,
+  )
+}
 const root = resolve(import.meta.dir, "..")
 const target = process.arch === "arm64" ? "bun-darwin-arm64" : "bun-darwin-x64"
 const cli = await buildCliBinary(target)

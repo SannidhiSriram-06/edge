@@ -2905,7 +2905,10 @@ fn seal_graphs(
     let released = planning.finish();
     let trimmed = seismic::return_freed_pages();
     if let Some(released) = released {
-        tracing::info!("released {released} evaluated entry shapes, returned {trimmed} freed host bytes");
+        let kept = seismic::generated::live_retained_entry_shapes();
+        tracing::info!(
+            "released {released} evaluated entry shapes, returned {trimmed} freed host bytes, {kept} entry shape sets still alive"
+        );
     } else if trimmed > 0 {
         tracing::info!("returned {trimmed} freed host bytes");
     }

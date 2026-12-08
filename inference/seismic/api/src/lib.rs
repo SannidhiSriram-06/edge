@@ -5969,6 +5969,18 @@ pub mod generated {
             .sum()
     }
 
+    /// How many compiled entry shapes are still alive in the process: after the
+    /// last planning session ends, each one still alive is a decoded module's
+    /// entry contract something other than the planning caches keeps.
+    pub fn live_retained_entry_shapes() -> usize {
+        RETAINED_ENTRY_SHAPES
+            .lock()
+            .expect("retained entry shapes poisoned")
+            .iter()
+            .filter(|shapes| shapes.strong_count() > 0)
+            .count()
+    }
+
     /// Opaque proof that a generated entry name resolved in its own checked
     /// module. Generated code can pass it back to Seismic, but consumers
     /// never observe or fabricate compiler entry identifiers.
