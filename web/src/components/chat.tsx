@@ -42,7 +42,6 @@ import {
   CircleNotchIcon,
 } from "@phosphor-icons/react"
 import { Button } from "./ui/button"
-import { PageEyebrow } from "./page-frame"
 import { ChatIdleFigure } from "./chat/idle-figure"
 import { ErrorNotice } from "./error-notice"
 import { SkeletonLine } from "./page-skeletons"
@@ -295,9 +294,8 @@ function ChatView({
   const loadingConversation = id !== null && Result.isInitial(watched)
   return (
     <section aria-label="Chat" className="flex min-h-0 flex-1 flex-col">
-      <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-4">
-        <PageEyebrow number="03">Local chat</PageEyebrow>
-        <Button variant="outline" size="lg" className="shrink-0" disabled={pending} onClick={() => startNewChat()}>
+      <div className="mb-4 flex shrink-0 flex-wrap items-center justify-end gap-4">
+        <Button variant="outline" size="default" className="shrink-0" disabled={pending} onClick={() => startNewChat()}>
           <PlusIcon />
           New chat
         </Button>
@@ -337,7 +335,7 @@ function ChatView({
                 {messages.map((message, index) =>
                   message._tag === "user" ? (
                     <div key={message.id} className="chat-hover-group ml-auto flex w-fit max-w-[88%] flex-col items-end gap-2">
-                      <div className="max-w-full whitespace-pre-wrap break-words border border-slate-950 bg-white px-5 py-4 text-[15px] leading-6 dark:border-slate-750 dark:bg-slate-800">
+                      <div className="max-w-full whitespace-pre-wrap break-words border border-slate-200 bg-white px-5 py-4 text-[15px] leading-6 dark:border-slate-750 dark:bg-slate-800">
                         {message.text}
                       </div>
                       <span className="chat-message-actions -mt-1">
@@ -393,7 +391,7 @@ function ChatView({
                   <button
                     key={prompt}
                     type="button"
-                    className="label-mono border border-slate-950 px-3 py-1.5 text-left text-[11px] hover:bg-navy-600 hover:text-white dark:border-slate-750"
+                    className="border border-slate-200 px-3 py-1.5 text-left text-[13px] hover:bg-slate-150 hover:text-slate-950 dark:border-slate-750"
                     onClick={() => {
                       setDraft({ ...draft, text: prompt, submitted: null })
                       input.current?.focus()
@@ -409,7 +407,7 @@ function ChatView({
                 e.preventDefault()
                 void submit()
               }}
-              className="chat-composer border border-slate-950 bg-white transition-colors dark:border-slate-300 dark:bg-slate-850"
+              className="chat-composer border border-slate-200 bg-white transition-colors dark:border-slate-300 dark:bg-slate-850"
             >
               <textarea
                 ref={input}
@@ -447,7 +445,7 @@ function ChatView({
                 }}
                 className="block max-h-48 min-h-[72px] w-full resize-none bg-transparent px-6 pb-2 pt-5 text-[17px] leading-[26px] outline-none dark:placeholder:text-slate-500"
               />
-              <div className="mt-1 flex items-center justify-end gap-3 border-t border-slate-950 px-6 py-3.5 dark:border-slate-750">
+              <div className="mt-1 flex items-center justify-end gap-3 border-t border-slate-200 px-6 py-3.5 dark:border-slate-750">
                 {loadingConversation ? (
                   <ModelPickerSkeleton />
                 ) : (

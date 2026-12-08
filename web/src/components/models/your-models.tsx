@@ -116,13 +116,13 @@ function FilterMenu({ filters, setFilters, labs }: { filters: ModelFilters; setF
   const active = (filters.lab ? 1 : 0) + (filters.usOnly ? 1 : 0)
   return <span ref={ref} className="relative">
     <Button size="icon-sm" variant={active > 0 ? "secondary" : "ghost"} aria-label={active > 0 ? `Filter (${active} on)` : "Filter"} title="Filter" onClick={() => setOpen(value => !value)}><FunnelSimpleIcon /></Button>
-    {open && <FloatingMenu trigger={ref} className="w-56 border border-slate-950 bg-white p-1.5 text-[13px] text-slate-800 shadow-lg dark:border-slate-750 dark:bg-slate-850 dark:text-slate-200">
+    {open && <FloatingMenu trigger={ref} className="w-56 border border-slate-200 bg-white p-1.5 text-[13px] text-slate-800 shadow-lg dark:border-slate-750 dark:bg-slate-850 dark:text-slate-200">
       <p className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-slate-500">Lab</p>
-      {[null, ...labs].map(lab => <button key={lab?.name ?? "any"} type="button" onClick={() => setFilters({ ...filters, lab })} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-navy-600 hover:text-white dark:hover:bg-navy-600 dark:hover:text-white">
+      {[null, ...labs].map(lab => <button key={lab?.name ?? "any"} type="button" onClick={() => setFilters({ ...filters, lab })} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-150 hover:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white">
         {lab ? <LabLogo lab={lab} className="size-4" /> : <CubeIcon className="size-4 text-slate-400" />}{lab?.name ?? "Any lab"}{(filters.lab?.name ?? null) === (lab?.name ?? null) && <CheckIcon className="ml-auto size-3.5 text-blue-600" />}
       </button>)}
       <div className="my-1 border-t border-slate-200 dark:border-slate-750" />
-      <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-navy-600 hover:text-white dark:hover:bg-navy-600 dark:hover:text-white"><input type="checkbox" checked={filters.usOnly} onChange={event => setFilters({ ...filters, usOnly: event.target.checked })} className="accent-blue-600" />Only US developers</label>
+      <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-slate-150 hover:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white"><input type="checkbox" checked={filters.usOnly} onChange={event => setFilters({ ...filters, usOnly: event.target.checked })} className="accent-blue-600" />Only US developers</label>
     </FloatingMenu>}
   </span>
 }
@@ -135,11 +135,11 @@ function ModelMenu({ model, onExploreQuants, onRemove }: { model: OwnedModel; on
   const [open, setOpen] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const ref = useDismiss(open, () => setOpen(false))
-  const item = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-navy-600 hover:text-white dark:hover:bg-navy-600 dark:hover:text-white"
+  const item = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-150 hover:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white"
   const shown = useReveal()
   return <span ref={ref} className="relative">
     <Button size="icon-sm" variant="ghost" aria-label="More" onClick={() => setOpen(value => !value)}><DotsThreeIcon className="size-4" /></Button>
-    {open && <FloatingMenu trigger={ref} className="w-48 border border-slate-950 bg-white p-1 text-[13px] text-slate-800 shadow-lg dark:border-slate-750 dark:bg-slate-850 dark:text-slate-200">
+    {open && <FloatingMenu trigger={ref} className="w-48 border border-slate-200 bg-white p-1 text-[13px] text-slate-800 shadow-lg dark:border-slate-750 dark:bg-slate-850 dark:text-slate-200">
       <button type="button" onClick={() => { setOpen(false); onExploreQuants() }} className={item}><MagnifyingGlassIcon className="size-3.5" />Explore other quants</button>
       {shown && model.location && <button type="button" onClick={() => { setOpen(false); shown.reveal(model.location!) }} className={item}><FolderOpenIcon className="size-3.5" />{shown.label}</button>}
       {model.found
@@ -160,7 +160,7 @@ function ModelMenu({ model, onExploreQuants, onRemove }: { model: OwnedModel; on
 }
 
 function QuantLine({ model }: { model: OwnedModel }) {
-  return <span className="label-mono mt-2 block truncate text-slate-950 dark:text-slate-300">
+  return <span className="mt-1 block truncate font-mono text-xs text-slate-500 dark:text-slate-400">
     {model.quant.bits > 0 && <><span>{model.quant.bits}-bit</span>{" · "}</>}
     {model.quant.publisher ? `${model.quant.publisher} ` : ""}{model.quant.name}
     {model.quant.servedContext !== null && <> · <ContextText quant={model.quant} limit={model.contextLimit} modelName={model.name} /></>}
@@ -297,23 +297,23 @@ export function YourModels({ models, action, onExploreQuants, onRemove, onDrafte
         <FilterMenu filters={filters} setFilters={setFilters} labs={labs} />
       </div>
     </div>
-    <div className="divide-y divide-slate-200 border border-slate-950 bg-white dark:divide-slate-750 dark:border-slate-750 dark:bg-slate-850">
+    <div className="divide-y divide-slate-200 border border-slate-200 bg-white dark:divide-slate-750 dark:border-slate-750 dark:bg-slate-850">
       {shown.length === 0 && <p className="px-4 py-3 text-[13px] text-slate-500">No models match.</p>}
       {shown.map(model => {
         const isOpen = open === model.modelId
-        return <div key={model.modelId} className={cn("border-l-[14px] border-l-navy-600 even:border-l-slate-950 dark:even:border-l-slate-200", isOpen && "bg-slate-50 dark:bg-slate-800/40")}>
+        return <div key={model.modelId} className={cn("border-l-2 border-l-transparent", isOpen && "bg-slate-50 dark:bg-slate-800/40")}>
           {/* The row's opener spans its first columns, so its actions sit beside it rather than inside it. */}
-          <div className="grid grid-cols-[28px_minmax(0,1fr)_120px_130px_auto_36px] items-center gap-5 px-6 py-6 hover:bg-slate-50 dark:hover:bg-slate-800/40 max-lg:grid-cols-[28px_minmax(0,1fr)_120px_auto_36px]">
+          <div className="grid grid-cols-[28px_minmax(0,1fr)_120px_130px_auto_36px] items-center gap-4 px-4 py-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/40 max-lg:grid-cols-[28px_minmax(0,1fr)_120px_auto_36px]">
             <button type="button" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : model.modelId)}
-              className="col-span-4 grid cursor-pointer grid-cols-subgrid items-center text-left focus-visible:outline-2 focus-visible:outline-slate-950 max-lg:col-span-3">
+              className="col-span-4 grid cursor-pointer grid-cols-subgrid items-center text-left focus-visible:outline-2 focus-visible:outline-orange-500 max-lg:col-span-3">
               <LabMark lab={model.lab} className="size-7" />
               <span className="min-w-0">
-                <span className="flex items-center gap-2"><span className="truncate font-heading text-[28px] font-bold leading-none tracking-[-0.03em]">{model.name}</span></span>
+                <span className="flex items-center gap-2"><span className="truncate font-heading text-base font-semibold leading-[22px] tracking-[-0.01em]">{model.name}</span></span>
                 <QuantLine model={model} />
                 {model.downloadFailure && <span role="alert" className="mt-0.5 block text-xs text-red-600 dark:text-red-400">{model.downloadFailure}</span>}
                 {model.failure && <span role={model.failure.severity === "info" ? "status" : "alert"} className={cn("mt-0.5 block text-xs", model.failure.severity === "info" ? "text-slate-500" : "text-red-600 dark:text-red-400")}>{model.failure.summary}</span>}
               </span>
-              <span className="text-right font-heading text-[32px] font-semibold leading-none tracking-[-0.04em] tabular-nums">{formatStorageSize(model.quant.sizeBytes)}</span>
+              <span className="text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">{formatStorageSize(model.quant.sizeBytes)}</span>
               <span className="text-right max-lg:hidden">{model.quant.fits && !model.quant.measuring && <Speed quant={model.quant} />}</span>
             </button>
             <span className="flex justify-end">{action(model)}</span>

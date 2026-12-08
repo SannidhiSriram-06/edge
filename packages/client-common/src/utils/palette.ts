@@ -5,66 +5,66 @@
 // Ink and paper: a neutral scale from the paper ground (50) to the ink (950).
 export const slate = {
   50: '#f9f9f9',
-  100: '#f2f2f2',
-  150: '#ededed',
-  200: '#dcdcdc',
-  250: '#cfcfcf',
+  100: '#f1f1f1',
+  150: '#ebebeb',
+  200: '#d6d6d6',
+  250: '#c4c4c4',
   300: '#bdbdbd',
-  400: '#8f8f8f',
+  400: '#9c9c9c',
   450: '#7a7a7a',
-  500: '#5f5f5f',
-  600: '#474747',
-  700: '#3a3a3a',
-  750: '#2f2f2f',
-  800: '#232323',
-  850: '#181818',
-  900: '#0e0e0e',
-  925: '#080808',
+  500: '#5c5c5c',
+  600: '#454545',
+  700: '#2c2c2c',
+  750: '#232323',
+  800: '#1d1d1d',
+  850: '#151515',
+  900: '#101010',
+  925: '#0b0b0b',
   950: '#020202',
 } as const
 
 export const navy = {
-  100: '#dfe7fb',
-  200: '#b9c9f4',
-  300: '#8fa8ea',
-  400: '#5f7fdc',
-  500: '#3459c4',
-  600: '#1e3a9f',
-  700: '#162d7c',
+  100: '#ebebeb',
+  200: '#d6d6d6',
+  300: '#ff8a55',
+  400: '#7a7a7a',
+  500: '#454545',
+  600: '#2c2c2c',
+  700: '#1d1d1d',
 } as const
 
 export const orange = {
   200: '#fbd5c0',
-  300: '#f7b08a',
-  400: '#f28a55',
+  300: '#fbb792',
+  400: '#ff8a55',
   500: '#ef6f2e',
   600: '#c4511a',
-  700: '#9a3f12',
+  700: '#a8360d',
 } as const
 
-// The accent ramp: pale navy tints, the navy, the orange, then ink.
+// The accent ramp: the one orange signal (400-600) with its pale tints and dark washes.
 // Light surfaces take 600-800 for actions and text, dark surfaces 300-500.
 export const blue = {
-  50: navy[100],
-  100: navy[200],
-  200: navy[300],
-  300: navy[400],
-  400: navy[300],
-  500: orange[500],
-  600: orange[600],
-  700: slate[950],
-  800: slate[800],
-  900: slate[950],
+  50: '#fdeee5',
+  100: '#fbd5c0',
+  200: '#fbb792',
+  300: '#ff8a55',
+  400: '#ef6f2e',
+  500: '#ef6f2e',
+  600: '#c4511a',
+  700: '#a8360d',
+  800: '#4a2411',
+  900: '#2a1a11',
 } as const
 
 export const green = {
-  200: '#b8f5e1',
-  300: '#7ee8c7',
-  400: '#4dd4a8',
-  500: '#2ab88a',
-  600: '#1f9670',
-  700: '#17785a',
-  800: '#106148',
+  200: '#eef7b0',
+  300: '#dff06a',
+  400: '#cce92d',
+  500: '#819609',
+  600: '#6b7d07',
+  700: '#556305',
+  800: '#3f4a04',
 } as const
 
 export const rose = {
@@ -77,31 +77,31 @@ export const rose = {
 } as const
 
 export const violet = {
-  200: '#ddd6fe',
-  300: '#c4b5fd',
-  400: '#a78bfa',
-  500: '#8b5cf6',
-  600: '#7c3aed',
-  700: '#6d28d9',
+  200: '#fcefbd',
+  300: '#fae58e',
+  400: '#f6d44c',
+  500: '#d9b21f',
+  600: '#a88708',
+  700: '#7a6200',
 } as const
 
 export const indigo = {
-  200: '#bccef9',
-  300: '#93b4f8',
-  400: '#6b93f2',
-  500: '#4573ea',
-  600: '#1d4ed8',
-  700: '#1e40af',
+  200: '#cdeafd',
+  300: '#9bd5f9',
+  400: '#64bdf4',
+  500: '#2f9fdd',
+  600: '#1b7ab0',
+  700: '#135a82',
 } as const
 
 export const red = {
-  200: '#fcd4d2',
-  300: '#f8ada8',
-  400: '#e8736e',
-  500: '#d4524d',
-  600: '#b93a36',
-  700: '#982d2a',
-  800: '#7d2321',
+  200: '#fdd9d6',
+  300: '#ffb4ad',
+  400: '#ff8f85',
+  500: '#d4393d',
+  600: '#a4161a',
+  700: '#85100f',
+  800: '#5c0b0d',
 } as const
 
 // ============================================================================

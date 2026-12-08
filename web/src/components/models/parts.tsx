@@ -395,9 +395,9 @@ export function MachineStrip({ machine, formFactor }: { machine: MachineView; fo
       ? null
       : `${active.length} of ${machine.gpus.length} GPUs`
     : chipDetail
-  const row = "flex items-baseline justify-between gap-6 border-b border-slate-950 py-3 text-sm leading-5 dark:border-slate-750"
+  const row = "flex items-baseline justify-between gap-6 border-b border-slate-200 py-3 text-sm leading-5 dark:border-slate-750"
   const key = "font-bold uppercase text-slate-950 dark:text-slate-200"
-  return <section aria-label={`Your machine: ${machine.name}`} className="mb-10 mt-14 border-t border-slate-950 dark:border-slate-750">
+  return <section aria-label={`Your machine: ${machine.name}`} className="mb-10 mt-14 border-t border-slate-200 dark:border-slate-750">
     <div className={row}>
       <span className={key}>Your machine</span>
       <span className="flex min-w-0 items-baseline gap-2 text-right"><span className="truncate">{machine.name}</span>{subtitle && <span className="truncate text-slate-500">{subtitle}</span>}</span>

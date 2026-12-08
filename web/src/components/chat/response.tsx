@@ -63,7 +63,7 @@ export function ChatResponse({
                   onSome: (ms) => `Thought for ${seconds(ms)}`,
                 })}
           </summary>
-          <div className="mt-2 whitespace-pre-wrap break-words border-l-2 border-slate-200 pl-3 text-[13px] leading-6 text-slate-500 dark:border-slate-700 dark:text-slate-400">
+          <div className="mt-2 whitespace-pre-wrap break-words border border-dashed border-slate-250 p-3 text-[13px] leading-6 text-slate-600 dark:border-slate-700 dark:text-slate-400">
             {reasoning}
           </div>
         </details>
@@ -83,7 +83,7 @@ export function ChatResponse({
             <FailureDetails text={detail.value} notify={notify} />
           )}
           {metrics.length > 0 && (
-            <p className="mt-4 text-xs tabular-nums text-slate-500 dark:text-slate-400">{metrics.join(" · ")}</p>
+            <p className="mt-4 font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">{metrics.join(" · ")}</p>
           )}
           <div className="mt-1 flex items-center">
             <span className="chat-message-actions">

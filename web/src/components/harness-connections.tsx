@@ -31,7 +31,7 @@ export function HarnessConnections({ connections, busy, canConnect, onConnect, o
     if (rows.length === 0) return null
     const title = installed ? "Installed on your machine" : "Not installed"
     return <section key={title} aria-label={title}>
-      <h2 className={pageLayout.harnessHeading}><span aria-hidden="true" className={installed ? "block size-2.5 bg-orange-500" : "block size-2.5 border border-slate-950 dark:border-slate-200"} />{title}</h2>
+      <h2 className={pageLayout.harnessHeading}><span aria-hidden="true" className={installed ? "block size-2.5 bg-orange-500" : "block size-2.5 border border-slate-200 dark:border-slate-200"} />{title}</h2>
       <div className={pageLayout.harnessGrid}>{rows.map(row => {
         const needsAttention = row.managed && row.inspection._tag === "Disconnected"
         return <article key={row.id} aria-label={row.name} className={pageLayout.harnessCard}>
@@ -40,7 +40,7 @@ export function HarnessConnections({ connections, busy, canConnect, onConnect, o
             <HarnessLogo id={row.id} name={row.name} />
             <div><h3 className="font-heading text-[28px] font-bold leading-none tracking-[-0.02em]">{row.name}</h3>
               <p className={`label-mono mt-2 flex items-center gap-2 ${installed && row.inspection._tag === "Connected" ? "text-green-600 dark:text-green-400" : needsAttention ? "text-orange-600 dark:text-orange-400" : "text-slate-950 dark:text-slate-300"}`}>
-                {installed && <span aria-hidden="true" className={`size-2 shrink-0 ${row.inspection._tag === "Connected" ? "bg-green-600 dark:bg-green-400" : needsAttention ? "bg-orange-500" : "border border-slate-950 dark:border-slate-300"}`} />}
+                {installed && <span aria-hidden="true" className={`size-2 shrink-0 ${row.inspection._tag === "Connected" ? "bg-green-600 dark:bg-green-400" : needsAttention ? "bg-orange-500" : "border border-slate-200 dark:border-slate-300"}`} />}
                 {!installed ? "Not installed" : row.inspection._tag === "Connected" ? "Connected" : row.inspection._tag === "Unavailable" ? "Status unavailable" : needsAttention ? "Connection needs repair" : "Not connected"}
               </p>
             </div>

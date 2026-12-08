@@ -59,7 +59,7 @@ export function ThinkingLevels({ levels, effort, onEffort, label, className }: {
         const filled = at <= index && level.label !== "Off"
         return <button key={level.value} type="button" role="radio" aria-checked={chosen} onClick={() => onEffort(level.value)}
           className="group flex min-w-0 flex-col items-stretch gap-2 text-left outline-offset-4">
-          <span aria-hidden="true" className={`block h-3 border border-slate-950 transition-colors dark:border-slate-300 ${filled ? "bg-navy-600" : "bg-transparent group-hover:bg-navy-600/30"}`} />
+          <span aria-hidden="true" className={`block h-3 border border-slate-200 transition-colors dark:border-slate-300 ${filled ? "bg-navy-600" : "bg-transparent group-hover:bg-navy-600/30"}`} />
           <span className={`label-mono truncate text-[10px] ${chosen ? "font-semibold underline decoration-2 underline-offset-4" : "opacity-65 group-hover:opacity-100"}`}>{level.label}</span>
         </button>
       })}
@@ -113,7 +113,7 @@ export function ModelPicker({ models, model, name, selected, onModel, onEffort, 
     <Popover.Portal>
       <Popover.Positioner side="top" align="end" sideOffset={6} className="isolate z-50">
         <Popover.Popup className="chat-popover w-80" onKeyDown={onKeyDown}>
-          {levels.length > 0 && <div className="border-b border-slate-950 px-3 pb-3 pt-3 dark:border-slate-700">
+          {levels.length > 0 && <div className="border-b border-slate-200 px-3 pb-3 pt-3 dark:border-slate-700">
             <div className="label-mono mb-3 flex items-center justify-between"><span>Thinking</span><span className="opacity-65">{suffix}</span></div>
             <ThinkingLevels levels={levels} effort={effort} onEffort={onEffort} label="Thinking level" />
           </div>}
