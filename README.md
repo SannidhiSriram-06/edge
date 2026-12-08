@@ -26,7 +26,9 @@ Edge is a **fork of [Magnitude](https://github.com/magnitudedev/magnitude)**, th
 - **A real thinking-level picker.** Models that only have thinking *off* or *on* now get **Off / Light / Medium / High / Max**. Light, Medium and High cap the model's reasoning at 1,024, 4,096 and 16,384 tokens, so a small model can't think forever. Max leaves it uncapped.
 - **Reveal in Finder.** One button on every downloaded model (and in its menu) that opens the model's folder.
 - **A Metal compiler fix.** Newer macOS Metal compilers reject some of Magnitude's kernels (`decltype` of an address-space-qualified local), which made models fail on load. Edge includes the fix.
-- **Standalone app bundle.** The Edge app carries its own service and inference engine, so it launches like any other Mac app with nothing else to start.
+- **Standalone app.** Edge carries its own service and inference engine, so it launches like any other app with nothing else to start.
+- **No surprise updates.** Edge does not use Magnitude's in-app updater, which trusts Magnitude's servers and would replace Edge. New versions come from this repository's releases.
+- **Windows installer.** A build for 64-bit Intel and AMD PCs.
 - **New brand.** New name, icon and illustrated empty states.
 
 ## Screenshots
@@ -40,23 +42,32 @@ Edge is a **fork of [Magnitude](https://github.com/magnitudedev/magnitude)**, th
 
 ## Download
 
-Get the latest `.dmg` from the [Releases page](https://github.com/SannidhiSriram-06/edge/releases/latest).
+Get the latest installer from the [Releases page](https://github.com/SannidhiSriram-06/edge/releases/latest).
 
-**Requirements:** a Mac with Apple silicon (M1 or later). Intel Macs, Windows and Linux are not built for Edge yet. The upstream [Magnitude](https://github.com/magnitudedev/magnitude) installers cover those.
+| Platform | File | Requirements |
+|---|---|---|
+| macOS | `Edge-<version>-arm64.dmg` | Apple silicon (M1 or later) |
+| Windows | `Edge-<version>-windows-x64-setup.exe` | 64-bit Intel or AMD CPU. It runs on the CPU and uses a GPU through Vulkan or CUDA when it can. |
+
+Linux and Intel Macs are not built for Edge yet. The upstream [Magnitude](https://github.com/magnitudedev/magnitude) installers cover those.
+
+### macOS
 
 1. Open the `.dmg` and drag **Edge** into **Applications**.
 2. Open Edge from Applications.
 
-### macOS says the app "can't be opened"
-
-Edge is signed ad hoc, not with a paid Apple Developer ID, and it is not notarized. macOS Gatekeeper will warn the first time. Pick one:
-
-- Right-click (or Control-click) **Edge** in Applications, choose **Open**, then **Open** again.
-- Or remove the quarantine flag once:
+**If macOS says the app "can't be opened":** Edge is signed ad hoc, not with a paid Apple Developer ID, and it is not notarized, so Gatekeeper warns the first time. Right-click (or Control-click) **Edge** in Applications, choose **Open**, then **Open** again. Or remove the quarantine flag once:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Edge.app
 ```
+
+### Windows
+
+1. Run the `-setup.exe` installer.
+2. If SmartScreen says "Windows protected your PC", choose **More info**, then **Run anyway**. The installer is not code-signed, which needs a paid certificate.
+
+The Windows installer is built automatically in GitHub Actions ([`edge-windows.yml`](.github/workflows/edge-windows.yml)). It still carries Magnitude's installer name and Start menu entries; the app itself is Edge. It has been built but not yet tested on a real Windows machine, so expect rough edges and [open an issue](https://github.com/SannidhiSriram-06/edge/issues) if something breaks.
 
 If you would rather not trust a binary from the internet, [build it yourself](#build-from-source).
 
@@ -66,7 +77,7 @@ Edge keeps models, chats and settings in `~/.magnitude`, the same folder Magnitu
 
 ## Build from source
 
-You need macOS on Apple silicon, [Bun](https://bun.sh) (the version in `package.json`), and the Rust toolchain from `rust-toolchain.toml`.
+The steps below are for macOS on Apple silicon. For Windows, see `.github/workflows/edge-windows.yml`, which shows the exact build. You need [Bun](https://bun.sh) (the version in `package.json`), and the Rust toolchain from `rust-toolchain.toml`.
 
 ```sh
 bun install
