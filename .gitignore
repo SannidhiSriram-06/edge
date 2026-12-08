@@ -37,3 +37,4 @@ packages/acn-protocol/src/rpc-version.ts
 /dist-app*/
 /dist-edge/
 /release-edge/
+/dist-edge-new/

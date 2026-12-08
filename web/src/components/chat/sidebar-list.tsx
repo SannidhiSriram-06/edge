@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { Result, useAtomSet, useAtomValue } from "@effect-atom/atom-react"
 import { Option } from "effect"
 import type { ApplicationPage, MainPage } from "@magnitudedev/client-common"
@@ -23,13 +24,29 @@ function Row({ chat, current, open }: { chat: ChatSummary; current: boolean; ope
   const [editing, setEditing] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const popRef = useRef<HTMLDivElement>(null)
+  // The menu is drawn over the whole window: inside the scrolling chat list it would be clipped below the last row.
+  const [anchor, setAnchor] = useState<{ top: number; right: number } | null>(null)
+  const toggle = () => {
+    const rect = menuRef.current?.getBoundingClientRect()
+    setAnchor(rect ? { top: rect.bottom + 2, right: window.innerWidth - rect.right } : null)
+    setMenu(!menu)
+  }
   useEffect(() => {
     if (!menu) return
-    const close = (event: MouseEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenu(false)
+    const close = (event: Event) => {
+      const target = event.target as Node
+      if (!menuRef.current?.contains(target) && !popRef.current?.contains(target)) setMenu(false)
     }
+    const dismiss = () => setMenu(false)
     document.addEventListener("mousedown", close)
-    return () => document.removeEventListener("mousedown", close)
+    window.addEventListener("resize", dismiss)
+    document.addEventListener("scroll", dismiss, true)
+    return () => {
+      document.removeEventListener("mousedown", close)
+      window.removeEventListener("resize", dismiss)
+      document.removeEventListener("scroll", dismiss, true)
+    }
   }, [menu])
   const save = (title: string) => {
     Option.map(renameOf({ chatId: chat.id, from: chat.title }, title), rename)
@@ -59,18 +76,19 @@ function Row({ chat, current, open }: { chat: ChatSummary; current: boolean; ope
       )}
       {editing === null && (
         <div className="relative" ref={menuRef}>
-          <button type="button" aria-label={`Options for ${chat.title}`} aria-expanded={menu} className="chat-list-more" onClick={() => setMenu(!menu)}>
+          <button type="button" aria-label={`Options for ${chat.title}`} aria-expanded={menu} className="chat-list-more" onClick={toggle}>
             <DotsThreeIcon weight="bold" />
           </button>
-          {menu && (
-            <div role="menu" className="chat-list-menu">
+          {menu && anchor && createPortal(
+            <div role="menu" ref={popRef} className="chat-list-menu" style={{ top: anchor.top, right: anchor.right }}>
               <button type="button" role="menuitem" onClick={() => { setMenu(false); setEditing(chat.title) }}>
                 <PencilSimpleIcon /> Rename
               </button>
               <button type="button" role="menuitem" className="chat-list-danger" onClick={() => { setMenu(false); setConfirming(true) }}>
                 <TrashIcon /> Delete
               </button>
-            </div>
+            </div>,
+            document.body,
           )}
         </div>
       )}

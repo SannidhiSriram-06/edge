@@ -513,7 +513,7 @@
 .chat-list-row:hover .chat-list-more, .chat-list-more[aria-expanded=true], .chat-list-more:focus-visible { opacity: 1; }
 .chat-list-more:hover { background: var(--magnitude-slate-200); }
 [data-theme=dark] .chat-list-more:hover { background: var(--magnitude-slate-750); }
-.chat-list-menu { position: absolute; right: 0; top: calc(100% + 2px); z-index: 30; display: flex; min-width: 140px; flex-direction: column; padding: 4px; border-radius: 0; border: 1px solid var(--magnitude-slate-200); background: white; box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); }
+.chat-list-menu { position: fixed; z-index: 60; display: flex; min-width: 140px; flex-direction: column; padding: 4px; border-radius: 0; border: 1px solid var(--magnitude-slate-200); background: white; box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); }
 [data-theme=dark] .chat-list-menu { border-color: var(--magnitude-slate-750); background: var(--magnitude-slate-850); }
 .chat-list-menu button { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 0; font-size: 13px; text-align: left; }
 .chat-list-menu button:hover { background: var(--magnitude-slate-100); }
