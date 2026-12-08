@@ -28,7 +28,6 @@ Edge is a **fork of [Magnitude](https://github.com/magnitudedev/magnitude)**, th
 - **A Metal compiler fix.** Newer macOS Metal compilers reject some of Magnitude's kernels (`decltype` of an address-space-qualified local), which made models fail on load. Edge includes the fix.
 - **Standalone app.** Edge carries its own service and inference engine, so it launches like any other app with nothing else to start.
 - **No surprise updates.** Edge does not use Magnitude's in-app updater, which trusts Magnitude's servers and would replace Edge. New versions come from this repository's releases.
-- **Windows installer.** A build for 64-bit Intel and AMD PCs.
 - **New brand.** New name, icon and illustrated empty states.
 
 ## Screenshots
@@ -47,9 +46,8 @@ Get the latest installer from the [Releases page](https://github.com/SannidhiSri
 | Platform | File | Requirements |
 |---|---|---|
 | macOS | `Edge-<version>-arm64.dmg` | Apple silicon (M1 or later) |
-| Windows | `Edge-<version>-windows-x64-setup.exe` | 64-bit Intel or AMD CPU. It runs on the CPU and uses a GPU through Vulkan or CUDA when it can. |
 
-Linux and Intel Macs are not built for Edge yet. The upstream [Magnitude](https://github.com/magnitudedev/magnitude) installers cover those.
+Windows, Linux and Intel Macs are not built for Edge yet (a Windows build is on hold until it can be tested on a real Windows machine). The upstream [Magnitude](https://github.com/magnitudedev/magnitude) installers cover those.
 
 ### macOS
 
@@ -62,13 +60,6 @@ Linux and Intel Macs are not built for Edge yet. The upstream [Magnitude](https:
 xattr -dr com.apple.quarantine /Applications/Edge.app
 ```
 
-### Windows
-
-1. Run the `-setup.exe` installer.
-2. If SmartScreen says "Windows protected your PC", choose **More info**, then **Run anyway**. The installer is not code-signed, which needs a paid certificate.
-
-The Windows installer is built automatically in GitHub Actions ([`edge-windows.yml`](.github/workflows/edge-windows.yml)). It still carries Magnitude's installer name and Start menu entries; the app itself is Edge. It has been built but not yet tested on a real Windows machine, so expect rough edges and [open an issue](https://github.com/SannidhiSriram-06/edge/issues) if something breaks.
-
 If you would rather not trust a binary from the internet, [build it yourself](#build-from-source).
 
 ### Your data
@@ -77,7 +68,7 @@ Edge keeps models, chats and settings in `~/.magnitude`, the same folder Magnitu
 
 ## Build from source
 
-The steps below are for macOS on Apple silicon. For Windows, see `.github/workflows/edge-windows.yml`, which shows the exact build. You need [Bun](https://bun.sh) (the version in `package.json`), and the Rust toolchain from `rust-toolchain.toml`.
+The steps below are for macOS on Apple silicon. You need [Bun](https://bun.sh) (the version in `package.json`), and the Rust toolchain from `rust-toolchain.toml`.
 
 ```sh
 bun install
