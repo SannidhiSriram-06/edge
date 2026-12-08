@@ -45,7 +45,8 @@ jobs:
 
   windows:
     needs: catalog
-    runs-on: windows-latest
+    # Pinned: the packaging script expects the Visual Studio 2022 runtime folder (Microsoft.VC143.CRT).
+    runs-on: windows-2022
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +70,7 @@ jobs:
         with:
           scope: windows-x64-msvc
           source_commit: ${{ github.sha }}
-          save: "false"
+          save: "true"
       - name: Install Windows native build components
         shell: pwsh
         run: |
