@@ -374,6 +374,29 @@ pub const SEARCH_VERSION: u32 = 47;
 /// spends tuning, on any device.
 pub const STANDARD_TUNING_BUDGET: Duration = Duration::from_secs(60);
 
+/// The environment variable that limits how many compiles a search runs at once.
+pub const COMPILE_THREADS_LIMIT: &str = "MAGNITUDE_TUNING_COMPILE_THREADS";
+
+/// The most compiles a search runs at once, where the host sets one. Unset, the
+/// search runs as many as its room affords, which on a unified-memory host takes
+/// most of the free memory for the length of the search (each compile holds a
+/// few hundred MiB); a lower limit trades a longer first-load search for a lower
+/// peak. A value that is not a positive integer is the host's error, never
+/// ignored.
+fn compile_threads_limit() -> Option<usize> {
+    static LIMIT: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        let value = std::env::var_os(COMPILE_THREADS_LIMIT)?;
+        let limit = value
+            .to_str()
+            .and_then(|text| text.trim().parse::<usize>().ok())
+            .filter(|limit| *limit > 0);
+        Some(limit.unwrap_or_else(|| {
+            panic!("{COMPILE_THREADS_LIMIT} is {value:?}, not a positive integer")
+        }))
+    })
+}
+
 /// What a load does when it meets a tuning unit without a stored record
 /// (and without a development pin deciding it). The two are one walk that
 /// differs only at that moment; a load searches under neither.
@@ -1954,6 +1977,16 @@ impl TuningMemory {
     /// Owed work is not refused, so it is afforded one thread at the
     /// least.
     fn compile_threads(&self, device: &Device, room: Option<RoomNow>) -> Option<usize> {
+        let afforded = self.compile_threads_afforded(device, room);
+        match (afforded, compile_threads_limit()) {
+            (Some(afforded), Some(limit)) => Some(afforded.min(limit)),
+            (None, limit) => limit,
+            (afforded, None) => afforded,
+        }
+    }
+
+    /// [`Self::compile_threads`] before the host's own limit on them.
+    fn compile_threads_afforded(&self, device: &Device, room: Option<RoomNow>) -> Option<usize> {
         let price = self.compile_host_bytes;
         // Compiles are host work of no device bytes: where host RAM's
         // ceiling is shared, their bytes take of the device's room
