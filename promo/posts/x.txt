@@ -1,0 +1,7 @@
+I vibecoded a desktop app with Claude Code. It's called Edge: it runs open AI models on your own Mac, and it's half-baked.
+
+Fork of Magnitude, so the engine is theirs. The UI, ⌘K palette and thinking levels are mine.
+
+Windows, Linux, Intel Mac: later.
+
+Link in the reply.

@@ -1,0 +1,11 @@
+I vibecoded this with Claude Code, and it's not done 😅
+
+Edge is a Mac app that runs AI models on your own computer. Your chats stay on your machine, and it shows exactly what's using your memory.
+
+It's a fork of Magnitude (the open source engine underneath), with a new look, a ⌘K palette and thinking levels on top. Apple silicon for now. Windows, Linux and Intel Mac are coming later.
+
+Still a lot to build and a lot to learn. If you try it, tell me what breaks.
+
+Try it: edge-local.vercel.app
+
+#vibecoding #claudecode #localai #opensource #buildinpublic #macapp #indiedev #ai

@@ -1,0 +1,16 @@
+I built a desktop app with Claude Code, and it is not finished.
+
+Edge is a Mac app for running open AI models on your own computer. Your chats and your models stay on your machine, and the app shows you exactly what is using your memory: weights, context and overhead, down to the megabyte.
+
+It is a fork of Magnitude, the open source inference engine, which does the heavy lifting underneath. What I changed is mostly what you see and use:
+
+- a redesigned interface, in light and dark
+- a command palette and a status strip that shows what is serving
+- thinking levels from Off to Max
+- a standalone app with its own engine, so nothing else needs installing
+
+I used Claude Code for nearly all of it, and I want to be plain about the state of it. It is half-baked. It runs on Apple silicon Macs today. Windows, Linux and Intel Mac builds are still ahead of me, and there is a lot about inference engines I am still learning as I go.
+
+If you want to try it or tell me what is broken, the site and the code are in the first comment. Feedback is the most useful thing you can give me right now.
+
+#AI #OpenSource #LocalAI #ClaudeCode #BuildInPublic
