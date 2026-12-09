@@ -1,0 +1,16 @@
+Edge
+Copyright 2026 SannidhiSriram-06
+
+Edge is a modified version of Magnitude (https://github.com/magnitudedev/magnitude),
+based on Magnitude 0.3.19.
+
+Magnitude
+Copyright 2026 Magnitude AI Inc.
+
+Both are licensed under the Apache License, Version 2.0 (see LICENSE). The changes Edge
+makes to Magnitude are recorded in this repository's git history and summarised in the
+README under "What changed from Magnitude".
+
+Edge is an independent project. It is not made by, endorsed by, or supported by Magnitude
+AI Inc. "Magnitude" and its marks belong to their owners; this licence grants no right to
+use anyone's trade names or marks except to describe where the software comes from.

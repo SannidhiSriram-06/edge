@@ -142,4 +142,4 @@ Edge is based on Magnitude 0.3.19.
 
 ## License
 
-Apache License 2.0, the same as Magnitude. See [LICENSE](LICENSE). Edge is a modified version of Magnitude; the changes are visible in this repository's history.
+[Apache License 2.0](LICENSE), the same as Magnitude. You can use Edge, fork it, change it and ship it, including in commercial work, as long as you keep the [LICENSE](LICENSE) and [NOTICE](NOTICE) files and say what you changed. The software is provided "as is", with no warranty and no liability for the author. Edge's changes are copyright SannidhiSriram-06; Magnitude's original code is copyright Magnitude AI Inc. Edge is a modified version of Magnitude, and the changes are visible in this repository's history.
