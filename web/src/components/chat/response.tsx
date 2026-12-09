@@ -11,6 +11,7 @@ import Markdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { CopyText, SentAt, ThinkingFor, number, seconds, tokens } from "./shared"
 import { ChatCodeBlock } from "./code-block"
+import { artifactOf, opensInPanel, type Artifact } from "./artifacts"
 import { rehypeLongTokens } from "./long-tokens"
 import { FailureDetails } from "../failure-details"
 /** A response's parts of one kind, joined in order. */
@@ -22,11 +23,14 @@ export function ChatResponse({
   retry,
   newChat,
   notify,
+  openInPanel,
 }: {
   response: ChatAssistantMessage
   retry?: () => void
   newChat?: () => void
   notify: (text: string) => void
+  /** Opens a finished response's code block in the side panel. */
+  openInPanel?: (artifact: Artifact) => void
 }) {
   const m = responseMetrics(g)
   const content = partsText(g, "text")
@@ -68,7 +72,7 @@ export function ChatResponse({
           </div>
         </details>
       )}
-      {content && <ChatMarkdown content={content} notify={notify} />}
+      {content && <ChatMarkdown content={content} notify={notify} openInPanel={running ? undefined : openInPanel} />}
       {!running && (
         <>
           {Option.isSome(failure) && (
@@ -111,9 +115,11 @@ export function ChatResponse({
 const ChatMarkdown = memo(function ChatMarkdown({
   content,
   notify,
+  openInPanel,
 }: {
   content: string
   notify: (text: string) => void
+  openInPanel?: (artifact: Artifact) => void
 }) {
   // Stable renderer identities preserve copy feedback while new tokens arrive.
   const components = useMemo<Components>(
@@ -135,7 +141,8 @@ const ChatMarkdown = memo(function ChatMarkdown({
               classes.find((name) => String(name).startsWith("language-")) ?? ""
             ).slice(9)
           : ""
-        return <ChatCodeBlock code={text} language={language} notify={notify} />
+        const artifact = artifactOf(text, language)
+        return <ChatCodeBlock code={text} language={language} notify={notify} onOpen={openInPanel && opensInPanel(artifact) ? () => openInPanel(artifact) : undefined} />
       },
       // A list's numbers sit in its own padding, so it is as wide as its widest number ("138.") and never cut off.
       ol: ({ node, children, start }) => {
@@ -154,7 +161,7 @@ const ChatMarkdown = memo(function ChatMarkdown({
         </span>
       ),
     }),
-    [notify]
+    [notify, openInPanel]
   )
   return (
     <div className="chat-prose text-sm leading-6">

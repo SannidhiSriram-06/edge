@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Atom, Registry, Result } from "@effect-atom/atom-react"
 import { Context, Deferred, Effect, Either, Layer, Option, Schema, Stream } from "effect"
-import { ApplicationSession, ApplicationSessionLive, HostAction, modelTrayPresentation } from "./session"
+import { activeLocalModel, ApplicationSession, ApplicationSessionLive, HostAction, modelTrayPresentation } from "./session"
 import { ApplicationHost } from "./host"
 import { ApplicationRouterMemory } from "./router"
 import { LocalModels } from "../local-models/service"
@@ -10,7 +10,7 @@ import { Client as EffectQueryClient } from "@magnitudedev/effect-query"
 import { AcnQueries } from "../operations"
 import { ClientEffectQuery } from "../state/client-effect-query"
 import { fakeAcnImplementationsLayer } from "../state/fake-acn-implementations"
-import { LocalInferenceDeviceIdSchema, LocalInferenceMemoryDomainIdSchema, type LocalModel, type LocalModelsState } from "@magnitudedev/sdk"
+import { HuggingFaceFormModelIdSchema, LocalInferenceDeviceIdSchema, LocalInferenceMemoryDomainIdSchema, type LocalModel, type LocalModelsState } from "@magnitudedev/sdk"
 
 const observed = (residencyState: Extract<LocalModel["acquisitionState"], { _tag: "Installed" }>["residencyState"]): LocalModelsState => ({
   preparation: { discovery: { complete: true, modelsFound: 1 }, assessment: { complete: true, settledModels: 1, totalModels: 1 }, measurement: { _tag: "Measured" } },
@@ -24,6 +24,31 @@ const observed = (residencyState: Extract<LocalModel["acquisitionState"], { _tag
 const ready = observed({ _tag: "Unloaded" })
 const none: LocalModelsState = { ...ready, models: [makeSetupModel(false)] }
 const downloading: LocalModelsState = { ...ready, models: [{ ...makeSetupModel(false), acquisitionState: { _tag: "Installing" } } as unknown as LocalModel] }
+
+describe("the model in memory", () => {
+  const inState = (modelId: string, residencyState: Extract<LocalModel["acquisitionState"], { _tag: "Installed" }>["residencyState"]): LocalModel => ({
+    ...makeSetupModel(true),
+    modelId: HuggingFaceFormModelIdSchema.make(modelId),
+    acquisitionState: {
+      _tag: "Installed", installation: { _tag: "Resolved", primaryPath: `/models/${modelId}.gguf`, installedBytes: 1, ownership: "Magnitude" }, residencyState,
+    },
+  })
+  const loading = { _tag: "Loading", stage: "preparing", fraction: 0, plannedAllocation: Option.none() } as const
+  const loaded = { _tag: "Ready", allocation: { contextWindowTokens: 4096, memoryDomains: [], promptGroupPlaces: { held: 1, capacity: 1 }, streaming: Option.none() }, device: { deviceId: LocalInferenceDeviceIdSchema.make("metal:0"), backend: "metal" } } as const
+  const modelsIn = (...models: LocalModel[]): LocalModelsState => ({ ...ready, models })
+  const first = "hf:owner/First-GGUF/First-Q4_K_M.gguf"
+  const second = "hf:owner/Second-GGUF/Second-Q4_K_M.gguf"
+
+  it("names the loaded model even when one listed before it is still loading", () => {
+    // A cancelled request can leave a model mid-load beside the one that finished: list order must not decide.
+    const active = activeLocalModel(modelsIn(inState(first, loading), inState(second, loaded)))
+    expect(Option.map(active, ({ model }) => model.modelId)).toEqual(Option.some(second))
+  })
+  it("names a loading model when nothing is loaded yet, and nothing when all are unloaded", () => {
+    expect(Option.map(activeLocalModel(modelsIn(inState(first, { _tag: "Unloaded" }), inState(second, loading))), ({ model }) => model.modelId)).toEqual(Option.some(second))
+    expect(activeLocalModel(modelsIn(inState(first, { _tag: "Unloaded" })))).toEqual(Option.none())
+  })
+})
 
 describe("desktop model retirement controls", () => {
   it("keeps Stop available while native cleanup is incomplete", () => {

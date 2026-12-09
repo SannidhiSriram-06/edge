@@ -1,5 +1,5 @@
 import { submitsChatMessage } from "./chat/keyboard"
-import { useCallback, useContext, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useRef, useState } from "react"
 import {
   Atom,
   RegistryContext,
@@ -48,6 +48,8 @@ import { SkeletonLine } from "./page-skeletons"
 import { CopyText, SentAt, errorText, none, number } from "./chat/shared"
 import { ComposerAlert, composerError } from "./chat/composer-alert"
 import { ChatResponse } from "./chat/response"
+import { ChatCanvas } from "./chat/canvas"
+import type { Artifact } from "./chat/artifacts"
 import { ChatRequestStatus } from "./chat/activity"
 import { ChatTitle } from "./chat/chat-title"
 import { ModelPicker, type PickerModel } from "./chat/model-picker"
@@ -199,6 +201,9 @@ function ChatView({
     return () => observer.disconnect()
   }, [])
   const [notice, setNotice] = useState<string | null>(null)
+  // The code block open in the side panel; another chat starts with the panel closed.
+  const [panel, setPanel] = useState<Artifact | null>(null)
+  useEffect(() => setPanel(null), [id])
   const last = messages.at(-1)
   const composerText = chatComposerText(
     draft,
@@ -307,7 +312,7 @@ function ChatView({
           <ChatTitle chat={chat?.chat ?? null} />
         )}
       </div>
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1 gap-6">
         <div className="flex min-w-0 flex-1 flex-col">
           <div
             ref={scroller}
@@ -330,7 +335,7 @@ function ChatView({
             ) : (
               <div
                 ref={pinTranscript}
-                className="max-w-[760px] space-y-8 pb-8 pt-7 pr-1"
+                className="mx-auto w-full max-w-[760px] space-y-8 pb-8 pt-7 pr-1"
               >
                 {messages.map((message, index) =>
                   message._tag === "user" ? (
@@ -354,13 +359,14 @@ function ChatView({
                       }
                       newChat={pending ? undefined : () => { const asked = messages[index - 1]; startNewChat(asked?._tag === "user" ? asked.text : "") }}
                       notify={setNotice}
+                      openInPanel={setPanel}
                     />
                   )
                 )}
               </div>
             )}
           </div>
-          <div className="relative w-full max-w-[760px] shrink-0 pb-12 pt-3">
+          <div className="relative mx-auto w-full max-w-[760px] shrink-0 pb-12 pt-3">
             {active && chat && (
               <ChatRequestStatus
                 response={active}
@@ -489,6 +495,7 @@ function ChatView({
             </form>
           </div>
         </div>
+        {panel && <ChatCanvas artifact={panel} onClose={() => setPanel(null)} notify={setNotice} />}
       </div>
     </section>
   )

@@ -12,9 +12,12 @@ function DocsLink({ path, children }: { path: string; children: ReactNode }) {
 }
 
 /** The inference API for other apps; from another device it describes the key that device must send. */
-export function OtherApps({ origin, model, platform, remote = false, networkAccess = false, onOpenSettings }: {
+export function OtherApps({ origin, model, modelName, modelState = "idle", platform, remote = false, networkAccess = false, onOpenSettings }: {
   origin: string
   model: string | undefined
+  /** The model's display name, and whether it is loaded now, loading, or not in memory: what the example says about it. */
+  modelName?: string
+  modelState?: "loaded" | "loading" | "idle"
   platform: string
   remote?: boolean
   networkAccess?: boolean
@@ -39,7 +42,7 @@ export function OtherApps({ origin, model, platform, remote = false, networkAcce
           <p>Anthropic-compatible apps use <code>/inference/anthropic</code> instead.</p>
           <button type="button" aria-expanded={showExample} aria-controls="other-apps-example" onClick={() => setShowExample(value => !value)} className="inline-flex cursor-pointer items-center gap-1 font-medium text-slate-600 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100">Example request<CaretDownIcon aria-hidden="true" className={`size-3.5 transition-transform ${showExample ? "rotate-180" : ""}`} /></button>
         </div>
-        {showExample && <div id="other-apps-example" className="mt-3"><CopyCommand multiline command={exampleRequest(baseUrl, model ?? "MODEL_ID", platform, remote)} label="Copy example request" /></div>}
+        {showExample && <div id="other-apps-example" className="mt-3"><CopyCommand multiline command={exampleRequest(baseUrl, model ?? "MODEL_ID", platform, remote)} label="Copy example request" />{modelName && <p className="mt-2 text-xs text-slate-500">{modelName} {modelState === "loaded" ? "is loaded now." : modelState === "loading" ? "is loading now." : "is not loaded; the first request loads it."} The example follows whichever model is in memory.</p>}</div>}
       </div>
       <p className="mt-3 pl-11 text-xs text-slate-500">{remote ? "Copy the key from Network access in " : networkAccess ? "Other devices use the address and API key under Network access in " : "To use it from another device, turn on network access in "}<button type="button" onClick={onOpenSettings} className={`${inlineLink} cursor-pointer`}>Settings</button>.</p>
     </article>

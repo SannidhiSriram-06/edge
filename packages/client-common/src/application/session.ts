@@ -15,14 +15,22 @@ import { ModelTrayPresentation, ModelTrayStatus } from "./contracts"
 
 export { AddModelRequest, ApplicationPage, type MainPage, HostAction, HostNotice, QuitFailureDecision, ModelTrayPresentation, ModelTrayStatus } from "./contracts"
 
+/** Which model to name when several are in play: the one serving, then one still loading, then one on its way out. */
+const residencyRank = { Ready: 0, Loading: 1, Requested: 2, Stopping: 3 } as const
+
+/**
+ * The model in memory now. A model left mid-load (a cancelled request, say) can sit beside the one that finished
+ * loading, so the list's order alone would name the wrong one: a loaded model always wins.
+ */
 export const activeLocalModel = (models: LocalModelsState) => {
-  for (const model of models.models) {
+  const inPlay = models.models.flatMap((model) => {
     const residency = Option.getOrUndefined(localModelResidency(model))
-    if (residency && residency._tag !== "Unloaded" && residency._tag !== "Stopped" && residency._tag !== "Failed") {
-      return Option.some({ model, residency })
-    }
-  }
-  return Option.none()
+    return residency && residency._tag !== "Unloaded" && residency._tag !== "Stopped" && residency._tag !== "Failed"
+      ? [{ model, residency }]
+      : []
+  })
+  const [first] = [...inPlay].sort((left, right) => residencyRank[left.residency._tag] - residencyRank[right.residency._tag])
+  return Option.fromNullable(first)
 }
 /** Every phase word the tray's model row shows, so it can hold room for the widest. */
 export const MODEL_TRAY_PHASES: ReadonlyArray<string> = [

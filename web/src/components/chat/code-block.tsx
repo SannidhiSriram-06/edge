@@ -1,7 +1,7 @@
 import { memo, useMemo, useRef, useState } from "react"
 import { Atom, useAtomMount } from "@effect-atom/atom-react"
 import { Effect, Fiber } from "effect"
-import { CheckIcon, CopyIcon } from "@phosphor-icons/react"
+import { CheckIcon, CopyIcon, SidebarSimpleIcon } from "@phosphor-icons/react"
 import { Button } from "../ui/button"
 import { writeClipboardText } from "../../lib/clipboard"
 import { codeLanguageLabel, highlightCode } from "./code-highlight"
@@ -10,10 +10,13 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
   code,
   language,
   notify,
+  onOpen,
 }: {
   code: string
   language: string
   notify: (text: string) => void
+  /** Shown only for a block worth reading beside the chat. */
+  onOpen?: () => void
 }) {
   const [copiedText, setCopiedText] = useState<string | null>(null)
   const copying = useRef<Fiber.RuntimeFiber<void, never> | null>(null)
@@ -59,6 +62,13 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
         <span className="min-w-0 truncate font-sans text-xs font-medium text-slate-500 dark:text-slate-400">
           {codeLanguageLabel(language)}
         </span>
+        <div className="flex items-center gap-1">
+        {onOpen && (
+          <Button type="button" variant="ghost" size="xs" aria-label="Open in panel" onClick={onOpen}>
+            <SidebarSimpleIcon aria-hidden="true" />
+            Open
+          </Button>
+        )}
         <Button
           type="button"
           variant="ghost"
@@ -73,6 +83,7 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
           )}
           {copied ? "Copied" : "Copy"}
         </Button>
+        </div>
         <span role="status" className="sr-only">
           {copied ? "Code copied to clipboard" : ""}
         </span>

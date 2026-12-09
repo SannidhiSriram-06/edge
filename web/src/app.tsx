@@ -177,13 +177,17 @@ function Connections({ serviceReady, selectedModel }: { serviceReady: boolean; s
   const { remote } = useRemoteAccess()
   const client = useAgentClient()
   const network = useAtomValue(client.Configuration.GetNetworkAccess({})).result
-  const active = Result.isSuccess(models) ? Option.getOrUndefined(activeLocalModel(models.value))?.model.modelId : undefined
+  const inMemory = Result.isSuccess(models) ? Option.getOrUndefined(activeLocalModel(models.value)) : undefined
+  const active = inMemory?.model.modelId
   const defaultModel = commandModels.find(model => model.id === active)?.id ?? commandModels[0]?.id
+  // The example names the model that is in memory right now, and says whether it is loaded or still loading.
+  const exampleModel = commandModels.find(model => model.id === defaultModel)
+  const exampleState = inMemory && active === defaultModel ? (inMemory.residency._tag === "Ready" ? "loaded" : "loading") : "idle"
   // One rhythm for the page's blocks, whichever are shown: each is separated from the next by the same gap.
   return <div className="flex flex-col gap-6">
     {!serviceReady && <p className="text-sm text-slate-500">{desktop ? "Configuration checks are available. Check the service in Settings before connecting a harness." : "Check the service in Settings before setting up an agent."}</p>}
     {serviceReady && !canConnect && !Result.isInitial(models) && <ErrorNotice severity={Result.isFailure(models) ? "error" : "info"} title={Result.isFailure(models) ? "Couldn’t check available models" : "Download a model to connect an agent"} description={Result.isFailure(models) ? "Check the service in Settings." : "Choose a compatible model. It doesn’t need to be loaded."} actions={!Result.isFailure(models) && <Button variant="outline" size="sm" className="mt-1" onClick={() => navigate("models")}>Open Models</Button>} />}
-    {Option.isSome(apiOrigin) && <OtherApps origin={apiOrigin.value} model={defaultModel} platform={remote ? viewerPlatform() : platform} remote={remote} networkAccess={Result.isSuccess(network) && network.value.enabled} onOpenSettings={() => navigate("settings")} />}
+    {Option.isSome(apiOrigin) && <OtherApps origin={apiOrigin.value} model={defaultModel} modelName={exampleModel?.label} modelState={exampleState} platform={remote ? viewerPlatform() : platform} remote={remote} networkAccess={Result.isSuccess(network) && network.value.enabled} onOpenSettings={() => navigate("settings")} />}
     {desktop
       ? <DesktopHarnessConnections canConnect={canConnect} models={commandModels} defaultModel={defaultModel} platform={platform} selectedModel={selectedModel} />
       : Option.isSome(apiOrigin) && <HarnessSetupList defaultModel={defaultModel} origin={apiOrigin.value} remote={remote} platform={viewerPlatform()} />}
