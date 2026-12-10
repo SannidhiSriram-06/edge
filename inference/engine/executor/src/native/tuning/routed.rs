@@ -337,7 +337,10 @@ impl EntryTuning for RoutedRouteTuning {
                     )?,
                     norm: inputs.input_norm(scope, WeightKind::InputNorm, self.norm, norm)?,
                     router: inputs.weight(scope, WeightKind::Router)?,
-                    shared_router: inputs.weight(scope, WeightKind::SharedRouter)?,
+                    shared_router: match inputs.weight(scope, WeightKind::SharedRouter) {
+                        Ok(t) => t,
+                        Err(_) => inputs.scratch(Element::f32(), &[shape.hidden])?,
+                    },
                     routes: inputs.state(routes, 0..rows)?,
                     scores: inputs.state(scores, 0..rows)?,
                     epsilon: self.epsilon,
@@ -448,15 +451,27 @@ impl EntryTuning for RoutedRouteSharedTuning {
         point: &PointShape,
     ) -> Result<Vec<Self::Case>, BuildError> {
         let scopes = TuningInputs::rotation_scopes(&self.route.scopes, point);
+        let shape = self.route.shape;
         self.route
             .rotation(inputs, point)?
             .into_iter()
             .zip(scopes)
             .map(|(route, scope)| {
+                let (shared_gate, shared_up) = if shape.shared == 0 {
+                    (
+                        inputs.scratch(self.shared_gate, &[0, shape.hidden])?,
+                        inputs.scratch(self.shared_up, &[0, shape.hidden])?,
+                    )
+                } else {
+                    (
+                        inputs.weight(scope, WeightKind::SharedGate)?,
+                        inputs.weight(scope, WeightKind::SharedUp)?,
+                    )
+                };
                 Ok(RoutedRouteSharedCase {
                     route,
-                    shared_gate: inputs.weight(scope, WeightKind::SharedGate)?,
-                    shared_up: inputs.weight(scope, WeightKind::SharedUp)?,
+                    shared_gate,
+                    shared_up,
                 })
             })
             .collect()

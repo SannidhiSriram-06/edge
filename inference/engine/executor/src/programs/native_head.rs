@@ -408,6 +408,7 @@ struct CheckedHeadEntries {
     copy: [(&'static str, Element); 1],
     input: [(&'static str, Element); 6],
     attention: CheckedAttentionEntries,
+    priming_project: [(&'static str, Element); 10],
     feed_forward: CheckedHeadFeedForwardEntries,
     bank: Option<CheckedBankEntries>,
     features: [(&'static str, Element); 2],
@@ -442,6 +443,9 @@ impl CheckedHeadEntries {
                 ("CW", binding.combine),
             ],
             attention: CheckedAttentionEntries::new(binding.attention, backend, false)?,
+            priming_project: CheckedAttentionEntries::project_elements(
+                binding.attention.as_key_value_only(binding.attention.norm),
+            ),
             feed_forward: match binding.feed_forward {
                 FeedForwardProgramSlot::Dense(binding) => {
                     CheckedHeadFeedForwardEntries::Dense(CheckedDenseEntries::new(binding))
@@ -483,7 +487,7 @@ impl CheckedHeadEntries {
             input: G::bind_ranged(&self.input),
             copy: G::bind(&self.copy),
             attention: self.attention.entries()?,
-            priming_project: self.attention.entries::<G>()?.project,
+            priming_project: G::bind_ranged(&self.priming_project),
             feed_forward: match &self.feed_forward {
                 CheckedHeadFeedForwardEntries::Dense(entries) => {
                     HeadFeedForwardEntries::Dense(entries.entries())
@@ -1018,11 +1022,7 @@ fn head_graph_draft<'a, G: GraphDraft + 'a>(
     } else {
         topology.activation
     };
-    let form = if streams.is_some() {
-        InputForm::PLAIN
-    } else {
-        InputForm::SINGLE
-    };
+    let form = InputForm::read(streams.is_some());
     let epsilon = topology.epsilon.f32();
     let mut weights = Vec::new();
     macro_rules! weight {
@@ -3625,13 +3625,25 @@ mod composition_tests {
     #[test]
     fn banked_head_with_fronts_omits_target_guesses_port() {
         use crate::planning::fixtures::{
-            qwen4exp_fixture_definition_of, streamed_experts_manifest, with_mtp_head,
+            expert_stacks, qwen4exp_fixture_definition_of, relaid_manifest,
+            stored_table_manifest, with_mtp_head,
         };
         let mut definition = with_mtp_head(qwen4exp_fixture_definition_of(3, 128));
-        let target_routed = definition.decoder.blocks[0].sublayers[1].clone();
-        definition.head.as_mut().unwrap().blocks[0].blocks[0].sublayers[1] = target_routed;
+        // Give the MTP head block the target's routed FFN operator while keeping
+        // the head's own `ResidualForm::Single` input norm and residual output.
+        let target_routed = definition.decoder.blocks[0].sublayers[1].op.clone();
+        definition.head.as_mut().unwrap().blocks[0].blocks[0].sublayers[1].op = target_routed;
 
-        let manifest = streamed_experts_manifest(&definition);
+        // Use raw Q4_0 expert stacks (not Q8_0) so `narrow_head_routed_experts`
+        // leaves `HeadSublayer` untransformed (`upload == source`) and
+        // `with_expert_bank` banks it instead of falling back to `Holding::Whole`.
+        let stacks = expert_stacks(&definition).into_iter().flatten().collect::<Vec<_>>();
+        let manifest = relaid_manifest(
+            stored_table_manifest(&definition),
+            &stacks,
+            magnitude_artifacts::gguf::Encoding::Q4_0,
+            18,
+        );
         let backend = BackendName::Cuda;
         let layout = crate::resident_layout(crate::ExecutionPath::Native, backend);
         let method = crate::PlannedMethod::Mtp {
@@ -3738,5 +3750,69 @@ mod composition_tests {
                 "{class:?}: banked head must not declare target front guesses port"
             );
         }
+    }
+
+    #[test]
+    fn checked_head_priming_project_uses_key_value_only_elements_for_mixed_quant_selection() {
+        let (definition, manifest) = crate::planning::fixtures::glm_slice_b_mtp_fixture();
+        let method = crate::PlannedMethod::Mtp {
+            greedy_proposals: 2,
+            sampled_proposals: 2,
+            widths: crate::DraftWidths::Adaptive,
+        };
+        let load = ModelLoadPlan::derive(
+            &manifest,
+            &definition,
+            crate::ComponentSelection {
+                head: true,
+                vision: false,
+            },
+            seismic::Layout::Rows16,
+            method,
+            crate::planning::fixtures::LIMITS,
+        )
+        .unwrap();
+        let plan = load
+            .program_plan(&definition, magnitude_state::KvCodec::Dense)
+            .unwrap();
+        let mut binding = plan.head().unwrap().blocks()[0];
+        // Reproduce mixed-quant selected-read GGUF where Q/K/V are q8g32s while
+        // the selection indexer's query projection stays bf16.
+        let q8 = Element::stored("q8g32s", seismic::Layout::Rows16).unwrap();
+        let bf16 = Element::bf16();
+        binding.attention.low_rank_query = None;
+        binding.attention.query = q8;
+        let selection = binding
+            .attention
+            .selection
+            .as_mut()
+            .expect("selected-read MTP fixture has selection");
+        selection.keys.gate = None;
+        selection.keys.projection = bf16;
+        selection.indexer.input = magnitude_family_contracts::IndexerInput::Hidden;
+        selection.indexer.query = bf16;
+        assert!(
+            binding.attention.fuses_selection_projections(),
+            "mixed-quant q8g32s/bf16 selected-read binding must fuse selection projections"
+        );
+
+        let checked = CheckedHeadEntries::new(binding, BackendName::Cpu, &load).unwrap();
+        let entry_iqw = CheckedAttentionEntries::project_elements(binding.attention)
+            .iter()
+            .find(|&&(k, _)| k == "IQW")
+            .map(|&(_, v)| v);
+        let priming_iqw = checked
+            .priming_project
+            .iter()
+            .find(|&&(k, _)| k == "IQW")
+            .map(|&(_, v)| v);
+        assert_eq!(entry_iqw, Some(bf16));
+        assert_eq!(priming_iqw, Some(q8));
+        assert_eq!(
+            checked.priming_project,
+            CheckedAttentionEntries::project_elements(
+                binding.attention.as_key_value_only(binding.attention.norm)
+            )
+        );
     }
 }

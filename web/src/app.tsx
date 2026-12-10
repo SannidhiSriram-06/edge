@@ -58,7 +58,7 @@ import { useNavigate, useServerPlatform, useSession } from "./session"
 import { CommandPalette, usePaletteShortcuts } from "./components/command-palette"
 import { EngineStrip } from "./components/engine-strip"
 import { ServingDeck } from "./components/models/serving-deck"
-import { useReconnectAttempt, useServiceObservation, type ServiceObservation, type ServiceView } from "./service-view"
+import { formatStartupRetryDescription, useReconnectAttempt, useRetryNowMillis, useServiceObservation, type ServiceObservation, type ServiceView, type StartupRetry } from "./service-view"
 import { signOut, useDisconnectWarning, useRemoteAccess, viewerPlatform } from "./remote-access"
 import { useNarrowViewport } from "./lib/viewport"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "./components/ui/alert-dialog"
@@ -73,13 +73,11 @@ import { ModelLocationsRow, ModelLocationsView } from "./components/model-locati
 import { HuggingFaceRow } from "./components/hugging-face"
 import { HostNotices } from "./components/host-notices"
 import { ModelsScreen } from "./components/models/models-screen"
-import { NoModelsYet } from "./components/models/no-models"
 import { MachineCard, MachineStrip } from "./components/models/parts"
 import { useMachineGpuPicker } from "./components/models/gpu-picker"
 import { machineView } from "./components/models/machine"
-import { Explore, exploreFirst } from "./components/models/explore"
-import { WhatRuns } from "./components/models/explore-view"
-import { ExploreModelsButton } from "./components/models/your-models"
+import { Explore, exploreFirst, PopularModelsPreloader } from "./components/models/explore"
+import { HuggingFaceLogo } from "./components/model-logo"
 import { OnboardingScreen } from "./components/models/onboarding-screen"
 import { onThisComputer } from "./components/models/data"
 import { onboardingCompletedHere, recordOnboardingCompleted } from "./components/models/onboarding-record"
@@ -105,18 +103,20 @@ function ThisMachine() {
 }
 
 /**
- * The Models page: the user's models, or what is recommended for this machine until there are any, with Explore models
- * beside its title. Explore models takes the page's place with a back arrow; a Hugging Face link opens it on that
- * repository.
+ * Unified Models hub: switches cleanly between `Your models (N)` and `Explore` via a top-right toggle.
+ * Defaults to `Explore` when 0 models exist on this computer, and `Your models` once at least 1 model is present.
+ * Deep links and "Explore other quants" jump straight into `Explore` with the search prefilled.
  */
-function ModelsPage({ observation }: { observation: ServiceObservation }) {
+function ModelsPage({ observation, occluded = false }: { observation: ServiceObservation; occluded?: boolean }) {
   const session = useSession()
   const linked = useAtomValue(session.addModelRequest)
+  const onboardingDownloading = Option.isSome(useAtomValue(session.onboardingDownload))
   const clearLinked = useAtomSet(useMemo(() => Atom.fn((_: void) => session.clearAddModelRequest), [session]))
   const hardware = useLocalInferenceHardware()
   const models = useLocalModels()
-  const ownedCount = Option.getOrElse(useLocalModelsSelector(modelsOnComputer, Equivalence.number), () => 0)
-  const [exploring, setExploring] = useState(false)
+  const [explicitTab, setExplicitTab] = useState<"yours" | "explore" | null>(null)
+  const [initialDefault, setInitialDefault] = useState<"yours" | "explore" | null>(null)
+  const [foldersOpen, setFoldersOpen] = useState(false)
   const [typed, setTyped] = useState("")
   const [first, setFirst] = useState<{ readonly query: string; readonly repository: string } | null>(null)
   const memory = Result.isSuccess(hardware) ? deriveHardwareRoles(hardware.value).servingMemory : "Device"
@@ -124,39 +124,106 @@ function ModelsPage({ observation }: { observation: ServiceObservation }) {
   const service = Result.isSuccess(observation.service) ? observation.service.value : null
   const ready = service?._tag === "Ready"
   const linkedQuery = Option.map(linked, request => request._tag === "HuggingFace" ? request.repository : request.query)
-  const back = () => { if (Option.isSome(linked)) clearLinked(); setExploring(false) }
-  const explore = ({ query, first }: { readonly query: string; readonly first: string | null }) => {
-    setTyped(query)
-    setFirst(first === null ? null : { query, repository: first })
-    setExploring(true)
+  const ownedCount = Result.isSuccess(models) ? modelsOnComputer(models.value) : null
+
+  // Lock the initial landing tab once local inventory resolves, so starting a download from Explore doesn't yank the user away.
+  // If Onboarding just started a download, land on Your models so the active download progress is visible right away.
+  useEffect(() => {
+    if (initialDefault === null && ownedCount !== null) {
+      setInitialDefault(ownedCount === 0 && !onboardingDownloading ? "explore" : "yours")
+    }
+  }, [initialDefault, ownedCount, onboardingDownloading])
+
+  const activeTab: "yours" | "explore" =
+    ready && Option.isSome(linkedQuery)
+      ? "explore"
+      : explicitTab ?? initialDefault ?? "yours"
+
+  const openYours = () => {
+    if (Option.isSome(linked)) clearLinked()
+    setExplicitTab("yours")
   }
-  if ((ready && Option.isSome(linkedQuery)) || exploring) return <>
-    <div className="flex min-w-0 items-center gap-4">
-      <Button variant="outline" size="icon" aria-label="Back" className="shrink-0" onClick={back}><ArrowLeftIcon className="size-4" /></Button>
-      <h1 className={pageLayout.pageTitle}>Explore models</h1>
-      <div className="ml-auto shrink-0"><WhatRuns families={recommendations.families} /></div>
-    </div>
-    <div className="mb-6" />
-    <Explore query={Option.getOrElse(linkedQuery, () => typed)} memory={memory} recommendations={recommendations}
-      first={Option.isNone(linkedQuery) && first !== null && first.query === typed ? exploreFirst(first.repository, recommendations.offered) : null}
-      owned={new Set(Result.isSuccess(models) ? models.value.models.filter(onThisComputer).map(model => String(model.modelId)) : [])}
-      setQuery={next => { if (Option.isSome(linked)) clearLinked(); setTyped(next) }} />
-  </>
+  const openExplore = ({ query, first: firstRepo }: { readonly query: string; readonly first: string | null }) => {
+    if (Option.isSome(linked)) clearLinked()
+    setTyped(query)
+    setFirst(firstRepo === null ? null : { query, repository: firstRepo })
+    setExplicitTab("explore")
+  }
+
   return <>
-    <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 className={pageLayout.pageTitle}>Models</h1>
-        <p className={pageLayout.pageSubtitle}>{ownedCount === 0 ? "Nothing downloaded yet." : `${ownedCount} downloaded, ready to load.`}</p>
+        <p className={pageLayout.pageSubtitle}>{ownedCount === null ? " " : ownedCount === 0 ? "Nothing downloaded yet." : `${ownedCount} downloaded, ready to load.`}</p>
       </div>
-      {ready ? <ExploreModelsButton onClick={() => explore({ query: "", first: null })} /> : <Skeleton aria-hidden="true" className="h-9 w-36" />}
+      {ready ? (
+        <div role="tablist" aria-label="Models view" className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-750 dark:bg-slate-850">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "yours"}
+            onClick={openYours}
+            className={activeTab === "yours"
+              ? "cursor-pointer rounded-md bg-blue-50 px-3.5 py-1.5 text-xs font-medium text-blue-700 dark:bg-slate-800 dark:text-blue-400"
+              : "cursor-pointer rounded-md px-3.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"}
+          >
+            Your models{ownedCount !== null ? ` (${ownedCount})` : ""}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "explore"}
+            onClick={() => setExplicitTab("explore")}
+            className={activeTab === "explore"
+              ? "inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-blue-50 px-3.5 py-1.5 text-xs font-medium text-blue-700 dark:bg-slate-800 dark:text-blue-400"
+              : "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"}
+          >
+            <HuggingFaceLogo className="size-3.5" />
+            Explore
+          </button>
+        </div>
+      ) : (
+        <Skeleton aria-hidden="true" className="h-8 w-44" />
+      )}
     </div>
-    {ready && <ServingDeck />}
-    <div className="mt-6">
-      {ready ? <ModelsScreen onExplore={explore} empty={<NoModelsYet memory={memory} />} />
-        : Result.isFailure(observation.service) ? <ErrorNotice title="Edge needs your attention" description="The inference service is unavailable." />
-        : <ModelsSkeleton startingService />}
+    {ready && Result.isSuccess(hardware) ? <MachineStrip machine={machineView(hardware.value)} formFactor={hardware.value.identity.formFactor} /> : <div className="mb-5" />}
+    <div>
+      {!ready ? (
+        Result.isFailure(observation.service)
+          ? <ErrorNotice title="Edge needs your attention" description="The inference service is unavailable." />
+          : <ModelsSkeleton startingService />
+      ) : activeTab === "explore" ? (
+        <Explore
+          query={Option.getOrElse(linkedQuery, () => typed)}
+          memory={memory}
+          recommendations={recommendations}
+          first={Option.isNone(linkedQuery) && first !== null && first.query === typed ? exploreFirst(first.repository, recommendations.offered) : null}
+          owned={new Set(Result.isSuccess(models) ? models.value.models.filter(onThisComputer).map(model => String(model.modelId)) : [])}
+          setQuery={next => { if (Option.isSome(linked)) clearLinked(); setTyped(next) }}
+          paused={occluded}
+        />
+      ) : (
+        <>
+          {!occluded && <PopularModelsPreloader />}
+          <ServingDeck />
+          <ModelsScreen onExplore={openExplore} onOpenFolders={() => setFoldersOpen(true)} />
+        </>
+      )}
     </div>
-    {ready && Result.isSuccess(hardware) ? <MachineStrip machine={machineView(hardware.value)} formFactor={hardware.value.identity.formFactor} /> : null}
+    {foldersOpen && (
+      <AppModal title="Model folders" onClose={() => setFoldersOpen(false)}>
+        <ModalBody>
+          <ErrorBoundary
+            resetKey="model-folders"
+            title="Model folders couldn’t be displayed"
+            description="Try again, or manage model folders in Settings → Storage."
+            actionLabel="Try again"
+          >
+            <ModelLocationsView />
+          </ErrorBoundary>
+        </ModalBody>
+      </AppModal>
+    )}
   </>
 }
 function Connections({ serviceReady, selectedModel }: { serviceReady: boolean; selectedModel: Option.Option<ProviderModelId> }) {
@@ -639,13 +706,14 @@ export function App() {
   const togglePalette = useCallback(() => setPalette(open => !open), [])
   usePaletteShortcuts({ toggle: togglePalette, navigate, stop })
   const ready = service?._tag === "Ready"
-  return <><HostNotices /><QuitFailureDialog />{ready && <CommandPalette open={palette} onOpenChange={setPalette} navigate={navigate} />}{onboarding && <OnboardingScreen />}<SidebarUpdateProvider><AppShell page={main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<><RestartRequiredBar />{ready && <EngineStrip onOpenPalette={togglePalette} />}</>}>
+  return <><HostNotices /><QuitFailureDialog />{ready && (onboarding || main !== "models") && <PopularModelsPreloader />}{ready && <CommandPalette open={palette} onOpenChange={setPalette} navigate={navigate} />}{onboarding && <OnboardingScreen />}<SidebarUpdateProvider><AppShell page={main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<><RestartRequiredBar />{ready && <EngineStrip onOpenPalette={togglePalette} />}</>}>
       {service?._tag === "Unreachable" ? <CannotReachMagnitude />
       : service?._tag === "Reconnecting" ? <ReconnectingToMagnitude />
       : service?._tag === "Failed" || service?._tag === "CleanupFailed" ? <MagnitudeCouldNotStart service={service} canRetry={observation.canRetry} onOpenStatus={() => navigate("settings")} />
+      : service?._tag === "Starting" && service.retry ? <MagnitudeStartupRetrying retry={service.retry} onOpenStatus={() => navigate("settings")} />
       : main === "chat" ? <ChatPage observation={observation} />
       : main === "connections" ? <><h1 className={pageLayout.pageTitle}>Connections</h1><p className={`${pageLayout.pageSubtitle} mb-8`}>Point your coding agents at Edge.</p><Connections serviceReady={service?._tag === "Ready"} selectedModel={Option.none()} /></>
-      : <ModelsPage key={visit} observation={observation} />}
+      : <ModelsPage key={visit} observation={observation} occluded={onboarding} />}
     </AppShell>
     {page !== main && <SettingsModal key={page} observation={observation} initial={settingsTabFor(page)} onClose={() => navigate(main)} />}
   </SidebarUpdateProvider></>
@@ -654,6 +722,17 @@ export function App() {
 function ReconnectingToMagnitude() {
   return <ErrorNotice className="mt-8" severity="info" title="Reconnecting to Edge…"
     description="The connection to the Edge service was interrupted, as it is when Edge restarts." />
+}
+/** Shown while startup hit a retriable failure (e.g. corporate TLS CA or proxy error) instead of infinite skeletons. */
+export function MagnitudeStartupRetrying({ retry, onOpenStatus }: {
+  readonly retry: StartupRetry
+  readonly onOpenStatus: () => void
+}) {
+  const now = useRetryNowMillis(true)
+  return <ErrorNotice className="mt-8" severity="warning"
+    title="Edge is having trouble starting"
+    description={formatStartupRetryDescription(retry, now)}
+    actions={<NoticeAction onClick={onOpenStatus}>See status</NoticeAction>} />
 }
 /**
  * In place of the page when the desktop's service failed to start: every request would fail the same way, so one

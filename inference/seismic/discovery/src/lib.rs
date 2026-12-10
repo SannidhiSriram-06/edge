@@ -29,8 +29,8 @@ mod tests;
 
 pub use gather::DiscoveryError;
 pub use host::{
-    host_sample, reset_host_sample_history, ColdPages, Counted, Harm, HostSample, Lag,
-    OwnReclaimed, PressureLevel, Supply, WiredFigures, WiredLimit,
+    host_sample, memlock_limit, reset_host_sample_history, ColdPages, Counted, Harm, HostSample,
+    Lag, MemlockLimit, OwnReclaimed, PressureLevel, Supply, WiredFigures, WiredLimit,
 };
 pub use inventory::Inventory;
 pub use pressure::{PressureEvents, PressureWaker, Wake};
@@ -54,6 +54,22 @@ impl DxgiVideoMemory {
     /// Headroom remaining under WDDM's segment budget (`budget - current_usage`).
     pub fn headroom(self) -> u64 {
         self.budget.saturating_sub(self.current_usage)
+    }
+}
+
+/// Query live WDDM local (dedicated VRAM) video memory budget and current
+/// usage for the DXGI adapter matching `luid`
+/// (`DXGI_MEMORY_SEGMENT_GROUP_LOCAL`). Returns `None` outside Windows or when
+/// the adapter cannot be queried.
+pub fn dxgi_local_video_memory(luid: [u8; 8]) -> Option<DxgiVideoMemory> {
+    #[cfg(windows)]
+    {
+        adapters::local_video_memory(luid).ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = luid;
+        None
     }
 }
 

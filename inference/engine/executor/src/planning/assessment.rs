@@ -231,6 +231,71 @@ pub struct AssessmentMemoryTerms {
     pub deferred_bank_bytes: u64,
 }
 
+/// Peak runtime storage claimed by a single max-class vision encode
+/// (`VisionGraphPool` activation workspace, sync, upload region, output
+/// arena, and incremental recorded graph memory), allocated lazily on
+/// `provision_vision` and disjoint from `component_upload_bytes` (lazy
+/// vision weight import staging).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VisionGraphRuntimeBounds {
+    /// Device-only storage: `workspace_bytes + sync_bytes + output_bytes + graph_demand.device`.
+    pub device_bytes: u64,
+    /// Serial upload-region bytes (`VisionGraphClass::upload_regions`),
+    /// mirrored to device VRAM when `mirrors_upload_to_device` is true.
+    pub upload_region_bytes: u64,
+    /// Incremental recorded-graph upload-contract bytes (`graph_demand.upload`).
+    pub recorded_upload_bytes: u64,
+}
+
+impl VisionGraphRuntimeBounds {
+    /// Store-agnostic total bytes of one max-class vision encode across device
+    /// and upload contracts (used on unified memory and in `compose_components`).
+    pub fn total_bytes(self) -> Result<u64, String> {
+        self.device_bytes
+            .checked_add(self.upload_region_bytes)
+            .and_then(|bytes| bytes.checked_add(self.recorded_upload_bytes))
+            .ok_or_else(|| "vision runtime graph byte count overflows".to_owned())
+    }
+
+    /// Decompose one max-class vision encode into `(device_bytes, host_bytes)`
+    /// for `(topology, executor)` using the same upload-mirroring contract as
+    /// `VisionGraphPool::activation_demand` and `split_graph_upload_adjustment`.
+    pub fn placed(
+        self,
+        topology: &DeviceTopology,
+        executor: &Executor,
+    ) -> Result<(u64, u64), String> {
+        if self.device_bytes == 0
+            && self.upload_region_bytes == 0
+            && self.recorded_upload_bytes == 0
+        {
+            return Ok((0, 0));
+        }
+        let mirrors = seismic::mirrors_upload_to_device(topology, executor);
+        let footprint =
+            seismic::UploadRegionFootprint::of(&[self.upload_region_bytes], mirrors)
+                .ok_or_else(|| "vision runtime upload footprint overflows".to_owned())?;
+        let device = self
+            .device_bytes
+            .checked_add(footprint.device)
+            .ok_or_else(|| "vision runtime device byte count overflows".to_owned())?;
+        let upload = footprint
+            .upload
+            .checked_add(self.recorded_upload_bytes)
+            .ok_or_else(|| "vision runtime upload byte count overflows".to_owned())?;
+        let placed = StoreDemands::from_claim_demand(
+            topology,
+            executor,
+            ClaimDemand {
+                device,
+                upload,
+                ..Default::default()
+            },
+        )?;
+        Ok((placed.device_bytes(), placed.host_store_bytes().unwrap_or(0)))
+    }
+}
+
 /// Upper bounds for every nonresident charge of a clean load. The prepared
 /// resources (`prepared_resource_bytes`) are all steady native holdings: the
 /// prepared programs' owner, the graph pools with their output, upload
@@ -268,6 +333,10 @@ pub struct AssessmentMemoryBounds {
     /// Import upload peak of a lazy optional component (`vision`) loaded
     /// during serving when a request first needs it.
     pub component_upload_bytes: u64,
+    /// Max-class runtime `VisionGraphPool` storage (workspace + sync + upload +
+    /// output + incremental recorded graph) claimed lazily on `provision_vision`
+    /// in Phase B2-Vision, disjoint from `component_upload_bytes`.
+    pub vision_runtime_graph: VisionGraphRuntimeBounds,
     /// Host heap of the sealed target graphs
     /// (`TargetGraphBounds::sealed`): system RAM
     /// like the host tables, held from sealing on.
@@ -1150,6 +1219,10 @@ pub struct TargetGraphBounds {
     /// Per-contract demand its own buffers and elastic prefill workspace arena
     /// of a prompt group hold beyond the floor's (`CheckedTargetFamily::group_demand`).
     pub group_demand: super::ByPass<ClaimDemand>,
+    /// Largest single contiguous buffer allocation required by `GroupBuffers`
+    /// at `pass` after chunking multi-place row buffers by `max_allocation`
+    /// (`CheckedTargetFamily::group_largest_allocation`).
+    pub group_largest_allocation: super::ByPass<u64>,
     /// Elastic prefill workspace arena bytes allocated as a single
     /// `NativeExecutionArena` when a prompt group of `pass` places opens.
     pub prefill_arena: super::ByPass<u64>,
@@ -1169,6 +1242,7 @@ impl TargetGraphBounds {
             binding_constant_bytes: family.resources.binding_constant_bytes,
             binding_constant_allocations: family.resources.binding_constant_allocations,
             group_demand: family.group_demand,
+            group_largest_allocation: family.group_largest_allocation,
             prefill_arena: family.prefill_arena,
             census: family.census,
         })
@@ -1182,6 +1256,9 @@ impl TargetGraphBounds {
 pub struct VisionGraphBounds {
     /// Its pools at the startup slots.
     pub charge: NativeGraphCharge,
+    /// Max single-class `GraphCensus` recorded by one vision encode
+    /// (`VisionGraphPool` allocates one class family per encode).
+    pub single_class_recorded: seismic::GraphCensus,
     /// The constants its binding allocates.
     pub binding_constant_bytes: u64,
     /// Individual device allocation extents summed by `binding_constant_bytes`.
@@ -1214,6 +1291,9 @@ pub struct AssessmentGraphResourceBounds {
     pub readout: NativeGraphCharge,
     pub head: Option<NativeGraphCharge>,
     pub vision: Option<NativeGraphCharge>,
+    /// Max single-class `GraphCensus` recorded by one vision encode (default
+    /// zero when `vision` is `None`).
+    pub vision_single_class_recorded: seismic::GraphCensus,
     pub state: NativeGraphCharge,
     pub binding_constant_bytes: u64,
     /// Owner-tagged device allocation extents of all bound constant families
@@ -1276,6 +1356,7 @@ impl AssessmentGraphResourceBounds {
         let mut largest = self
             .arena_bytes()
             .max(*self.target.prefill_arena.at(pass))
+            .max(*self.target.group_largest_allocation.at(pass))
             .max(self.vision.as_ref().map_or(0, |v| v.workspace_bytes));
         for charge in [
             Some(&self.target.charge),
@@ -1355,6 +1436,18 @@ impl AssessmentGraphResourceBounds {
             .ok_or_else(|| "idle class graph census overflows".to_owned())
     }
 
+    /// Workspace capacity covered by the shared startup arena for the target
+    /// family (`max(arena_bytes, target.charge.workspace_bytes)` when the
+    /// target family has non-zero workspace, matching
+    /// `PreparedTargetGraphs::covered_workspace_bytes`).
+    pub(crate) fn covered_workspace_bytes(&self) -> u64 {
+        if self.target.charge.workspace_bytes > 0 {
+            self.arena_bytes().max(self.target.charge.workspace_bytes)
+        } else {
+            0
+        }
+    }
+
     /// Additional per-contract storage demand held warm in `IdleClass`
     /// (`CacheKind::GraphSlots`) when a prompt group of `pass` places opens:
     /// the extra activations and output slots beyond the 1-place floor across
@@ -1373,6 +1466,29 @@ impl AssessmentGraphResourceBounds {
         load: &super::ModelLoadPlan,
         mirrors_upload: bool,
         graph_cost: seismic::GraphCost,
+    ) -> Result<ClaimDemand, String> {
+        self.idle_class_demand_with_prefill_arena(
+            pass,
+            limits,
+            load,
+            mirrors_upload,
+            graph_cost,
+            None,
+        )
+    }
+
+    /// Same as [`Self::idle_class_demand`], optionally substituting a
+    /// context-specific target `prefill_arena` (for assessing a served context
+    /// smaller than the native context these graph bounds were certified at).
+    #[allow(clippy::too_many_arguments)]
+    pub fn idle_class_demand_with_prefill_arena(
+        &self,
+        pass: super::PassLaunches,
+        limits: super::ResourceLimits,
+        load: &super::ModelLoadPlan,
+        mirrors_upload: bool,
+        graph_cost: seismic::GraphCost,
+        prefill_arena_override: Option<u64>,
     ) -> Result<ClaimDemand, String> {
         let places = pass.get();
         let fronts = load.chains_front();
@@ -1423,7 +1539,22 @@ impl AssessmentGraphResourceBounds {
             self.recorded_graphs,
             self.idle_class_graphs(pass, limits, fronts)?,
         )?;
-        let group = *self.target.group_demand.at(pass);
+        let mut group = *self.target.group_demand.at(pass);
+        let base_prefill_arena = *self.target.prefill_arena.at(pass);
+        let prefill_arena = prefill_arena_override.unwrap_or(base_prefill_arena);
+        let covered_workspace = self.covered_workspace_bytes();
+        let effective_prefill_arena = if prefill_arena > covered_workspace {
+            prefill_arena
+        } else {
+            0
+        };
+        if effective_prefill_arena != base_prefill_arena {
+            group.device = group
+                .device
+                .checked_sub(base_prefill_arena)
+                .and_then(|bytes| bytes.checked_add(effective_prefill_arena))
+                .ok_or_else(|| "target prefill arena exceeds group demand".to_owned())?;
+        }
         let placed = match load.expert_bank() {
             Some(bank) => {
                 let places = NonZeroU64::new(u64::try_from(places).map_err(|_| "pass places exceed u64")?)
@@ -1618,6 +1749,7 @@ impl AssessmentGraphResourceBounds {
             self.readout.clone(),
             self.head.clone(),
             self.vision.clone(),
+            self.vision_single_class_recorded,
             state_charge,
             others,
             other_allocs,
@@ -1855,6 +1987,7 @@ impl AssessmentGraphResourceBounds {
                         )?;
                     Ok(Some(VisionGraphBounds {
                         charge: NativeGraphCharge::serial(vision_graph.storage, vision_graph.graphs, limits.startup_slots(load.chains_front()).vision)?,
+                        single_class_recorded: vision_graph.storage.recorded,
                         binding_constant_bytes: vision_graph.binding_constant_bytes,
                         binding_constant_allocations: vision_graph.binding_constant_allocations,
                         kernels,
@@ -2131,12 +2264,23 @@ impl AssessmentGraphResourceBounds {
         let mut other_kernels = std::collections::HashSet::new();
         other_kernels.extend(readout_census.kernels.iter().cloned());
         other_kernels.extend(drafter.kernels);
-        let (vision, vision_constant_bytes, vision_allocs) = match vision {
-            Some(VisionGraphBounds { charge, binding_constant_bytes, binding_constant_allocations, kernels }) => {
+        let (vision, vision_single_class_recorded, vision_constant_bytes, vision_allocs) = match vision {
+            Some(VisionGraphBounds {
+                charge,
+                single_class_recorded,
+                binding_constant_bytes,
+                binding_constant_allocations,
+                kernels,
+            }) => {
                 other_kernels.extend(kernels);
-                (Some(charge), binding_constant_bytes, binding_constant_allocations)
+                (
+                    Some(charge),
+                    single_class_recorded,
+                    binding_constant_bytes,
+                    binding_constant_allocations,
+                )
             }
-            None => (None, 0, Vec::new()),
+            None => (None, seismic::GraphCensus::default(), 0, Vec::new()),
         };
         let others = drafter
             .constant_bytes
@@ -2150,6 +2294,7 @@ impl AssessmentGraphResourceBounds {
             readout,
             drafter.head,
             vision,
+            vision_single_class_recorded,
             state_charge,
             others,
             other_allocs,
@@ -2172,6 +2317,7 @@ impl AssessmentGraphResourceBounds {
         readout: NativeGraphCharge,
         head: Option<NativeGraphCharge>,
         vision: Option<NativeGraphCharge>,
+        vision_single_class_recorded: seismic::GraphCensus,
         state: NativeGraphCharge,
         others: u64,
         other_allocations: Vec<(usize, u64)>,
@@ -2210,6 +2356,7 @@ impl AssessmentGraphResourceBounds {
             readout,
             head,
             vision,
+            vision_single_class_recorded,
             state,
             binding_constant_bytes,
             binding_constant_allocations,
@@ -2295,6 +2442,31 @@ impl AssessmentHeaderBounds {
         let recorded = graph_cost
             .bytes(graph.recorded_graphs)
             .ok_or("the startup graphs' memory overflows")?;
+        let vision_runtime_graph = if let Some(vision) = graph.vision.as_ref() {
+            let extra_graphs = super::resources::graph_demand(
+                graph_cost,
+                graph.recorded_graphs,
+                graph.vision_single_class_recorded,
+            )?;
+            let device_bytes = vision
+                .workspace_bytes
+                .checked_add(vision.sync_bytes)
+                .and_then(|bytes| bytes.checked_add(vision.output_bytes))
+                .and_then(|bytes| bytes.checked_add(extra_graphs.device))
+                .ok_or("vision runtime device graph bytes overflow")?;
+            let upload_region_bytes = vision
+                .upload_regions
+                .iter()
+                .try_fold(0u64, |acc, &bytes| acc.checked_add(bytes))
+                .ok_or("vision runtime upload region bytes overflow")?;
+            VisionGraphRuntimeBounds {
+                device_bytes,
+                upload_region_bytes,
+                recorded_upload_bytes: extra_graphs.upload,
+            }
+        } else {
+            VisionGraphRuntimeBounds::default()
+        };
         Ok(AssessmentMemoryBounds {
             graph_bytes: graph.total_bytes,
             graph_upload_bytes: graph.startup_upload_bytes()?,
@@ -2307,6 +2479,7 @@ impl AssessmentHeaderBounds {
             target_upload_peak_bytes: self.target_upload_peak_bytes,
             head_upload_peak_bytes: self.head_upload_peak_bytes,
             component_upload_bytes: self.component_upload_bytes,
+            vision_runtime_graph,
             // The target's sealed plans, the prepared graphs that hold
             // them and the family's constant values, and the state copy
             // graphs, which the plan fixes.
@@ -2530,6 +2703,7 @@ struct PhasePeaks {
     decode_steady: u64,
     decode_reimport: u64,
     vision_serving: u64,
+    vision_staging_host: u64,
     host_weights: u64,
     graph_host_addition: u64,
     head_park_host: u64,
@@ -2623,7 +2797,9 @@ impl AssessmentMemoryCharge {
             .checked_sub(optional_consts)
             .ok_or("optional binding constants exceed prepared resources")?;
         let has_head = components.has_head(bounds.head_upload_peak_bytes);
-        let has_vision = components.has_vision(bounds.component_upload_bytes);
+        let vision_runtime_total = bounds.vision_runtime_graph.total_bytes()?;
+        let vision_transient = bounds.component_upload_bytes.max(vision_runtime_total);
+        let has_vision = components.has_vision(vision_transient);
 
         let qualification_phase_bytes = bounds.qualification_phase_bytes()?;
         // Phase B1a: target import before deferred bank growth and before
@@ -2655,14 +2831,16 @@ impl AssessmentMemoryCharge {
             .and_then(|bytes| bytes.checked_add(state_slab_bytes))
             .ok_or("assessment serving charge overflow")?;
         // Phase B2-Vision: lazy vision import/serving at bank floor with
-        // drafter parked/unloaded.
+        // drafter parked/unloaded. Vision weight import (`component_upload_bytes`)
+        // and vision graph encode (`vision_runtime_graph`) are disjoint sub-phases,
+        // so the peak adds `max(component_upload_bytes, vision_runtime_graph)`.
         let vision_serving_bytes = if has_vision {
             target_floor_bytes
                 .checked_add(vision_bytes)
                 .and_then(|bytes| bytes.checked_add(components.vision_binding_constants))
                 .and_then(|bytes| bytes.checked_add(prepared_target))
                 .and_then(|bytes| bytes.checked_add(state_slab_bytes))
-                .and_then(|bytes| bytes.checked_add(bounds.component_upload_bytes))
+                .and_then(|bytes| bytes.checked_add(vision_transient))
                 .ok_or("assessment vision serving peak overflow")?
         } else {
             0
@@ -2990,7 +3168,14 @@ impl AssessmentMemoryCharge {
             .and_then(|bytes| bytes.checked_sub(graph_device_reduction))
             .ok_or_else(|| "optional constants or graph upload exceed prepared resources".to_owned())?;
         let has_head = components.has_head(self.bounds.head_upload_peak_bytes);
-        let has_vision = components.has_vision(self.bounds.component_upload_bytes);
+        let (vision_runtime_dev, vision_runtime_host) = if unified_host {
+            (self.bounds.vision_runtime_graph.total_bytes()?, 0)
+        } else {
+            self.bounds.vision_runtime_graph.placed(topology, executor)?
+        };
+        let vision_transient_dev = self.bounds.component_upload_bytes.max(vision_runtime_dev);
+        let vision_staging_host = self.bounds.component_upload_bytes.max(vision_runtime_host);
+        let has_vision = components.has_vision(vision_transient_dev);
         let qualification = self.bounds.qualification_phase_bytes()?;
         let target_loading = target_floor_dev
             .checked_add(prepared_target_dev)
@@ -3020,7 +3205,7 @@ impl AssessmentMemoryCharge {
                 .and_then(|bytes| bytes.checked_add(components.vision_binding_constants))
                 .and_then(|bytes| bytes.checked_add(prepared_target_dev))
                 .and_then(|bytes| bytes.checked_add(self.state_bytes))
-                .and_then(|bytes| bytes.checked_add(self.bounds.component_upload_bytes))
+                .and_then(|bytes| bytes.checked_add(vision_transient_dev))
                 .ok_or_else(|| "vision serving phase charge overflows".to_owned())?
         } else {
             0
@@ -3061,6 +3246,7 @@ impl AssessmentMemoryCharge {
             decode_steady,
             decode_reimport,
             vision_serving,
+            vision_staging_host,
             host_weights,
             graph_host_addition,
             head_park_host,
@@ -3103,15 +3289,13 @@ impl AssessmentMemoryCharge {
                 .bounds
                 .target_upload_peak_bytes
                 .max(self.bounds.head_upload_peak_bytes);
-            let vision_staging = self
-                .bounds
-                .component_upload_bytes
+            let vision_staging = peaks
+                .vision_staging_host
                 .checked_add(peaks.head_park_host)
                 .ok_or_else(|| "split vision host staging overflows".to_owned())?;
             let serving_staging = if include_idle {
-                let idle_staging = self
-                    .bounds
-                    .component_upload_bytes
+                let idle_staging = peaks
+                    .vision_staging_host
                     .checked_add(idle_host)
                     .ok_or_else(|| "split serving host idle charge overflows".to_owned())?;
                 vision_staging.max(idle_staging)
@@ -3350,25 +3534,43 @@ impl AssessmentMemoryCharge {
         Ok(self.startup_store_demands(topology, executor)?.allocation_bytes())
     }
 
+    /// Device-side runtime overhead (prepared programs, graph pools, recorded
+    /// graphs, workspace, device process bytes, and loading peaks) excluding
+    /// resident weights and workload state.
+    pub fn device_overhead_bytes(
+        &self,
+        topology: &DeviceTopology,
+        executor: &Executor,
+    ) -> Result<u64, String> {
+        let demands = self.store_demands(topology, executor)?;
+        let total_weights = self
+            .weight_demand
+            .checked_bytes()
+            .ok_or("weight demand overflows")?;
+        let device_weights = match demands {
+            StoreDemands::Unified { .. } => total_weights,
+            StoreDemands::Split { .. } => {
+                let host_weights = if let Some(components) = self.components {
+                    self.phase_peaks(components, topology, executor)?.host_weights
+                } else {
+                    self.split_host_weight_bytes(topology, executor)?
+                };
+                total_weights.saturating_sub(host_weights)
+            }
+        };
+        Ok(demands
+            .device_bytes()
+            .saturating_sub(device_weights)
+            .saturating_sub(self.state_bytes))
+    }
+
     /// What `domains`, this charge's fit, require in all: the weights (their
     /// complete physical demand, [`Self::weight_demand`], in every storage
     /// it lies in: of a streamed plan, what its bank and host tier hold),
     /// the workload's state, and the rest as overhead.
     pub fn breakdown(&self, domains: &[DomainFit]) -> Result<MemoryBreakdown, String> {
         let weights_bytes = self.weight_demand.checked_bytes().ok_or("weight demand overflows")?;
-        let required_bytes = domains
-            .iter()
-            .try_fold(0u64, |total, domain| total.checked_add(domain.required_bytes))
-            .ok_or("required bytes overflow")?;
-        let overhead_bytes = required_bytes
-            .checked_sub(weights_bytes)
-            .and_then(|bytes| bytes.checked_sub(self.state_bytes))
-            .ok_or("the fit requires less than the weights and state it holds")?;
-        Ok(MemoryBreakdown {
-            weights_bytes,
-            context_bytes: self.state_bytes,
-            overhead_bytes,
-        })
+        MemoryBreakdown::from_domains(domains, weights_bytes, self.state_bytes)
     }
 
     /// Whether the charge fits `executor` at stable capacity via the single

@@ -329,8 +329,9 @@ impl Packing {
 }
 
 /// One halving step toward `needed` in whole `granularity` multiples, shared
-/// by [`charge_block_for`] and [`Packing::allocate_for_owner`].
-fn halve_block_candidate(candidate: u64, needed: u64, granularity: u64) -> u64 {
+/// by [`charge_block_for`], [`Packing::allocate_for_owner`], and backend
+/// driver-OOM block step-down.
+pub fn halve_block_candidate(candidate: u64, needed: u64, granularity: u64) -> u64 {
     let halved = (candidate / 2).next_multiple_of(granularity).max(needed);
     if halved < candidate { halved } else { needed }
 }
@@ -383,12 +384,13 @@ pub fn charge_block(
 ) -> Result<Charge, ExecutionError> {
     let size = block_bytes(largest, cap, bytes, granularity);
     let needed = bytes.next_multiple_of(granularity);
-    Charge::take(change, own, size, Wiring::Pageable)
-        .or_else(|refused| match size > needed {
-            true => Charge::take(change, own, needed, Wiring::Pageable),
-            false => Err(refused),
-        })
-        .map_err(ExecutionError::from)
+    if size > needed {
+        Charge::take_unclaimed(change, own, size, Wiring::Pageable)
+            .or_else(|_| Charge::take(change, own, needed, Wiring::Pageable))
+            .map_err(ExecutionError::from)
+    } else {
+        Charge::take(change, own, needed, Wiring::Pageable).map_err(ExecutionError::from)
+    }
 }
 
 /// Like [`charge_block`], but charges the first allocation's `bytes` directly
@@ -418,7 +420,7 @@ pub fn charge_block_for(
         if slack == 0 {
             Ok(Charge::took(change, own, 0, Wiring::Pageable))
         } else {
-            Charge::take(change, own, slack, Wiring::Pageable)
+            Charge::take_unclaimed(change, own, slack, Wiring::Pageable)
         }
     };
     let mut candidate = size;
@@ -779,5 +781,198 @@ mod tests {
         debt.allocate_for_owner(0, MIB + MIB / 2, 256).unwrap();
         assert_eq!(debt.held_bytes(), 4 * MIB);
         assert_eq!(debt.stranded_bytes(), MIB);
+    }
+
+    /// Regression test (BUG-058): when an unbounded tally speculatively opens a
+    /// `BLOCK_CAP_BYTES` (1 GiB) shared block for a small allocation (e.g. 20 MiB)
+    /// and the driver only has 580 MiB free, stepping `candidate` down with
+    /// `halve_block_candidate` + `Backed::allocate_carvable_with_first_in`
+    /// succeeds at 512 MiB with exact ledger accounting; and when the driver
+    /// truly has less than `needed`, it fails reporting `needed` (never 1 GiB)
+    /// and leaks zero ledger bytes.
+    #[test]
+    fn driver_oom_halves_speculative_shared_block_toward_needed() {
+        let g = 2 * MIB;
+        let bytes = 20 * MIB;
+        let needed = bytes.next_multiple_of(g);
+        let identity = seismic_topology::StoreIdentity::HostRam;
+        let own_tally = seismic_memory::entry::Tally::unbounded(identity.clone());
+        let entry_tally = seismic_memory::entry::Tally::unbounded(identity);
+        let own: Arc<dyn Entry> = Arc::new(own_tally.clone());
+        let entry: Arc<dyn Entry> = Arc::new(entry_tally.clone());
+
+        // Driver has 580 MiB free: refuses 1 GiB, accepts 512 MiB.
+        let change = own.change();
+        let (remainder, first) = charge_block_for(
+            &change,
+            &own,
+            &entry,
+            Some(BLOCK_CAP_BYTES),
+            BLOCK_CAP_BYTES,
+            bytes,
+            g,
+        )
+        .unwrap();
+        assert_eq!(remainder.bytes() + first.bytes(), BLOCK_CAP_BYTES);
+        let mut attempts = Vec::new();
+        let (backed, carved) = seismic_memory::entry::Backed::allocate_carvable_with_first_in(
+            &change,
+            remainder,
+            first,
+            |charging, first_bytes| loop {
+                let candidate = charging.bytes() + first_bytes;
+                attempts.push(candidate);
+                if candidate <= 580 * MIB {
+                    break Ok(candidate);
+                }
+                if candidate > needed {
+                    let next = halve_block_candidate(candidate, needed, g);
+                    charging.shrink(candidate - next);
+                } else {
+                    break Err(candidate);
+                }
+            },
+        )
+        .unwrap();
+        drop(change);
+        assert_eq!(attempts, vec![1024 * MIB, 512 * MIB]);
+        assert_eq!(*backed, 512 * MIB);
+        assert_eq!(backed.charge().bytes(), 512 * MIB);
+        assert_eq!(entry_tally.held(), 20 * MIB);
+        assert_eq!(own_tally.held(), 512 * MIB - 20 * MIB);
+        drop(carved);
+        drop(backed);
+        assert_eq!(entry_tally.held(), 0);
+        assert_eq!(own_tally.held(), 0);
+
+        // Driver has only 10 MiB free (< 20 MiB needed): steps down to `needed`
+        // and reports 20 MiB (not 1 GiB), freeing all ledger charges cleanly.
+        let change = own.change();
+        let (remainder, first) = charge_block_for(
+            &change,
+            &own,
+            &entry,
+            Some(BLOCK_CAP_BYTES),
+            BLOCK_CAP_BYTES,
+            bytes,
+            g,
+        )
+        .unwrap();
+        let err = seismic_memory::entry::Backed::allocate_carvable_with_first_in(
+            &change,
+            remainder,
+            first,
+            |charging, first_bytes| loop {
+                let candidate = charging.bytes() + first_bytes;
+                if candidate <= 10 * MIB {
+                    break Ok(candidate);
+                }
+                if candidate > needed {
+                    let next = halve_block_candidate(candidate, needed, g);
+                    charging.shrink(candidate - next);
+                } else {
+                    break Err(candidate);
+                }
+            },
+        )
+        .err()
+        .unwrap();
+        drop(change);
+        assert_eq!(err, needed);
+        assert_eq!(entry_tally.held(), 0);
+        assert_eq!(own_tally.held(), 0);
+    }
+
+    /// Regression test: speculative block slack in `charge_block_for` and
+    /// `charge_block` must go through `Entry::take_unclaimed`, stepping down
+    /// to fit unclaimed free room without invoking `Entry::take` on `own`
+    /// (which would yield caches or borrow another entry's committed claim).
+    #[test]
+    fn speculative_block_slack_uses_take_unclaimed_and_steps_down() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        struct UnclaimedOnly {
+            store: seismic_topology::StoreIdentity,
+            unclaimed_limit: u64,
+            held: AtomicU64,
+            take_calls: AtomicU64,
+            take_unclaimed_calls: AtomicU64,
+        }
+
+        impl Entry for UnclaimedOnly {
+            fn store(&self) -> &seismic_topology::StoreIdentity {
+                &self.store
+            }
+            fn change(&self) -> Change {
+                Change::held(())
+            }
+            fn on_close(&self, _closed: Box<dyn FnOnce() + Send>) {}
+            fn closed(&self) -> bool {
+                false
+            }
+            fn take(&self, _change: &Change, bytes: u64, _wiring: Wiring) -> Result<(), seismic_memory::entry::Refused> {
+                self.take_calls.fetch_add(1, Ordering::Relaxed);
+                self.held.fetch_add(bytes, Ordering::Relaxed);
+                Ok(())
+            }
+            fn take_unclaimed(
+                &self,
+                _change: &Change,
+                bytes: u64,
+                _wiring: Wiring,
+            ) -> Result<(), seismic_memory::entry::Refused> {
+                self.take_unclaimed_calls.fetch_add(1, Ordering::Relaxed);
+                let held = self.held.load(Ordering::Relaxed);
+                let available = self.unclaimed_limit.saturating_sub(held);
+                if bytes > available {
+                    return Err(seismic_memory::entry::Refused { required: bytes, available });
+                }
+                self.held.fetch_add(bytes, Ordering::Relaxed);
+                Ok(())
+            }
+            fn took(&self, _change: &Change, bytes: u64, _wiring: Wiring) {
+                self.held.fetch_add(bytes, Ordering::Relaxed);
+            }
+            fn freed(&self, _change: &Change, bytes: u64, _wiring: Wiring) {
+                self.held.fetch_sub(bytes, Ordering::Relaxed);
+            }
+        }
+
+        let g = 2 * MIB;
+        let identity = seismic_topology::StoreIdentity::HostRam;
+        let own_inner = Arc::new(UnclaimedOnly {
+            store: identity.clone(),
+            unclaimed_limit: 10 * MIB,
+            held: AtomicU64::new(0),
+            take_calls: AtomicU64::new(0),
+            take_unclaimed_calls: AtomicU64::new(0),
+        });
+        let own: Arc<dyn Entry> = own_inner.clone();
+        let entry_tally = seismic_memory::entry::Tally::unbounded(identity);
+        let entry: Arc<dyn Entry> = Arc::new(entry_tally.clone());
+
+        let change = own.change();
+        let (remainder, first) = charge_block_for(
+            &change,
+            &own,
+            &entry,
+            Some(128 * MIB),
+            BLOCK_CAP_BYTES,
+            1 * MIB,
+            g,
+        )
+        .unwrap();
+        // `block_bytes` proposes 256 MiB, which steps down via `take_unclaimed`
+        // until slack <= 10 MiB (`8 MiB` total -> `7 MiB` slack). `own.take`
+        // is never invoked.
+        assert_eq!(first.bytes(), 1 * MIB);
+        assert!(remainder.bytes() <= 10 * MIB, "slack {} must fit unclaimed 10 MiB", remainder.bytes());
+        assert_eq!(own_inner.take_calls.load(Ordering::Relaxed), 0);
+        assert!(own_inner.take_unclaimed_calls.load(Ordering::Relaxed) >= 1);
+        drop(remainder);
+        drop(first);
+        drop(change);
+        assert_eq!(own_inner.held.load(Ordering::Relaxed), 0);
+        assert_eq!(entry_tally.held(), 0);
     }
 }

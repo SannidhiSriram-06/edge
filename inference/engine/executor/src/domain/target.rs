@@ -209,6 +209,16 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
             .publishing = publishes;
     }
 
+    /// Clear per-request speculative drafting flags (`verifying` and
+    /// `publishing`) when a request gracefully degrades to target-only
+    /// (`Plain`) decoding.
+    pub fn clear_drafting_flags(&mut self, request: RequestId) {
+        if let Some(resident) = self.resident_mut(request) {
+            resident.verifying = false;
+            resident.publishing = false;
+        }
+    }
+
     /// Launch the group's target step as the first of a chain: alone, or with
     /// the rest of the chain it opens (`behind`), queued behind it. Then each
     /// primed chunk's drafter entry behind its own step; the front head
@@ -1275,16 +1285,26 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
                 timing.finish.as_micros(),
             );
         }
-        // Finish already times result reads/materialization. Include that
-        // work in completed service without another timer or device wait.
-        for item in &mut pending {
-            item.physical_duration += timing.finish;
-        }
-        // The queued step's service starts where this flight's ends, so the
-        // finish is charged once: a backend whose reads queue behind the
-        // queued step waits in it for that step's device work.
+        // When a successor flight is already queued on the GPU stream,
+        // `finish_priming_work`, `finish_front`, and `read_to_host()` can wait
+        // behind the successor's GPU work. Split predecessor and successor
+        // service at `target_ended` (when this target flight's GPU work ended)
+        // so neither flight's duration is distorted (preventing artificially
+        // short plain_s samples from disabling speculative drafting).
         let selected = selected.into_iter().zip(guesses).collect::<Vec<_>>();
-        self.predecessor_selected(flight.id, &selected, finished);
+        let has_queued = self.predecessor_selected(flight.id, &selected, target_ended);
+        if has_queued {
+            let target_duration = target_ended.saturating_duration_since(flight.runnable);
+            for item in &mut pending {
+                item.physical_duration = target_duration;
+            }
+        } else {
+            // Finish already times result reads/materialization. Include that
+            // work in completed service without another timer or device wait.
+            for item in &mut pending {
+                item.physical_duration += timing.finish;
+            }
+        }
         self.target_timing = Some(timing);
         self.begin_host_turn(pending.iter().map(|item| item.request));
         if verified {
@@ -1733,7 +1753,7 @@ pub(crate) fn indexer_history(
 /// the first that many, every block complete through the row (the
 /// model's `(position + 1) / rate` visible blocks less the accepted ones),
 /// and the block it completes, the last it reads, if any.
-fn advance_blocks(rate: usize, start: usize, position: usize) -> (usize, Option<usize>) {
+pub(crate) fn advance_blocks(rate: usize, start: usize, position: usize) -> (usize, Option<usize>) {
     let read = (position + 1) / rate - start / rate;
     (read, ((position + 1) % rate == 0).then(|| read - 1))
 }

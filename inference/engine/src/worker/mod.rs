@@ -319,7 +319,7 @@ struct ExecutionReady {
     split_percents: Vec<u8>,
     interconnect: Option<seismic::InterconnectKind>,
     single_gpu_reason: Option<String>,
-    sharded: bool,
+    supports_vision: bool,
     backend: seismic::BackendName,
     census: AllocationCensus,
 }
@@ -390,7 +390,7 @@ fn build_single_execution_owner(
         split_percents: Vec::new(),
         interconnect,
         single_gpu_reason,
-        sharded: false,
+        supports_vision: true,
         backend,
         census,
     };
@@ -429,10 +429,11 @@ fn load_mesh_worker(
             plan,
             ..
         } => {
-            let single_gpu_reason = crate::planning::single_gpu_fallback_reason(
+            let single_gpu_reason = crate::planning::single_gpu_fallback_reason_for(
                 loaded.candidate_count,
                 &loaded.placement,
                 loaded.interconnect,
+                crate::planning::sharded_mesh_unsupported_output_form(&manifest.definition),
             );
             let pricing = loaded
                 .pricing
@@ -454,12 +455,19 @@ fn load_mesh_worker(
         crate::execution::MeshRuntime::Sharded(sharded) => {
             let prepared_method = sharded.drafter_method();
             let model = manifest.model.capped_to_execution_method(prepared_method);
+            // `ShardedMeshExecutor` captures host-staged Rank-0 features during
+            // target prefill and runs rank-0 drafter steps via host
+            // `Operation::Head` transactions (never inline device priming).
+            // Defer prefill priming in chunks bounded by rank 0's prepared
+            // drafter row limit so `DrafterState` and rank 0's `head_seq` stay
+            // locked in step across arbitrary prompt lengths.
+            let defer_prefill_priming = sharded.drafter_max_entry_rows();
             let method = model
                 .factory_for_domain(
                     &manifest.package.identity.to_string(),
                     false,
                     prepared_method.draft_rows(),
-                    None,
+                    defer_prefill_priming,
                 )
                 .map_err(internal)?;
             let service = manifest.service.clone();
@@ -503,6 +511,7 @@ fn load_mesh_worker(
                 },
             };
             let split_percents = crate::planning::split_percents(&loaded.placement);
+            let supports_vision = sharded.supports_vision();
             let ready = ExecutionReady {
                 model,
                 service: service.clone(),
@@ -512,7 +521,7 @@ fn load_mesh_worker(
                 split_percents,
                 interconnect: loaded.interconnect,
                 single_gpu_reason: None,
-                sharded: true,
+                supports_vision,
                 backend: loaded.backend,
                 census,
             };
@@ -696,7 +705,7 @@ fn load(
         }
     };
     let modalities = InputModalities {
-        image: chat.modalities.image && !execution_ready.sharded,
+        image: chat.modalities.image && execution_ready.supports_vision,
     };
     let ready = ReadyInfo {
         package: manifest_identity,

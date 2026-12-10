@@ -311,6 +311,40 @@ impl DecodeReactor {
                 return Err(format!("failed to spawn decode-dma-reactor thread: {err}"));
             }
         };
+        {
+            // Hold a `Weak<ReactorShared>` so `ExpertTransport::decode_reactor_probe`
+            // never forms a strong `ReactorShared <-> ExpertTransport` cycle by
+            // construction, even before `DecodeReactor::drop` clears the probe.
+            let probe_shared = Arc::downgrade(&shared);
+            let probe_completed = gates.completed_gen.clone();
+            shared.transport.install_decode_reactor_probe(Arc::new(move || {
+                let Some(probe_shared) = probe_shared.upgrade() else {
+                    return crate::experts::transport::DecodeReactorProgress {
+                        submitted: 0,
+                        settled: 0,
+                        completed: probe_completed.current().unwrap_or(0),
+                        cursor: 0,
+                        phase: 0,
+                    };
+                };
+                let submitted = probe_shared.ring.submitted(Ordering::Acquire);
+                let settled = probe_shared
+                    .state
+                    .try_lock()
+                    .map(|s| s.settled_gen)
+                    .unwrap_or(0);
+                let completed = probe_completed.current().unwrap_or(0);
+                let cursor = probe_shared.cursor_gen.load(Ordering::Acquire);
+                let phase = probe_shared.phase.load(Ordering::Acquire);
+                crate::experts::transport::DecodeReactorProgress {
+                    submitted,
+                    settled,
+                    completed,
+                    cursor,
+                    phase,
+                }
+            }));
+        }
         Ok(Self {
             gates,
             shared,
@@ -350,6 +384,94 @@ impl DecodeReactor {
         if self.shared.closed.load(Ordering::Acquire) {
             return Err("decode reactor closed after terminal fault".to_string());
         }
+        // On device-addressable backends (CUDA, `land_gate_dev_addr != 0`),
+        // never queue a new host-gated layer graph with concurrent pre-wait
+        // DAG forks while the previous submitted layer still has an unresolved
+        // `WAIT_VALUE_32` gate on `compute_stream`. Waiting for the previous
+        // flight's final gate (`file_gate` for SplitWave, `land_gate` for
+        // SingleWave) guarantees at most one parked host-gated graph on the
+        // compute stream at a time (making CUDA Hyper-Q auxiliary-queue
+        // deadlock against `dma.transfer` mathematically impossible), while
+        // still launching layer `L+1` while layer `L`'s `DecodeBack` executes
+        // on the GPU (zero inter-layer GPU bubble).
+        if self.gates.land_gate_dev_addr != 0 {
+            let (prev_submitted, prev_mask_hits) =
+                self.shared.ring.submitted_with_mask_hits(Ordering::Acquire);
+            if prev_submitted > 0 {
+                let prev_done = self
+                    .gates
+                    .completed_gen
+                    .reached(prev_submitted)
+                    .map_err(|err| {
+                        format!(
+                            "completed_gen query failed while pacing flight behind gen {prev_submitted}: {err}"
+                        )
+                    })?;
+                if !prev_done {
+                    let prev_mode = FlightMode::from_mask_hits_back(prev_mask_hits);
+                    let prev_gate = prev_mode.final_gate(&self.gates);
+                    let started = Instant::now();
+                    let spin_budget = self.shared.spin_budget();
+                    let mut yields = 0u32;
+                    let mut warned = false;
+                    loop {
+                        match prev_gate.signalled(prev_submitted) {
+                            Ok(true) => break,
+                            Ok(false) => {}
+                            Err(err) => {
+                                return Err(format!(
+                                    "final gate query failed while pacing flight behind gen {prev_submitted}: {err}"
+                                ));
+                            }
+                        }
+                        if self.shared.closed.load(Ordering::Acquire) {
+                            return Err(
+                                "decode reactor closed while waiting for prior flight gate"
+                                    .to_string(),
+                            );
+                        }
+                        if self.shared.transport.is_ended() {
+                            return Err(
+                                "serving ended while waiting for prior flight gate".to_string(),
+                            );
+                        }
+                        let elapsed = started.elapsed();
+                        if elapsed < spin_budget {
+                            std::hint::spin_loop();
+                        } else {
+                            if !warned && elapsed >= Duration::from_secs(5) {
+                                warned = true;
+                                tracing::warn!(
+                                    prev_submitted,
+                                    completed = self.gates.completed_gen.current().unwrap_or(0),
+                                    reactor_phase = self.shared.phase.load(Ordering::Acquire),
+                                    reactor_cursor =
+                                        self.shared.cursor_gen.load(Ordering::Acquire),
+                                    elapsed_s = elapsed.as_secs_f64(),
+                                    "DecodeReactor::prepare_flight stalled >5s waiting for prior flight final gate"
+                                );
+                            }
+                            if yields < 64 {
+                                yields += 1;
+                                std::thread::yield_now();
+                            } else {
+                                let guard =
+                                    self.shared.state.lock().expect("decode reactor state");
+                                if !self.shared.closed.load(Ordering::Acquire)
+                                    && !self.shared.transport.is_ended()
+                                {
+                                    let _ = self
+                                        .shared
+                                        .cv
+                                        .wait_timeout(guard, Duration::from_micros(500))
+                                        .expect("decode reactor state");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let mode = FlightMode::from_mask_hits_back(mask_hits_back);
 
         let (gen, slot) = self.shared.ring.allocate_generation();
@@ -379,6 +501,7 @@ impl DecodeReactor {
         if prev_gen > 0 {
             let started = Instant::now();
             let spin_budget = self.shared.spin_budget();
+            let mut yields = 0u32;
             let mut warned = false;
             loop {
                 match self.shared.ring.slot_reusable(slot, &self.gates.completed_gen) {
@@ -430,7 +553,21 @@ impl DecodeReactor {
                             "DecodeReactor::prepare_flight stalled >5s waiting for slot reuse"
                         );
                     }
-                    std::thread::yield_now();
+                    if yields < 64 {
+                        yields += 1;
+                        std::thread::yield_now();
+                    } else {
+                        let guard = self.shared.state.lock().expect("decode reactor state");
+                        if !self.shared.closed.load(Ordering::Acquire)
+                            && !self.shared.transport.is_ended()
+                        {
+                            let _ = self
+                                .shared
+                                .cv
+                                .wait_timeout(guard, Duration::from_micros(500))
+                                .expect("decode reactor state");
+                        }
+                    }
                 }
             }
         }
@@ -445,7 +582,7 @@ impl DecodeReactor {
             .transport
             .mark_unified_decode_sequence(layer, sequence)?;
 
-        self.shared.ring.publish_slot(slot, gen, direct_tier);
+        self.shared.ring.publish_slot(slot, gen, direct_tier, mask_hits_back);
         ready_words.store_u64(READY_RING_READY_GEN as usize, 0);
         ready_words.store_u64(READY_RING_GEN as usize, gen);
         ready_words.store(READY_RING_LAYER as usize, layer as i32);
@@ -762,6 +899,7 @@ impl Drop for DecodeReactor {
             landing.quarantine("decode reactor dropped before GPU completed_gen");
         }
         retire_landings(&self.shared, proven_complete, false);
+        self.shared.transport.clear_decode_reactor_probe();
         self.shared.transport.clear_decode_drop_sink();
         if let Some(release_worker) = self.release_worker.take() {
             let _ = release_worker.join();
@@ -879,6 +1017,7 @@ fn reactor_loop_with_retire(
     let mut prev_gate_open_at: Option<Instant> = None;
     let mut prev_completed_at: Option<Instant> = None;
     let mut self_gated_start_at: Option<Instant> = None;
+    let mut last_tl_epoch: u64 = 0;
 
     let add_tl = |idx: usize, delta: u64| {
         if delta > 0 {
@@ -889,6 +1028,17 @@ fn reactor_loop_with_retire(
     };
 
     loop {
+        if let Some(bank) = shared.bank.get().and_then(Weak::upgrade) {
+            let epoch = bank.decode_timeline_epoch();
+            if epoch != last_tl_epoch {
+                last_tl_epoch = epoch;
+                prev_gen = 0;
+                prev_sig_at = None;
+                prev_gate_open_at = None;
+                prev_completed_at = None;
+                self_gated_start_at = None;
+            }
+        }
         // 1. Check GPU completion cursor (modularly unwrapping 32-bit CUDA
         //    low-word wrap) and retire any completed landings. A timeline query
         //    error is terminal: record it, wake all waiters, and stop.
@@ -1370,7 +1520,7 @@ mod tests {
 
         // Reserve gen 1, then cancel it (simulating bind/attach/flush failure).
         let (gen1, slot1) = reactor.shared.ring.allocate_generation();
-        reactor.shared.ring.publish_slot(slot1, gen1, false);
+        reactor.shared.ring.publish_slot(slot1, gen1, false, false);
         reactor.cancel_flight(gen1);
         assert_eq!(reactor.shared.ring.prev_gen_in_slot(0), 0);
         assert_eq!(reactor.shared.ring.submitted(Ordering::Acquire), 0);
@@ -2829,7 +2979,7 @@ mod tests {
         );
         let changes = scope.changes().clone();
         let entries = ledger.pool_block(
-            crate::memory::ledger::PoolClass::Records,
+            crate::memory::ledger::PoolClass::PRIMARY_RECORDS,
             std::num::NonZeroU64::new(granule).expect("granule"),
         );
         let pool_charges = entries.charges(&device, seismic::Contract::Shared);
@@ -2931,5 +3081,148 @@ mod tests {
             reactor.prepare_flight(0, 0, 12, 1, false, false).is_err(),
             "prepare_flight after terminal close must fail"
         );
+    }
+
+    /// Regression test for BUG-T3-2: attaching `Copies` into `ExpertTransport`'s
+    /// `DecodeDmaState::shared_copies` and installing `DecodeReactor`'s probe
+    /// must stay strictly acyclic so dropping `DecodeReactor` + `ExpertTransport`
+    /// releases `Stores` and closes `PoolClass::Records(0)` cleanly, allowing a
+    /// sequential second streamed load to open `PoolClass::Records(0)` on the
+    /// same `Ledgers` scope without panicking.
+    #[test]
+    fn decode_reactor_and_attached_copies_drop_releases_records_pool_for_sequential_reload() {
+        use crate::experts::bank::Stores;
+        use crate::experts::copies::Copies;
+        use crate::experts::events::Events;
+        use crate::experts::exchange::{ExchangeTable, Pulse};
+        use crate::experts::transport::{DecodeDmaState, DecodeSourceSlot};
+        use crate::experts::Words;
+        use seismic::{Charges, Element, Tensor, Transfer};
+
+        let device = crate::test_support::open_backend(
+            &seismic::Devices::discover(&[]).expect("discover"),
+            seismic::BackendName::Cpu,
+        )
+        .expect("CPU device");
+        let regions = [seismic::SlabRegion { element: Element::bool(), row_shape: vec![64] }];
+        let layout = seismic::SlabLayout::for_regions(1, 8, &regions).expect("slab layout");
+        let granule = layout.slab_bytes.next_multiple_of(layout.slab_alignment);
+        let scope = crate::memory::ledger::Ledgers::strict();
+        let _owner = scope.changes().own();
+        let ledger = scope.ledger(
+            seismic::StoreIdentity::HostRam,
+            Arc::new(crate::memory::ledger::LoadShape { stores: Vec::new() }),
+        );
+        ledger.read(
+            ledger.sampled(Instant::now()),
+            crate::memory::supply::Reading::device(1 << 40, 1 << 40, crate::domain::fixtures::NO_LAG),
+        );
+        let changes = scope.changes().clone();
+        let charges = Charges::tally(&device);
+
+        // Two sequential load -> drop -> reload cycles on the SAME `Ledgers`
+        // scope and `PoolClass::Records(0)` slot.
+        for cycle in 0..2 {
+            let entries = ledger.pool_block(
+                crate::memory::ledger::PoolClass::Records(0),
+                std::num::NonZeroU64::new(granule).expect("granule"),
+            );
+            let pool_charges = entries.charges(&device, seismic::Contract::Shared);
+            let pool = seismic::Pool::open(&pool_charges, seismic::Contract::Shared, granule, granule)
+                .expect("open Records(0) pool");
+            let make_stores = || {
+                let slab = seismic::SlabTensor::in_pool(&charges, &pool, 1, 2, &regions).expect("slab");
+                let stores = Arc::new(Stores::new(
+                    vec![(pool.clone(), seismic::BlockSize { bytes: granule, held: granule, absent: granule })],
+                    vec![0],
+                    vec![(slab, 0, vec![64])],
+                ));
+                changes.change(|_| {
+                    stores.claim_to(0, 2).expect("claim_to");
+                });
+                stores
+            };
+            let host_stores = make_stores();
+            let bank_stores = make_stores();
+            let weak_host_stores = Arc::downgrade(&host_stores);
+            let weak_bank_stores = Arc::downgrade(&bank_stores);
+            drop(pool);
+            drop(pool_charges);
+
+            let file_table_desc = magnitude_kernels::SlotTable::file(4, 4);
+            let file_tensor =
+                Tensor::words(&charges, Element::i32(), &[file_table_desc.words()]).expect("file");
+            let file = ExchangeTable::new(
+                file_tensor,
+                file_table_desc,
+                &Pulse::of(seismic::BackendName::Cpu),
+            )
+            .expect("ExchangeTable");
+            let words_count = magnitude_kernels::constants::SOURCE_ROWS
+                * magnitude_kernels::constants::VERIFY_ROWS
+                * 4;
+            let front = Tensor::words(&charges, Element::i32(), &[words_count]).expect("front");
+            let back = Tensor::words(&charges, Element::i32(), &[words_count]).expect("back");
+            let file_src = Tensor::words(&charges, Element::i32(), &[words_count]).expect("file_src");
+            let ready_len = magnitude_kernels::constants::READY_RING_WORDS;
+            let ready = Tensor::words(&charges, Element::i32(), &[ready_len]).expect("ready");
+            let slot = DecodeSourceSlot {
+                front_sources_words: Words::new(front.clone(), words_count, 0).unwrap(),
+                front_sources: front,
+                front_sources_dev: None,
+                back_sources_words: Words::new(back.clone(), words_count, 0).unwrap(),
+                back_sources: back,
+                back_sources_dev: None,
+                file_sources_words: Words::new(file_src.clone(), words_count, 0).unwrap(),
+                file_sources: file_src,
+                file_sources_dev: None,
+                ready_slot_words: Words::new(ready.clone(), ready_len, 0).unwrap(),
+                ready_slot: ready,
+            };
+            let events = Arc::new(Events::default());
+            let decode = DecodeDmaState::new(
+                Transfer::new(&device).expect("transfer"),
+                host_stores,
+                bank_stores,
+                vec![slot],
+                vec![0],
+                vec![0],
+                &[4],
+                &[false],
+                vec![file],
+                Arc::clone(&events),
+            );
+            let transport = ExpertTransport::new(Some(decode));
+            let weak_transport = Arc::downgrade(&transport);
+            let copies = Copies::with_transport(
+                Transfer::new(&device).expect("copies transfer"),
+                events,
+                Arc::downgrade(&transport),
+            );
+            transport.attach_copies(copies);
+
+            let reactor = DecodeReactor::start(&device, Arc::clone(&transport))
+                .expect("DecodeReactor::start");
+            let weak_shared = Arc::downgrade(&reactor.shared);
+
+            drop(reactor);
+            assert!(
+                weak_shared.upgrade().is_none(),
+                "cycle {cycle}: ReactorShared must drop immediately with DecodeReactor (no probe cycle)"
+            );
+            drop(transport);
+            assert!(
+                weak_transport.upgrade().is_none(),
+                "cycle {cycle}: ExpertTransport must drop cleanly without Copies <-> ExpertTransport cycle"
+            );
+            assert!(
+                weak_bank_stores.upgrade().is_none(),
+                "cycle {cycle}: bank_stores must drop so Records(0) pool closes"
+            );
+            assert!(
+                weak_host_stores.upgrade().is_none(),
+                "cycle {cycle}: host_stores must drop so Records(0) pool closes"
+            );
+        }
     }
 }

@@ -216,7 +216,7 @@ impl ConvertForm {
         }
         let source = Element::named("gguf_q4_k").expect("the registry names Q4_K's stored form");
         let resident = super::executor_costs::chain_element(backend)
-            .ok_or_else(|| ExecutorCostsError(format!("{backend:?} keeps no Q4_K weights resident")))?;
+            .ok_or_else(|| ExecutorCostsError::new(format!("{backend:?} keeps no Q4_K weights resident")))?;
         let tensor = RecordTensor { source, resident, matrix: [512, 2048] };
         // Down as its layer holds it, `[hidden, features]`: the launch's
         // staging and records of down are `[hidden, features]`.
@@ -587,7 +587,7 @@ impl ConvertForm {
 /// other way ([`Self::back`]), device memory into host memory, is what a
 /// release's write-back into the host tier takes, timed alike: a link's
 /// two directions need not run at one rate.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TierCopyCosts {
     pub blocks: u32,
     /// The probe's copy on a list's whole grid.
@@ -1232,7 +1232,7 @@ impl TierCopyCosts {
             let need_cpu = matches!(concurrent_store.load(&cpu_key), Ok(None));
             if need_dma || need_cpu {
                 let readers_usize = usize::try_from(readers)
-                    .map_err(|_| ExecutorCostsError(format!("{readers} readers exceed the host")))?;
+                    .map_err(|_| ExecutorCostsError::new(format!("{readers} readers exceed the host")))?;
                 let words = std::sync::Arc::new(Sweeps::written((span / 8) as usize, readers_usize));
                 let mut all_concurrent_measured = true;
                 if need_dma {
@@ -1996,7 +1996,7 @@ impl StorageCosts {
                     Some(probe) => probe,
                     None => {
                         let opened = seismic_io::disk::StorageProbe::open(directory)
-                            .map_err(|cause| Unformed::Now(ExecutorCostsError(format!("the storage probe file: {cause}"))))?;
+                            .map_err(|cause| Unformed::Now(ExecutorCostsError::new(format!("the storage probe file: {cause}"))))?;
                         probe.get_or_init(|| opened)
                     }
                 };
@@ -2112,9 +2112,17 @@ impl CpuForm {
     }
 
     /// `lines`, this form's site, for a record of `record_bytes` resident
-    /// bytes: an expert's lines in proportion to the bytes it reads, the
-    /// handshake as it is.
-    pub(crate) fn lines_of(&self, lines: magnitude_cost_model::CpuLines, record_bytes: u64) -> Result<magnitude_cost_model::CpuLines, ExecutorCostsError> {
+    /// bytes and `record_elements` total weights: scaled by the larger of the
+    /// byte ratio (memory-bandwidth Roofline) and the element-count ratio
+    /// (compute/dequantization Roofline, so sub-4-bit grid-LUT formats like
+    /// IQ2_S are never optimistically priced faster per element than Q4_K),
+    /// with the handshake preserved.
+    pub(crate) fn lines_of(
+        &self,
+        lines: magnitude_cost_model::CpuLines,
+        record_bytes: u64,
+        record_elements: u64,
+    ) -> Result<magnitude_cost_model::CpuLines, ExecutorCostsError> {
         use magnitude_cost_model::{Nanoseconds, RowCost};
         let bytes = self
             .record
@@ -2122,7 +2130,19 @@ impl CpuForm {
             .map(|(_, tensor)| tensor.record_bytes())
             .sum::<Result<u64, _>>()
             .map_err(|cause| failed("the reference site form")(&cause))?;
-        let scale = |line: Nanoseconds| Nanoseconds::of(line.get() * 1e-9 * record_bytes as f64 / bytes as f64).map_err(|cause| failed("a sited record's line")(&cause));
+        let elements: u64 = self
+            .record
+            .iter()
+            .map(|(_, tensor)| tensor.matrix[0].saturating_mul(tensor.matrix[1]))
+            .sum();
+        let byte_ratio = record_bytes as f64 / bytes as f64;
+        let elem_ratio = if elements > 0 && record_elements > 0 {
+            record_elements as f64 / elements as f64
+        } else {
+            0.0
+        };
+        let ratio = byte_ratio.max(elem_ratio);
+        let scale = |line: Nanoseconds| Nanoseconds::of(line.get() * 1e-9 * ratio).map_err(|cause| failed("a sited record's line")(&cause));
         let row = match lines.expert.row {
             RowCost::Measured(row) => RowCost::Measured(scale(row)?),
             RowCost::AtMost(row) => RowCost::AtMost(scale(row)?),
@@ -2475,7 +2495,7 @@ impl MemoryCosts {
             let key = Self::key(&topology, readers, span, bytes);
             last_key = Some(key.clone());
             all_measured &= walks.time_host_in(key, target, move || {
-                let readers = usize::try_from(readers).map_err(|_| Unformed::Never(ExecutorCostsError(format!("{readers} readers exceed the host"))))?;
+                let readers = usize::try_from(readers).map_err(|_| Unformed::Never(ExecutorCostsError::new(format!("{readers} readers exceed the host"))))?;
                 let words = words.get_or_init(|| Sweeps::written((span / 8) as usize, readers));
                 Ok(Sweeps { words: &words[..(bytes / 8) as usize], readers })
             });
@@ -2505,9 +2525,11 @@ mod tests {
         let bytes = form.record.iter().map(|(_, tensor)| tensor.record_bytes().unwrap()).sum::<u64>();
         let ns = |value: f64| Nanoseconds::of(value * 1e-9).unwrap();
         let lines = CpuLines { expert: RowLine { one: ns(100_000.), row: RowCost::Measured(ns(10_000.)) }, handshake: ns(30_000.) };
-        assert_eq!(form.lines_of(lines, bytes).unwrap(), lines);
+        assert_eq!(form.lines_of(lines, bytes, 0).unwrap(), lines);
         let twice = CpuLines { expert: RowLine { one: ns(200_000.), row: RowCost::Measured(ns(20_000.)) }, handshake: ns(30_000.) };
-        assert_eq!(form.lines_of(lines, 2 * bytes).unwrap(), twice);
+        assert_eq!(form.lines_of(lines, 2 * bytes, 0).unwrap(), twice);
+        let ref_elems: u64 = form.record.iter().map(|(_, t)| t.matrix[0] * t.matrix[1]).sum();
+        assert_eq!(form.lines_of(lines, bytes / 2, ref_elems).unwrap(), lines);
     }
 
     /// A sweep's words are the span's, each written by the reader whose
@@ -3108,6 +3130,91 @@ mod tests {
         populate_base(&unified, unified_exec, &unified_store);
         let unified_costs = TierCopyCosts::stored(&unified, unified_exec, &unified_store).expect("unified GPU needs no concurrent points");
         assert_eq!(unified_costs.concurrent_host_byte_seconds, None);
+    }
+
+    /// Regression for BUG-066: when stored `copy_stall` records fail with
+    /// `TierCopyError::FasterBeside`, `PointRequest::TierCopy.outstanding(...)`
+    /// MUST agree with `TierCopyCosts::priced(...)` (`Pending`) so in-process
+    /// `measure_tier_copy` / `measure_in_process` run the `Remeasure` pass
+    /// instead of skipping measurement and leaving `shared.copy == None`.
+    /// Once remeasured to valid overlapping intervals (or `Unobtainable`),
+    /// `outstanding(...)` clears.
+    #[test]
+    fn tier_copy_faster_beside_stays_outstanding_until_remeasured_or_unobtainable() {
+        let (topology, backend) = if cfg!(target_os = "macos") {
+            (seismic::fixtures::recorded::m4_pro(), seismic::BackendName::Metal)
+        } else {
+            (seismic::fixtures::recorded::gb10(), seismic::BackendName::Vulkan)
+        };
+        let executor = topology.executors().iter().find(|e| e.backend() == backend).unwrap();
+        let identity = executor_identity(&topology, executor).unwrap();
+        let tensor_ops = executor.forms_tensor_operations();
+        let (records, bytes) = TIER_COPY_PROBE;
+        let grid = magnitude_kernels::LIST_BLOCKS;
+        let store = seismic::measure::HeldStore::default();
+        let put = |key: PointKey, timing: Timing| {
+            RecordStore::store(&store, &key, &Record::Measured(timing)).unwrap();
+        };
+        put(TierCopyCosts::key(&identity, backend, tensor_ops, 1).unwrap(), Timing { median: 4e-3, interval: None, samples: 4 });
+        put(TierCopyCosts::key(&identity, backend, tensor_ops, grid).unwrap(), Timing { median: 2e-3, interval: None, samples: 4 });
+        for direction in [Direction::In, Direction::Out] {
+            put(
+                TierCopyCosts::transfer_key(&identity, 1, direction),
+                Timing { median: 5e-6 + bytes as f64 / 20e9, interval: None, samples: 4 },
+            );
+            put(
+                TierCopyCosts::transfer_key(&identity, records, direction),
+                Timing { median: 5e-6 + (records * bytes) as f64 / 20e9, interval: None, samples: 4 },
+            );
+        }
+        if let Some(element) = super::super::executor_costs::chain_element(backend) {
+            let zc_bytes = TierCopyCosts::routed_zerocopy_bytes(element).unwrap() as f64;
+            put(
+                TierCopyCosts::routed_zerocopy_key(&identity, backend, tensor_ops, element).unwrap(),
+                Timing { median: zc_bytes / 18e9, interval: None, samples: 4 },
+            );
+        }
+
+        // Simulate transient `FasterBeside`: `beside_high < alone_low`.
+        let alone_key = TierCopyCosts::stall_key(&identity, backend, tensor_ops, Beside::Alone).unwrap();
+        let copy_key = TierCopyCosts::stall_key(&identity, backend, tensor_ops, Beside::Copy).unwrap();
+        put(alone_key.clone(), Timing { median: 1.0e-3, interval: Some((0.95e-3, 1.05e-3)), samples: 8 });
+        put(copy_key.clone(), Timing { median: 0.75e-3, interval: Some((0.72e-3, 0.78e-3)), samples: 8 });
+
+        assert!(matches!(
+            TierCopyCosts::stored(&topology, executor, &store),
+            Err(TierCopyError::FasterBeside { .. })
+        ));
+        assert!(matches!(
+            TierCopyCosts::priced(&topology, executor, &store),
+            super::super::Priced::Pending(_)
+        ));
+        assert!(
+            super::super::PointRequest::TierCopy.outstanding(&topology, executor, &store, None),
+            "FasterBeside must remain outstanding so measure_tier_copy / measure_in_process remeasure it"
+        );
+
+        // `Remeasure` hides `Measured` entries so the remeasure pass overwrites them.
+        let remeasure = Remeasure(&store);
+        assert_eq!(RecordStore::load(&remeasure, &alone_key).unwrap(), None);
+        assert_eq!(RecordStore::load(&remeasure, &copy_key).unwrap(), None);
+
+        // After remeasurement produces overlapping intervals, `stored` succeeds
+        // and `outstanding` clears.
+        put(alone_key, Timing { median: 0.754e-3, interval: Some((0.679e-3, 0.796e-3)), samples: 25 });
+        put(copy_key.clone(), Timing { median: 0.729e-3, interval: Some((0.725e-3, 0.737e-3)), samples: 8 });
+        let costs = TierCopyCosts::stored(&topology, executor, &store).expect("overlapping stall intervals resolve");
+        assert_eq!(costs.stall_share, 0.0);
+        assert!(!super::super::PointRequest::TierCopy.outstanding(&topology, executor, &store, None));
+
+        // If remeasurement still fails and writes `Unobtainable`, `priced`
+        // settles to `Unavailable` and `outstanding` clears cleanly.
+        RecordStore::store(&store, &copy_key, &Record::Unobtainable { reason: Reason::new("faster beside twice") }).unwrap();
+        assert!(matches!(
+            TierCopyCosts::priced(&topology, executor, &store),
+            super::super::Priced::Unavailable(_)
+        ));
+        assert!(!super::super::PointRequest::TierCopy.outstanding(&topology, executor, &store, None));
     }
 
     }

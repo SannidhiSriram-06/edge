@@ -23,6 +23,7 @@ mod weights;
 pub use assessment::{
     AssessmentFit, AssessmentFitVerdict, AssessmentGraphResourceBounds, AssessmentHeaderBounds,
     AssessmentMemoryBounds, AssessmentMemoryCharge, AssessmentMemoryTerms, CONVERSATION_CHECKPOINTS,
+    VisionGraphRuntimeBounds,
     ComponentDemands, DeviceProcessBytes, HostProcessBytes, SealedGraphHostBytes, StoreDemands, TargetGraphBounds, UndraftedBounds, VisionGraphBounds, bank_growth_device_claim_bytes, device_claim_bytes_for_allocations, measurement_process_bytes,
 };
 pub(crate) use assessment::{deferred_bank_bytes, deferred_bank_bytes_of_bank, fit_depth};
@@ -49,7 +50,7 @@ pub(crate) use execution_plan::settle_bank_paths;
 pub use budget::{MemoryBudget, MeshBudget, PlanForm, StoreBudget, WholeFit};
 pub use execution_plan::{
     BackendPlan, BankForm, ChargedDraft, ExecutionPlan, ExecutionPlanDraft, ExecutionPlanner, FloorForms, HeldForm, HeldBound, HeldCharge, NoBank, Placed, Unplaced, WeightBound, PlannedDevice,
-    ResolvedPolicy, prompt_places_at,
+    ResolvedPolicy, device_supports_streamed_experts, prompt_places_at,
 };
 pub use programs::{
     BankedFeedForward, ConvolutionBinding, ConvolvedLayerBinding, CorrectorBinding, CorrectorLayerBinding,

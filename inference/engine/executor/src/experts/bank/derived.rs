@@ -243,7 +243,8 @@ pub fn clamped_host_slots(
     }
     let shape = BankShape::new(plan.tier_block_bytes(BankTier::Host), 0, plan.host_slots, plan.host_slots);
     let charge = |slots| plan.host_charge(slots).expect("invariant violated: a bank plan charges every host size within its ceiling");
-    target_slots(host_estimate.pinned_import_room(), &shape, &charge)
+    let reserve = host_estimate.unallocated_prefill_reserve(plan.prefill_idle_host_bytes);
+    target_slots(host_estimate.pinned_import_room().saturating_sub(reserve), &shape, &charge)
 }
 
 /// The experts' target a load's import holds, `beside` the bytes the
@@ -374,6 +375,10 @@ pub struct HoldingTarget<'a> {
     pub at: u64,
     pub owed: u64,
     pub prefill_reserve: u64,
+    /// Optional device-side non-device-local host-tier heap headroom (e.g.
+    /// Vulkan Heap 1 / Windows WDDM shared GPU memory) bounding this holding
+    /// alongside its ledger store (`None` for device-local or unified holdings).
+    pub device_headroom: Option<seismic::HostTierHeadroom>,
     pub shape: BankShape,
     pub charge: Box<dyn Fn(u64) -> u64 + 'a>,
 }
@@ -384,6 +389,18 @@ pub struct HoldingTarget<'a> {
 /// order ([`shared_targets`]). The one derivation that following the
 /// targets and reporting them read.
 pub fn derive<'t>(ledgers: &DeviceLedgers, targets: &'t [HoldingTarget<'t>]) -> Vec<(&'t HoldingTarget<'t>, u64)> {
+    derive_with_device_reserve(ledgers, targets, 0)
+}
+
+/// Like [`derive`], reserving `device_growth_reserve` bytes of device-store
+/// growth headroom (e.g. a drafter head temporarily parked in host RAM so the
+/// elastic bank does not blindly expand into the parked drafter's VRAM
+/// footprint while leaving `hold_room` untouched).
+pub fn derive_with_device_reserve<'t>(
+    ledgers: &DeviceLedgers,
+    targets: &'t [HoldingTarget<'t>],
+    device_growth_reserve: u64,
+) -> Vec<(&'t HoldingTarget<'t>, u64)> {
     let mut stores: Vec<seismic::StoreIdentity> = Vec::new();
     for target in targets {
         let store = ledgers.of(target.tier).store();
@@ -396,29 +413,60 @@ pub fn derive<'t>(ledgers: &DeviceLedgers, targets: &'t [HoldingTarget<'t>]) -> 
         .flat_map(|store| {
             let members: Vec<&'t HoldingTarget<'t>> = targets.iter().filter(|target| ledgers.of(target.tier).store() == store).collect();
             let estimate = ledgers.of(members[0].tier).estimate();
-            let shapes: Vec<(BankShape, u64, u64, &dyn Fn(u64) -> u64)> =
-                members.iter().map(|target| (target.shape, target.at, target.owed, &*target.charge)).collect();
             let pinned = members.iter().all(|target| target.tier == BankTier::Host);
-            let (hold_room, grow_room, limit) = if pinned {
+            let total_above_floor: u64 = members
+                .iter()
+                .map(|target| {
+                    (target.charge)(target.at)
+                        .saturating_sub((target.charge)(target.shape.floor_slots))
+                })
+                .sum();
+            let (hold_room, grow_room, external_over) = if pinned {
                 let budget = estimate.pinned_budget();
                 let limit = estimate.cap().map_or(budget, |cap| budget.min(cap));
-                (estimate.pinned_hold_room(), estimate.pinned_grow_room(), limit)
+                let planned = members.iter().map(|target| target.prefill_reserve).max().unwrap_or(0);
+                let unallocated_prefill = estimate.unallocated_prefill_reserve(planned);
+                let mut hold_room = estimate.pinned_hold_room();
+                let mut grow_room = estimate.pinned_grow_room().saturating_sub(unallocated_prefill);
+                let mut external_over = estimate.held_non_yielding().saturating_sub(limit);
+                if let Some(device_room) = members.iter().find_map(|target| target.device_headroom) {
+                    let device_grow = total_above_floor
+                        .saturating_add(device_room.available.saturating_sub(unallocated_prefill));
+                    grow_room = grow_room.min(device_grow);
+                    if device_room.excess > 0 {
+                        let device_hold = total_above_floor.saturating_sub(device_room.excess);
+                        hold_room = hold_room.min(device_hold);
+                        external_over = external_over.max(device_room.excess);
+                    }
+                }
+                (hold_room, grow_room, external_over)
             } else {
-                let budget = if estimate.wired_limit().is_some() {
-                    estimate.pinned_budget()
-                } else {
-                    estimate.budget()
-                };
+                let budget = estimate.bank_budget();
                 let limit = estimate.cap().map_or(budget, |cap| budget.min(cap));
                 let grow_room = if estimate.is_unwired_unified_host() {
                     let planned = members.iter().map(|target| target.prefill_reserve).max().unwrap_or(0);
                     estimate.unwired_uma_grow_room(planned, 0)
                 } else {
                     estimate.grow_room()
-                };
-                (estimate.hold_room(), grow_room, limit)
+                }
+                .saturating_sub(device_growth_reserve);
+                let external_over = estimate.held_non_yielding().saturating_sub(limit);
+                (estimate.hold_room(), grow_room, external_over)
             };
-            let external_over = estimate.held().saturating_sub(limit);
+            // A sub-block deficit (`0 < deficit < block`) sheds a whole block
+            // only when the store's physical bank holdings actually exceed
+            // `hold_room` (e.g. a driver commit took bytes beside the
+            // guarantee); when `total_above_floor <= hold_room`, sub-block
+            // in-flight shortage dips keep the bank's slots intact.
+            let tight = total_above_floor > hold_room;
+            let shapes: Vec<(BankShape, u64, u64, &dyn Fn(u64) -> u64)> = members
+                .iter()
+                .map(|target| {
+                    let block = target.shape.block_bytes.max(1);
+                    let owed = if target.owed >= block || tight { target.owed } else { 0 };
+                    (target.shape, target.at, owed, &*target.charge)
+                })
+                .collect();
             let slots = shared_targets_with_pressure(hold_room, grow_room, external_over, &shapes);
             members.into_iter().zip(slots).collect::<Vec<_>>()
         })

@@ -119,6 +119,14 @@ pub trait Entry: Send + Sync + 'static {
     /// is made in). Refused, nothing is allocated; admitted, the bytes are
     /// the entry's until [`Self::freed`] with the same wiring.
     fn take(&self, change: &Change, bytes: u64, wiring: Wiring) -> Result<(), Refused>;
+    /// Admit `bytes` more of `wiring` only from genuinely unclaimed free room,
+    /// never evicting or logically yielding caches and never borrowing
+    /// allocatable room reserved for another entry's committed claim. Block
+    /// sub-allocators use this for speculative block slack so opening a shared
+    /// pool block never starves a caller's remaining committed claim.
+    fn take_unclaimed(&self, change: &Change, bytes: u64, wiring: Wiring) -> Result<(), Refused> {
+        self.take(change, bytes, wiring)
+    }
     /// `bytes` of `wiring` a driver already took for the entry, known only
     /// after the native call made them (an allocation's rounding, driver
     /// objects, recorded graphs): never refused. Recorded inside `change`.
@@ -165,6 +173,13 @@ impl Charge {
     /// they back, inside `change`.
     pub fn take(change: &Change, entry: &Arc<dyn Entry>, bytes: u64, wiring: Wiring) -> Result<Self, Refused> {
         entry.take(change, bytes, wiring)?;
+        Ok(Self { entry: entry.clone(), bytes, wiring })
+    }
+
+    /// Admit `bytes` of `wiring` on `entry` from unclaimed free room alone
+    /// ([`Entry::take_unclaimed`]), inside `change`.
+    pub fn take_unclaimed(change: &Change, entry: &Arc<dyn Entry>, bytes: u64, wiring: Wiring) -> Result<Self, Refused> {
+        entry.take_unclaimed(change, bytes, wiring)?;
         Ok(Self { entry: entry.clone(), bytes, wiring })
     }
 
@@ -434,6 +449,22 @@ impl<T> Backed<T, Charge> {
     ) -> Result<(Backed<T, CarvableCharge>, Carved), E> {
         let total = own.bytes().checked_add(first.bytes()).expect("carvable block bytes overflow");
         let native = allocate(total)?;
+        let (carvable, carved) = own.into_carvable_with_first(first);
+        Ok((Backed { parts: Some((native, carvable)) }, carved))
+    }
+
+    /// Like [`Self::allocate_carvable_with_first`], passing a [`Charging`]
+    /// handle for `own` inside `change` so `allocate` may shrink speculative
+    /// uncarved block slack (for example, halving on driver out-of-memory
+    /// toward the allocation's granularity-aligned floor) before settling.
+    pub fn allocate_carvable_with_first_in<E>(
+        change: &Change,
+        mut own: Charge,
+        first: Charge,
+        allocate: impl FnOnce(&mut Charging<'_>, u64) -> Result<T, E>,
+    ) -> Result<(Backed<T, CarvableCharge>, Carved), E> {
+        let first_bytes = first.bytes();
+        let native = allocate(&mut Charging { change, charge: &mut own }, first_bytes)?;
         let (carvable, carved) = own.into_carvable_with_first(first);
         Ok((Backed { parts: Some((native, carvable)) }, carved))
     }

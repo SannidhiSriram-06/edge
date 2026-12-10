@@ -189,41 +189,135 @@ impl AssessmentStructure {
     /// ([`Self::stored_measurements`]). A record the job stores after
     /// discovery so revises every input of assessment it enters.
     pub fn stored(self: &Arc<Self>, kernels: &Path, storage: &Path) -> AssessmentSetup {
-        let structure = match platform::graph_pricing(&self.topology, &self.selected.info, Some(kernels)) {
-            Ok(pricing) if pricing == self.selected.graph_cost => Arc::clone(self),
-            Ok(pricing) => {
-                let updated_selected = SelectedDevice {
-                    graph_cost: pricing,
-                    ..self.selected.clone()
-                };
-                let mut updated_devices = self.devices.clone();
-                if let Some(first) = updated_devices.first_mut() {
-                    *first = updated_selected.clone();
+        let mut updated_devices = self.devices.clone();
+        let mut changed = false;
+        for dev in &mut updated_devices {
+            match platform::graph_pricing(&self.topology, &dev.info, Some(kernels)) {
+                Ok(pricing) => {
+                    if pricing != dev.graph_cost {
+                        dev.graph_cost = pricing;
+                        changed = true;
+                    }
                 }
-                Arc::new(Self {
-                    topology: Arc::clone(&self.topology),
-                    status: self.status.clone(),
-                    device: self.device,
-                    device_selection: self.device_selection.clone(),
-                    selected: updated_selected,
-                    devices: updated_devices,
-                    release: self.release,
-                    policy: self.policy.clone(),
-                    service: self.service.clone(),
-                    served_context: self.served_context,
-                })
+                Err(error) => {
+                    return AssessmentSetup {
+                        structure: Arc::clone(self),
+                        measurements: Measurements::Unavailable {
+                            reason: format!("the graph memory records: {error}"),
+                        },
+                    };
+                }
             }
-            Err(error) => {
-                return AssessmentSetup {
-                    structure: Arc::clone(self),
-                    measurements: Measurements::Unavailable {
-                        reason: format!("the graph memory records: {error}"),
-                    },
-                };
+        }
+        let mut updated_selected = self.selected.clone();
+        if let Some(first) = updated_devices.first() {
+            if first.graph_cost != updated_selected.graph_cost {
+                updated_selected.graph_cost = first.graph_cost;
+                changed = true;
             }
+        } else {
+            match platform::graph_pricing(&self.topology, &updated_selected.info, Some(kernels)) {
+                Ok(pricing) => {
+                    if pricing != updated_selected.graph_cost {
+                        updated_selected.graph_cost = pricing;
+                        changed = true;
+                    }
+                }
+                Err(error) => {
+                    return AssessmentSetup {
+                        structure: Arc::clone(self),
+                        measurements: Measurements::Unavailable {
+                            reason: format!("the graph memory records: {error}"),
+                        },
+                    };
+                }
+            }
+        }
+        let structure = if changed {
+            Arc::new(Self {
+                topology: Arc::clone(&self.topology),
+                status: self.status.clone(),
+                device: self.device,
+                device_selection: self.device_selection.clone(),
+                selected: updated_selected,
+                devices: updated_devices,
+                release: self.release,
+                policy: self.policy.clone(),
+                service: self.service.clone(),
+                served_context: self.served_context,
+            })
+        } else {
+            Arc::clone(self)
         };
-        let measurements = structure.stored_measurements(kernels, storage);
-        AssessmentSetup { structure, measurements }
+        let mut measurements = structure.stored_measurements(kernels, storage);
+        if let Measurements::Measured {
+            ref mut pending,
+            ref mut records,
+            ..
+        } = measurements
+        {
+            let mut extra_records = Vec::new();
+            for dev in structure.devices.iter().skip(1) {
+                match stored_measurements(&structure.topology, &dev.info, kernels, storage) {
+                    Measurements::Measured {
+                        records: dev_records,
+                        pending: dev_pending,
+                        ..
+                    } => {
+                        if dev_pending {
+                            *pending = true;
+                        }
+                        for entry in dev_records.iter() {
+                            if !records.iter().any(|(k, _)| k == &entry.0)
+                                && !extra_records.iter().any(|(k, _)| k == &entry.0)
+                            {
+                                extra_records.push(entry.clone());
+                            }
+                        }
+                    }
+                    Measurements::Pending(_) => {
+                        *pending = true;
+                    }
+                    Measurements::Unavailable { .. } => {}
+                }
+            }
+            if !extra_records.is_empty() {
+                let mut combined = (**records).clone();
+                combined.extend(extra_records);
+                *records = Arc::new(combined);
+            }
+        }
+        AssessmentSetup {
+            structure,
+            measurements,
+        }
+    }
+
+    /// The next active serving device that needs a measurement job:
+    /// 1. The first device in `self.devices` still `Pending` (missing required
+    ///    baseline measurements, measuring primary rank 0 first and unmeasured
+    ///    distinct-model secondary GPUs ahead of optional refinement).
+    /// 2. Otherwise, the first device in `self.devices` still refining
+    ///    (`Measured { pending: true }`).
+    /// 3. Otherwise, `self.selected` (rank 0).
+    pub fn next_measurement_device(&self, kernels: &Path, storage: &Path) -> &SelectedDevice {
+        if let Some(dev) = self.devices.iter().find(|dev| {
+            matches!(
+                stored_measurements(&self.topology, &dev.info, kernels, storage),
+                Measurements::Pending(_)
+            )
+        }) {
+            return dev;
+        }
+        if let Some(dev) = self.devices.iter().find(|dev| {
+            matches!(
+                stored_measurements(&self.topology, &dev.info, kernels, storage),
+                Measurements::Measured { pending: true, .. }
+            )
+        }) {
+            return dev;
+        }
+        &self.selected
     }
 
     /// What this machine's stored records give assessment now: the selected
@@ -247,7 +341,53 @@ impl AssessmentStructure {
     /// (`ExecutorCosts::room`): what a job beside a resident model claims of
     /// it first.
     pub fn measurement_room(&self) -> Result<u64, String> {
-        ExecutorCosts::room(&self.topology, &self.selected.info).map_err(|error| error.to_string())
+        self.measurement_room_for(&self.selected)
+    }
+
+    /// The room a measurement job on `device` takes of its device's storage at
+    /// most (`ExecutorCosts::room`).
+    pub fn measurement_room_for(&self, device: &SelectedDevice) -> Result<u64, String> {
+        ExecutorCosts::room(&self.topology, &device.info).map_err(|error| error.to_string())
+    }
+}
+
+/// Walk `info`'s stored [`ExecutorCosts`] in `records`, falling back on
+/// homogeneous multi-GPU hosts to an identical peer executor (`same_device_model`
+/// and matching unified/discrete memory tier) that already has
+/// `StoredCosts::Complete`.
+///
+/// Single owner of peer-shared executor-cost lookup across assessment,
+/// planning, preview, and runtime load pricing (`execution::load_measures`).
+pub(crate) fn stored_executor_costs_or_peer<'a>(
+    topology: &'a DeviceTopology,
+    info: &'a seismic::Executor,
+    records: &dyn seismic::measure::RecordStore<seismic::PointKey>,
+) -> (
+    &'a seismic::Executor,
+    Result<StoredCosts, magnitude_executor::assessment::ExecutorCostsError>,
+) {
+    let walked = ExecutorCosts::stored(topology, info, records);
+    match walked {
+        Ok(StoredCosts::Missing(_)) => {
+            let unified = topology.shared_ranges_lie_in_device_memory(info);
+            let peer_match = topology.executors().iter().find_map(|peer| {
+                if peer.id() == info.id()
+                    || !crate::planning::same_device_model(info, peer)
+                    || topology.shared_ranges_lie_in_device_memory(peer) != unified
+                {
+                    return None;
+                }
+                match ExecutorCosts::stored(topology, peer, records) {
+                    Ok(complete @ StoredCosts::Complete { .. }) => Some((peer, Ok(complete))),
+                    _ => None,
+                }
+            });
+            match peer_match {
+                Some(matched) => matched,
+                None => (info, walked),
+            }
+        }
+        other => (info, other),
     }
 }
 
@@ -257,9 +397,9 @@ impl AssessmentStructure {
 /// `storage`, opening no device and measuring nothing.
 pub fn stored_measurements(topology: &DeviceTopology, info: &seismic::Executor, kernels: &Path, storage: &Path) -> Measurements {
     let records = KernelCache::measurement_records(kernels);
-    let walked = ExecutorCosts::stored(topology, info, &records);
+    let (source_info, walked) = stored_executor_costs_or_peer(topology, info, &records);
     let costs_outstanding = StoredCosts::outstanding_of(&walked);
-    let outstanding = match PointRequests::new(kernels).outstanding(topology, info, storage, &records, costs_outstanding) {
+    let outstanding = match PointRequests::new(kernels).outstanding(topology, source_info, storage, &records, costs_outstanding) {
         Ok(outstanding) => outstanding,
         Err(error) => {
             return Measurements::Unavailable {
@@ -273,7 +413,12 @@ pub fn stored_measurements(topology: &DeviceTopology, info: &seismic::Executor, 
             records: mut cost_records,
             pending,
         }) => {
-            let (streamed, streamed_records) = StreamedFigures::stored(topology, info, storage, &records);
+            let (mut streamed, mut streamed_records) =
+                StreamedFigures::stored(topology, info, storage, &records);
+            if source_info.id() != info.id() && matches!(streamed, Priced::Pending(_)) {
+                (streamed, streamed_records) =
+                    StreamedFigures::stored(topology, source_info, storage, &records);
+            }
             cost_records.extend(streamed_records);
             // The job has points left to measure: a later point of the
             // standing requests, or a load's runtime request. Neither
@@ -638,6 +783,10 @@ pub enum PreparedModelAssessment {
 /// limit allows more: a coding harness's prompt and tools alone fill much of 16K.
 pub const SERVED_CONTEXT_FLOOR: u32 = 32_768;
 
+/// The smallest context `Auto` will shrink down to in order to keep a model
+/// fully resident rather than choosing a larger streamed context rung.
+pub const RESIDENT_AUTO_CONTEXT_FLOOR: u32 = 65_536;
+
 /// The smallest user-selectable context rung when a model's trained limit allows
 /// more: matches the service's minimum external serving context.
 pub const MINIMUM_CONTEXT_TOKENS: u32 = 4_096;
@@ -691,6 +840,34 @@ pub struct ContextRungAssessment {
     pub execution: ModelExecution,
     pub drafter: DrafterVerdict,
     pub mesh: Option<MeshAssessmentSummary>,
+}
+
+/// Select the `Auto` context rung from an ordered (largest-first) slice of
+/// [`ContextRungAssessment`]s: prefer the largest resident rung at or above
+/// [`RESIDENT_AUTO_CONTEXT_FLOOR`], otherwise fall back to the largest fitting
+/// rung at or above `native_limit.min(SERVED_CONTEXT_FLOOR)`.
+pub fn select_auto_context_rung(
+    native_limit: u32,
+    rungs: &[ContextRungAssessment],
+) -> Option<&ContextRungAssessment> {
+    let floor = native_limit.min(SERVED_CONTEXT_FLOOR);
+    rungs
+        .iter()
+        .find(|r| {
+            r.tokens >= RESIDENT_AUTO_CONTEXT_FLOOR
+                && matches!(
+                    &r.execution,
+                    ModelExecution::Fits {
+                        residency: ModelResidency::Resident { .. },
+                        ..
+                    }
+                )
+        })
+        .or_else(|| {
+            rungs
+                .iter()
+                .find(|r| r.tokens >= floor && matches!(r.execution, ModelExecution::Fits { .. }))
+        })
 }
 
 /// Complete a prepared model against stable capacity at the largest of its
@@ -882,26 +1059,58 @@ fn finish_tiers(
 ) -> Result<(DrafterVerdict, Option<MeshAssessmentSummary>, ModelExecution), ModelAssessmentError> {
     let definition = execution.definition();
     let structure = &setup.structure;
-    let served = served_tier(tiers.len(), |index| {
-        let tier = tiers[index];
-        let fit = assess_execution_fit_with_priced_bank(
-            u64::from(tier),
-            execution,
-            pricing,
-            &structure.topology,
-            &structure.status,
-            priced_bank,
-        )
-        .map_err(ModelAssessmentError::Assessment)?;
-        Ok::<_, ModelAssessmentError>(match fit {
-            ExecutionAssessment::Fits(fit) => Ok((tier, fit)),
-            ExecutionAssessment::DoesNotFit(shortfall) => Err((tier, shortfall)),
-        })
-    })?;
-    let (tier, fit) = match served {
-        Ok((tier, fit)) => (tier, fit),
-        Err((tier, shortfall)) => {
+    let resident_cutoff = tiers
+        .iter()
+        .take_while(|&&t| t >= RESIDENT_AUTO_CONTEXT_FLOOR)
+        .count();
+    let served = select_served_tier(
+        tiers,
+        |fit: &ExecutionFit| fit.streamed_bank().is_none(),
+        |index| {
+            let tier = tiers[index];
+            let fit = assess_execution_fit_with_priced_bank(
+                u64::from(tier),
+                execution,
+                pricing,
+                &structure.topology,
+                &structure.status,
+                priced_bank,
+            )
+            .map_err(ModelAssessmentError::Assessment)?;
+            Ok::<_, ModelAssessmentError>(match fit {
+                ExecutionAssessment::Fits(fit) => Ok(fit),
+                ExecutionAssessment::DoesNotFit(shortfall) => Err(shortfall),
+            })
+        },
+    )?;
+    let (tier, mut fit) = match served {
+        Ok((pos, fit)) => (tiers[pos], fit),
+        Err((pos, shortfall)) => {
+            let tier = tiers[pos];
             if structure.devices.len() >= 2 {
+                if resident_cutoff > 0 {
+                    if let Some((mesh_fit, mesh_residency, mesh_summary)) = assess_mesh_pooled_fit(
+                        execution,
+                        &tiers[..resident_cutoff],
+                        structure,
+                        &setup.measurements,
+                        performance_depths,
+                        sequences,
+                        false,
+                        priced_bank,
+                    ) {
+                        let drafter =
+                            facts.drafter.verdict(execution, mesh_fit.fit_context_tokens, pricing)?;
+                        return Ok((
+                            drafter,
+                            Some(mesh_summary),
+                            ModelExecution::Fits {
+                                fit: mesh_fit,
+                                residency: mesh_residency,
+                            },
+                        ));
+                    }
+                }
                 if let Some((mesh_fit, mesh_residency, mesh_summary)) = assess_mesh_pooled_fit(
                     execution,
                     tiers,
@@ -909,6 +1118,8 @@ fn finish_tiers(
                     &setup.measurements,
                     performance_depths,
                     sequences,
+                    true,
+                    priced_bank,
                 ) {
                     let drafter = facts.drafter.verdict(execution, mesh_fit.fit_context_tokens, pricing)?;
                     return Ok((
@@ -925,6 +1136,77 @@ fn finish_tiers(
             return Ok((drafter, None, ModelExecution::DoesNotFit(shortfall)));
         }
     };
+    // When multiple GPUs are available, check if pooling VRAM upgrades either:
+    // 1. A 1-GPU Streamed MoE fit into a pooled multi-GPU Resident fit at or
+    //    above RESIDENT_AUTO_CONTEXT_FLOOR (or at `tier` if already smaller),
+    // 2. A 1-GPU Resident fit that had to shrink below the largest context tier
+    //    into a pooled multi-GPU Resident fit at a strictly larger context tier, or
+    // 3. A 1-GPU Streamed MoE fit that had to shrink below the largest context
+    //    tier into a pooled multi-GPU Streamed fit at a strictly larger context tier.
+    if structure.devices.len() >= 2 {
+        let pooled_tiers: &[u32] = if fit.streamed_bank().is_some() {
+            let upgrade_cutoff = tiers
+                .iter()
+                .take_while(|&&t| t >= RESIDENT_AUTO_CONTEXT_FLOOR.min(tier))
+                .count();
+            &tiers[..upgrade_cutoff]
+        } else if let Some(pos) = tiers.iter().position(|&t| t == tier) {
+            &tiers[..pos]
+        } else {
+            &[]
+        };
+        if !pooled_tiers.is_empty() {
+            if let Some((mesh_fit, mesh_residency, mesh_summary)) = assess_mesh_pooled_fit(
+                execution,
+                pooled_tiers,
+                structure,
+                &setup.measurements,
+                performance_depths,
+                sequences,
+                false,
+                priced_bank,
+            ) {
+                let drafter =
+                    facts.drafter.verdict(execution, mesh_fit.fit_context_tokens, pricing)?;
+                return Ok((
+                    drafter,
+                    Some(mesh_summary),
+                    ModelExecution::Fits {
+                        fit: mesh_fit,
+                        residency: mesh_residency,
+                    },
+                ));
+            }
+        }
+        if fit.streamed_bank().is_some() {
+            if let Some(pos) = tiers.iter().position(|&t| t == tier) {
+                let larger_tiers = &tiers[..pos];
+                if !larger_tiers.is_empty() {
+                    if let Some((mesh_fit, mesh_residency, mesh_summary)) = assess_mesh_pooled_fit(
+                        execution,
+                        larger_tiers,
+                        structure,
+                        &setup.measurements,
+                        performance_depths,
+                        sequences,
+                        true,
+                        priced_bank,
+                    ) {
+                        let drafter =
+                            facts.drafter.verdict(execution, mesh_fit.fit_context_tokens, pricing)?;
+                        return Ok((
+                            drafter,
+                            Some(mesh_summary),
+                            ModelExecution::Fits {
+                                fit: mesh_fit,
+                                residency: mesh_residency,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+    }
     let request = AssessmentRequest {
         context_limit: fit.fit_context_tokens,
         performance_depths: performance_depths.to_vec(),
@@ -980,12 +1262,25 @@ fn finish_tiers(
         (drafter, residency)
     };
     let mesh = if structure.devices.len() >= 2 {
-        let (summary, speedup) =
-            evaluate_mesh_summary_for_fit(execution, &fit, structure, &setup.measurements);
-        if let Some(factor) = speedup {
-            scale_residency_speed(&mut residency, factor);
+        if fit.streamed_bank().is_some()
+            && crate::planning::sharded_mesh_unsupported_output_form(execution.definition())
+                .is_none()
+        {
+            upgrade_streamed_fit_to_mesh(
+                execution,
+                &mut fit,
+                &mut residency,
+                structure,
+                &setup.measurements,
+            )
+        } else {
+            let (summary, speedup) =
+                evaluate_mesh_summary_for_fit(execution, &fit, structure, &setup.measurements);
+            if let Some(factor) = speedup {
+                scale_residency_speed(&mut residency, factor);
+            }
+            summary
         }
-        summary
     } else {
         None
     };
@@ -1017,12 +1312,31 @@ fn scale_residency_speed(residency: &mut ModelResidency, factor: f64) {
     }
 }
 
-fn mesh_device_capabilities(
+struct SliceRecords<'a>(&'a [(seismic::PointKey, seismic::measure::Record)]);
+
+impl seismic::measure::RecordStore<seismic::PointKey> for SliceRecords<'_> {
+    fn load(
+        &self,
+        key: &seismic::PointKey,
+    ) -> Result<Option<seismic::measure::Record>, seismic::measure::StoreError> {
+        Ok(self.0.iter().find(|(k, _)| k == key).map(|(_, r)| r.clone()))
+    }
+
+    fn store(
+        &self,
+        _key: &seismic::PointKey,
+        _record: &seismic::measure::Record,
+    ) -> Result<(), seismic::measure::StoreError> {
+        unreachable!("SliceRecords is read-only")
+    }
+}
+
+fn mesh_placement_context(
     structure: &AssessmentStructure,
     measurements: &Measurements,
 ) -> Option<(
     magnitude_executor::MeshBudget,
-    Vec<magnitude_cost_model::DeviceCapability>,
+    Vec<Option<Arc<ExecutorCosts>>>,
     std::collections::BTreeMap<Vec<usize>, magnitude_cost_model::LinkCurve>,
     Option<seismic::InterconnectKind>,
 )> {
@@ -1033,63 +1347,322 @@ fn mesh_device_capabilities(
         .collect::<Result<_, _>>()
         .ok()?;
     let budget = magnitude_executor::MeshBudget::from_budgets(per_rank).ok()?;
-    let measured_costs = match measurements {
-        Measurements::Measured { costs, .. } => Some(costs.as_ref()),
-        _ => None,
+    let per_rank_costs: Vec<Option<Arc<ExecutorCosts>>> = match measurements {
+        Measurements::Measured { costs, records, .. } => {
+            let store = SliceRecords(records.as_slice());
+            structure
+                .devices
+                .iter()
+                .enumerate()
+                .map(|(idx, dev)| {
+                    if idx == 0 {
+                        return Some(Arc::clone(costs));
+                    }
+                    match stored_executor_costs_or_peer(&structure.topology, &dev.info, &store) {
+                        (_, Ok(StoredCosts::Complete { costs: dev_costs, .. })) => {
+                            Some(Arc::new(dev_costs))
+                        }
+                        _ => None,
+                    }
+                })
+                .collect()
+        }
+        _ => vec![None; structure.devices.len()],
     };
-    let caps: Vec<magnitude_cost_model::DeviceCapability> = structure
-        .devices
-        .iter()
-        .zip(&budget.devices)
-        .enumerate()
-        .map(|(idx, (dev, store))| {
-            crate::planning::device_capability_for_device(
-                dev,
-                store.available,
-                if idx == 0 { measured_costs } else { None },
-            )
-        })
-        .collect();
+    let auto_mesh = matches!(
+        structure.device_selection,
+        crate::options::DeviceSelection::AutoMesh { .. }
+    );
     let interconnect =
         crate::planning::topology_interconnect(&structure.topology, &structure.devices);
-    let links = crate::planning::topology_group_links(&structure.topology, &structure.devices);
-    Some((budget, caps, links, interconnect))
+    let links = crate::planning::topology_group_links_for(
+        &structure.topology,
+        &structure.devices,
+        auto_mesh,
+    );
+    Some((budget, per_rank_costs, links, interconnect))
 }
 
+/// Derive per-rank streamed-expert partition weights matching
+/// `MeshShardPlan::apply_streamed_bank` (`ffn.residency` exclusive len, or
+/// `vocab.ranges` len for pure-MoE models).
+fn streamed_rank_weights(placement: &magnitude_cost_model::PlacementPlan) -> Vec<u64> {
+    let p = placement.active_devices.len();
+    let has_ffn = placement
+        .sublayers
+        .ffn
+        .residency
+        .iter()
+        .any(|s| !s.exclusive.is_empty());
+    if has_ffn && placement.sublayers.ffn.residency.len() == p {
+        placement
+            .sublayers
+            .ffn
+            .residency
+            .iter()
+            .map(|s| s.exclusive.len().max(1))
+            .collect()
+    } else if placement.sublayers.vocab.ranges.len() == p {
+        placement
+            .sublayers
+            .vocab
+            .ranges
+            .iter()
+            .map(|r| r.len().max(1))
+            .collect()
+    } else {
+        vec![1u64; p]
+    }
+}
+
+struct PooledStreamedRanks {
+    gpu_domains: Vec<magnitude_executor::assessment::DomainFit>,
+    rank_weights: Vec<u64>,
+    seen_stores: Vec<seismic::StoreId>,
+    sum_gpu_weights: u64,
+    sum_kv: u64,
+    sum_pooled_slots: u64,
+    slot_bytes: u64,
+    experts: u64,
+}
+
+/// Unified `P >= 1` multi-GPU VRAM pooling calculation for streamed MoEs:
+/// - partitions `experts` across active ranks using weighted
+///   [`magnitude_cost_model::partition_experts`] matching `MeshShardPlan`;
+/// - sizes each rank's elastic bank slots against `rank_budget.for_elastic_bank()`
+///   (respecting WDDM / TTM / UMA elastic reserves) while admitting the
+///   mandatory `min_rank_bank_bytes` floor against full `rank_budget.device.available`.
+#[allow(clippy::too_many_arguments)]
+fn pool_streamed_mesh_ranks(
+    bank: &ExpertBankPlan,
+    model: &magnitude_cost_model::ModelGeometry,
+    placement: &magnitude_cost_model::PlacementPlan,
+    budget: &magnitude_executor::MeshBudget,
+    structure: &AssessmentStructure,
+    per_rank_overhead: u64,
+    total_stored: u64,
+    min_rank_bank_bytes: u64,
+) -> Option<PooledStreamedRanks> {
+    let p = placement.active_devices.len();
+    if p == 0 {
+        return None;
+    }
+    let experts = bank.max_slots().max(1);
+    let total_routed_bytes = model.moe.as_ref().map_or(0, |moe| {
+        model
+            .moe_routed_weight_layers()
+            .saturating_mul(moe.routed_experts)
+            .saturating_mul(moe.expert_bytes)
+    });
+    let slot_bytes = if total_routed_bytes > 0 {
+        total_routed_bytes.div_ceil(experts).max(1)
+    } else {
+        total_stored.div_ceil(experts).max(1)
+    };
+    let ep_weights = streamed_rank_weights(placement);
+    let owned_experts_per_rank: Vec<u64> = if p == 1 {
+        vec![experts]
+    } else if let Some(ranges) = magnitude_cost_model::partition_experts(experts, &ep_weights) {
+        ranges.into_iter().map(|r| r.len()).collect()
+    } else {
+        (0..p).map(|r| u64::from((r as u64) < experts)).collect()
+    };
+
+    let mut gpu_domains = Vec::with_capacity(p);
+    let mut rank_weights = Vec::with_capacity(p);
+    let mut seen_stores = Vec::with_capacity(p + 1);
+    let mut sum_gpu_weights = 0u64;
+    let mut sum_kv = 0u64;
+    let mut sum_pooled_slots = 0u64;
+
+    for (rank, &dev_idx) in placement.active_devices.iter().enumerate() {
+        let store = rank_allocation_store(structure, budget, dev_idx)?;
+        if seen_stores.contains(&store) {
+            return None;
+        }
+        seen_stores.push(store);
+
+        let w_nonbank = placement.device_weight_bytes.get(rank).copied().unwrap_or(0);
+        let kv = placement.device_kv_bytes.get(rank).copied().unwrap_or(0);
+        let rank_budget = budget.rank_budget(dev_idx)?;
+        let cap = rank_budget.device.available;
+        let elastic_cap = rank_budget.for_elastic_bank().device.available;
+        let base_req = w_nonbank
+            .checked_add(kv)?
+            .checked_add(per_rank_overhead)?;
+        let resident_spare = cap.checked_sub(base_req)?;
+        if resident_spare < min_rank_bank_bytes {
+            return None;
+        }
+        let elastic_spare = elastic_cap
+            .saturating_sub(base_req)
+            .max(min_rank_bank_bytes.min(resident_spare));
+
+        let owned_experts = owned_experts_per_rank[rank];
+        let rank_slots = (elastic_spare / slot_bytes).min(owned_experts);
+        let rank_bank_bytes = rank_slots
+            .saturating_mul(slot_bytes)
+            .max(min_rank_bank_bytes)
+            .min(resident_spare);
+        let rank_w = w_nonbank.checked_add(rank_bank_bytes)?;
+        let req = base_req.checked_add(rank_bank_bytes)?;
+        if req > cap {
+            return None;
+        }
+
+        rank_weights.push(rank_w);
+        sum_gpu_weights = sum_gpu_weights.checked_add(rank_w)?;
+        sum_kv = sum_kv.checked_add(kv)?;
+        sum_pooled_slots = sum_pooled_slots.saturating_add(rank_slots);
+        gpu_domains.push(magnitude_executor::assessment::DomainFit {
+            role: magnitude_executor::platform::DomainRole::Allocation,
+            domain: store,
+            capacity_bytes: cap,
+            required_bytes: req,
+            remaining_bytes: i64::try_from(cap - req).ok()?,
+        });
+    }
+
+    Some(PooledStreamedRanks {
+        gpu_domains,
+        rank_weights,
+        seen_stores,
+        sum_gpu_weights,
+        sum_kv,
+        sum_pooled_slots,
+        slot_bytes,
+        experts,
+    })
+}
+
+#[cfg(test)]
+fn deduct_per_rank_overhead(
+    caps: &[magnitude_cost_model::DeviceCapability],
+    per_rank_overhead_bytes: u64,
+) -> Vec<magnitude_cost_model::DeviceCapability> {
+    caps.iter()
+        .map(|cap| {
+            let mut adjusted = cap.clone();
+            adjusted.vram_available_bytes = cap
+                .vram_available_bytes
+                .saturating_sub(per_rank_overhead_bytes);
+            adjusted
+        })
+        .collect()
+}
+
+#[cfg(test)]
 fn estimate_weight_bytes_per_elem(
     definition: &ModelDefinition,
     total_weight_bytes: u64,
 ) -> f64 {
     let geom_fp16 = crate::planning::model_geometry_from_definition(definition, 1.0);
-    let approx_elems = geom_fp16.total_weight_bytes().max(1) as f64;
+    let approx_elems = geom_fp16.resident_weight_bytes().max(1) as f64;
     let ratio = (total_weight_bytes as f64) / approx_elems;
-    if ratio.is_finite() && ratio > 0.1 && ratio <= 4.0 {
+    if ratio.is_finite() && ratio > 0.05 && ratio <= 4.0 {
         ratio
     } else {
         0.5625
     }
 }
 
-fn build_mesh_summary(
+/// Build per-rank [`DomainFit`] entries and the matching [`MemoryBreakdown`]
+/// for a multi-device [`PlacementPlan`] so all memory evidence invariants hold
+/// by construction:
+///
+/// - Every active rank maps to a distinct [`seismic::StoreId`].
+/// - Every rank's required bytes equal
+///   `(device_weight_bytes[r] + device_overlap_bytes[r]) + device_kv_bytes[r] + per_rank_overhead_bytes`
+///   and fit within its capacity (`remaining_bytes == capacity - required >= 0`).
+/// - `breakdown.weights_bytes + breakdown.context_bytes + breakdown.overhead_bytes`
+///   equals `sum(domains[r].required_bytes)` to the single byte.
+fn build_mesh_domains_and_breakdown(
+    placement: &magnitude_cost_model::PlacementPlan,
+    per_rank_overhead_bytes: u64,
+    rank_domains: &[(seismic::StoreId, u64)],
+) -> Option<(
+    Vec<magnitude_executor::assessment::DomainFit>,
+    magnitude_executor::assessment::MemoryBreakdown,
+)> {
+    let p = placement.active_devices.len();
+    if p == 0 || rank_domains.len() != p {
+        return None;
+    }
+    let mut domains = Vec::with_capacity(p);
+    let mut seen_stores = Vec::with_capacity(p);
+    let mut total_weights = 0u64;
+    let mut total_context = 0u64;
+    for (rank, &(store, cap)) in rank_domains.iter().enumerate() {
+        if seen_stores.contains(&store) {
+            return None;
+        }
+        seen_stores.push(store);
+        let base_w = placement.device_weight_bytes.get(rank).copied().unwrap_or(0);
+        let overlap_w = placement.device_overlap_bytes.get(rank).copied().unwrap_or(0);
+        let w = base_w.checked_add(overlap_w)?;
+        let kv = placement.device_kv_bytes.get(rank).copied().unwrap_or(0);
+        let req = w.checked_add(kv)?.checked_add(per_rank_overhead_bytes)?;
+        if req > cap {
+            return None;
+        }
+        let remaining_bytes = i64::try_from(cap - req).ok()?;
+        total_weights = total_weights.checked_add(w)?;
+        total_context = total_context.checked_add(kv)?;
+        domains.push(magnitude_executor::assessment::DomainFit {
+            role: magnitude_executor::platform::DomainRole::Allocation,
+            domain: store,
+            capacity_bytes: cap,
+            required_bytes: req,
+            remaining_bytes,
+        });
+    }
+    let breakdown = magnitude_executor::assessment::MemoryBreakdown::from_domains(
+        &domains,
+        total_weights,
+        total_context,
+    )
+    .ok()?;
+    Some((domains, breakdown))
+}
+
+fn rank_allocation_store(
+    structure: &AssessmentStructure,
+    budget: &magnitude_executor::MeshBudget,
+    dev_idx: usize,
+) -> Option<seismic::StoreId> {
+    budget.devices[dev_idx].store.or_else(|| {
+        structure.devices[dev_idx]
+            .info
+            .paths(seismic::Contract::DeviceOnly)
+            .first()
+            .and_then(|&path_id| structure.topology.access_path(path_id))
+            .map(seismic::AccessPath::store)
+    })
+}
+
+fn build_mesh_summary_with_weights(
     structure: &AssessmentStructure,
     placement: &magnitude_cost_model::PlacementPlan,
+    rank_weight_bytes: &[u64],
     interconnect: Option<seismic::InterconnectKind>,
+    unsupported_output_form: Option<&'static str>,
 ) -> MeshAssessmentSummary {
     let devices: Vec<seismic::ExecutorSelector> = placement
         .active_devices
         .iter()
         .map(|&idx| structure.devices[idx].info.selector())
         .collect();
-    let split_percents = crate::planning::split_percents(placement);
+    let split_percents = crate::planning::split_percents_from_bytes(rank_weight_bytes);
     let gpu_split_bytes = if placement.is_single_device() {
         Vec::new()
     } else {
-        placement.device_weight_bytes.clone()
+        rank_weight_bytes.to_vec()
     };
-    let single_gpu_reason = crate::planning::single_gpu_fallback_reason(
+    let single_gpu_reason = crate::planning::single_gpu_fallback_reason_for(
         structure.devices.len(),
         placement,
         interconnect,
+        unsupported_output_form,
     );
     MeshAssessmentSummary {
         gpu_count: devices.len(),
@@ -1101,30 +1674,97 @@ fn build_mesh_summary(
     }
 }
 
+fn build_mesh_summary(
+    structure: &AssessmentStructure,
+    placement: &magnitude_cost_model::PlacementPlan,
+    interconnect: Option<seismic::InterconnectKind>,
+    unsupported_output_form: Option<&'static str>,
+) -> MeshAssessmentSummary {
+    build_mesh_summary_with_weights(
+        structure,
+        placement,
+        &placement.device_weight_bytes,
+        interconnect,
+        unsupported_output_form,
+    )
+}
+
+fn per_rank_device_overhead(
+    execution: &PreparedExecutionAssessment,
+    context_tokens: u32,
+    structure: &AssessmentStructure,
+) -> u64 {
+    let primary = execution.primary();
+    primary
+        .structure
+        .charge_at_context_with_pricing(
+            u64::from(context_tokens),
+            &primary.draft,
+            structure.selected.graph_cost,
+        )
+        .ok()
+        .and_then(|charge| {
+            charge
+                .device_overhead_bytes(&structure.topology, &structure.selected.info)
+                .ok()
+        })
+        .unwrap_or(0)
+}
+
 fn evaluate_mesh_summary_for_fit(
     execution: &PreparedExecutionAssessment,
     fit: &ExecutionFit,
     structure: &AssessmentStructure,
     measurements: &Measurements,
 ) -> (Option<MeshAssessmentSummary>, Option<f64>) {
-    let Some((_, caps, links, interconnect)) = mesh_device_capabilities(structure, measurements)
+    let Some((budget, per_rank_costs, mut links, interconnect)) =
+        mesh_placement_context(structure, measurements)
     else {
         return (None, None);
     };
-    let total_weights = fit.breakdown.weights_bytes.max(fit.placement.device_bytes);
-    let bpe = estimate_weight_bytes_per_elem(execution.definition(), total_weights);
-    let model = crate::planning::model_geometry_from_definition(execution.definition(), bpe);
-    let input = magnitude_cost_model::PlacementInput {
-        devices: caps,
+    let unsupported = crate::planning::sharded_mesh_unsupported_output_form(execution.definition());
+    if unsupported.is_some() {
+        links.clear();
+    }
+    let per_rank_overhead =
+        per_rank_device_overhead(execution, fit.fit_context_tokens, structure);
+    let overheads = vec![per_rank_overhead; structure.devices.len()];
+    let cost_refs: Vec<Option<&ExecutorCosts>> =
+        per_rank_costs.iter().map(|c| c.as_deref()).collect();
+    let model = crate::planning::model_geometry_from_load(
+        execution.definition(),
+        execution.primary().draft.load(),
+    );
+    let input = crate::planning::build_placement_input(crate::planning::PlacementInputParams {
+        selected: &structure.devices,
+        budget: &budget,
+        per_rank_overhead: &overheads,
+        per_rank_costs: &cost_refs,
         group_links: links,
         model,
         target_kv_budget_bytes: fit.breakdown.context_bytes,
-        workload: magnitude_cost_model::WorkloadPrior::default(),
-    };
+        prefill_tokens: structure.service.prefill_tokens() as u64,
+        min_streamed_bank_bytes: None,
+    });
     let Ok(placement) = magnitude_cost_model::solve_placement(&input) else {
+        if let Some(form) = unsupported {
+            return (
+                Some(MeshAssessmentSummary {
+                    gpu_count: 1,
+                    devices: vec![structure.selected.info.selector()],
+                    split_percents: Vec::new(),
+                    gpu_split_bytes: Vec::new(),
+                    interconnect,
+                    single_gpu_reason: Some(format!(
+                        "Running on GPU 1. Multi-GPU sharding is not supported for {form} models."
+                    )),
+                }),
+                None,
+            );
+        }
         return (None, None);
     };
-    let summary = build_mesh_summary(structure, &placement, interconnect);
+    let summary = build_mesh_summary(structure, &placement, interconnect, unsupported);
     let speedup = if !placement.is_single_device()
         && placement.break_even.prefer_multi_gpu_decode
         && placement.break_even.multi_gpu_decode_seconds > 0.0
@@ -1141,6 +1781,182 @@ fn evaluate_mesh_summary_for_fit(
     (Some(summary), speedup)
 }
 
+/// Upgrade a single-GPU streamed MoE fit (`fit.streamed_bank().is_some()`) to
+/// multi-GPU disjoint streamed EP when pooling VRAM across `P >= 2` GPUs wins
+/// under [`magnitude_cost_model::solve_placement`].
+///
+/// Updates `fit.domains`, `fit.breakdown`, `fit.placement`, and `residency`
+/// while preserving `weights_bytes + context_bytes + overhead_bytes == sum(domains.required_bytes)`
+/// and `device_bytes + host_bytes + disk_bytes + lookup_disk_bytes == total_stored`.
+fn upgrade_streamed_fit_to_mesh(
+    execution: &PreparedExecutionAssessment,
+    fit: &mut ExecutionFit,
+    residency: &mut ModelResidency,
+    structure: &AssessmentStructure,
+    measurements: &Measurements,
+) -> Option<MeshAssessmentSummary> {
+    if crate::planning::sharded_mesh_unsupported_output_form(execution.definition()).is_some() {
+        return None;
+    }
+    let bank = fit.streamed_bank()?.clone();
+    let (budget, per_rank_costs, links, interconnect) =
+        mesh_placement_context(structure, measurements)?;
+    let total_stored = fit
+        .placement
+        .device_bytes
+        .saturating_add(fit.placement.host_bytes)
+        .saturating_add(fit.placement.disk_bytes)
+        .saturating_add(fit.placement.lookup_disk_bytes);
+    if total_stored == 0 {
+        return None;
+    }
+    let per_rank_overhead =
+        per_rank_device_overhead(execution, fit.fit_context_tokens, structure);
+    let overheads = vec![per_rank_overhead; structure.devices.len()];
+    let cost_refs: Vec<Option<&ExecutorCosts>> =
+        per_rank_costs.iter().map(|c| c.as_deref()).collect();
+    let mut model = crate::planning::model_geometry_from_load(
+        execution.definition(),
+        execution.primary().draft.load(),
+    );
+    if let Some(moe) = model.moe.as_mut() {
+        moe.streamed_experts = true;
+        if let Some(bw) = streamed_transfer_bandwidth(measurements) {
+            moe.streamed_transfer_bytes_per_sec = bw;
+        }
+    }
+    let min_bank_floor = bank.resident_charge(bank.floor()).ok();
+    let input = crate::planning::build_placement_input(crate::planning::PlacementInputParams {
+        selected: &structure.devices,
+        budget: &budget,
+        per_rank_overhead: &overheads,
+        per_rank_costs: &cost_refs,
+        group_links: links,
+        model: model.clone(),
+        target_kv_budget_bytes: fit.breakdown.context_bytes,
+        prefill_tokens: structure.service.prefill_tokens() as u64,
+        min_streamed_bank_bytes: min_bank_floor,
+    });
+    let placement = magnitude_cost_model::solve_placement(&input).ok()?;
+    if placement.is_single_device() {
+        return Some(build_mesh_summary(structure, &placement, interconnect, None));
+    }
+
+    let pooled = pool_streamed_mesh_ranks(
+        &bank,
+        &model,
+        &placement,
+        &budget,
+        structure,
+        per_rank_overhead,
+        total_stored,
+        0,
+    )?;
+    let mut seen_stores = pooled.seen_stores;
+
+    // Preserve any non-GPU domains (e.g. Host RAM staging/tier floor) whose
+    // StoreId is distinct from the active GPU allocation domains.
+    let mut non_gpu_domains = Vec::new();
+    let mut non_gpu_req_sum = 0u64;
+    for dom in &fit.domains {
+        let is_host = structure
+            .topology
+            .store(dom.domain)
+            .is_some_and(|s| matches!(s.kind(), seismic::StoreKind::HostRam));
+        if is_host && !seen_stores.contains(&dom.domain) {
+            seen_stores.push(dom.domain);
+            non_gpu_req_sum = non_gpu_req_sum.checked_add(dom.required_bytes)?;
+            non_gpu_domains.push(*dom);
+        }
+    }
+
+    let mut domains = pooled.gpu_domains;
+    domains.extend(non_gpu_domains);
+    let extra_host_weights = non_gpu_req_sum.min(
+        fit.breakdown
+            .weights_bytes
+            .saturating_sub(fit.placement.device_bytes),
+    );
+    let weights_bytes = pooled.sum_gpu_weights.checked_add(extra_host_weights)?;
+    let breakdown = magnitude_executor::assessment::MemoryBreakdown::from_domains(
+        &domains,
+        weights_bytes,
+        pooled.sum_kv,
+    )
+    .ok()?;
+
+    let non_lookup_stored = total_stored.saturating_sub(fit.placement.lookup_disk_bytes);
+    let placed_device_bytes = pooled.sum_gpu_weights.min(non_lookup_stored);
+    let remaining_cold = non_lookup_stored.saturating_sub(placed_device_bytes);
+    let placed_host_bytes = remaining_cold.min(fit.placement.host_bytes);
+    let placed_disk_bytes = remaining_cold.saturating_sub(placed_host_bytes);
+
+    fit.domains = domains;
+    fit.breakdown = breakdown;
+    fit.placement = magnitude_executor::assessment::ModelPlacement {
+        device_bytes: placed_device_bytes,
+        host_bytes: placed_host_bytes,
+        disk_bytes: placed_disk_bytes,
+        lookup_disk_bytes: fit.placement.lookup_disk_bytes,
+    };
+
+    if let ModelResidency::Streamed {
+        performance,
+        floor_performance,
+        shares,
+    } = residency
+    {
+        if pooled.experts > 1 {
+            let floor = shares.floor().min(pooled.experts - 1);
+            let pooled_slots = pooled
+                .sum_pooled_slots
+                .max(shares.slots())
+                .clamp(floor, pooled.experts - 1);
+            if let Some(nz_experts) = std::num::NonZeroU64::new(pooled.experts) {
+                *shares = ExpertShares::new(floor, pooled_slots, nz_experts, shares.cold().clone());
+            }
+        }
+        if placement.break_even.multi_gpu_decode_seconds > 0.0
+            && placement.break_even.single_gpu_decode_seconds > 0.0
+        {
+            let factor = (placement.break_even.single_gpu_decode_seconds
+                / placement.break_even.multi_gpu_decode_seconds)
+                .clamp(1.0, structure.devices.len() as f64);
+            scale_performance_speed(performance, factor);
+            scale_performance_speed(floor_performance, factor);
+        }
+    }
+
+    Some(build_mesh_summary_with_weights(
+        structure,
+        &placement,
+        &pooled.rank_weights,
+        interconnect,
+        None,
+    ))
+}
+
+fn streamed_transfer_bandwidth(measurements: &Measurements) -> Option<f64> {
+    let Measurements::Measured {
+        streamed: Priced::Measured(figures),
+        ..
+    } = measurements
+    else {
+        return None;
+    };
+    let spb = figures
+        .transfer
+        .map(|line| line.seconds_per_byte())
+        .filter(|&s| s.is_finite() && s > 0.0)
+        .or_else(|| figures.memory.filter(|&s| s.is_finite() && s > 0.0))
+        .or_else(|| {
+            let s = figures.read.seconds_per_byte();
+            (s.is_finite() && s > 0.0).then_some(s)
+        })?;
+    Some(1.0 / spb)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn assess_mesh_pooled_fit(
     execution: &PreparedExecutionAssessment,
     tiers: &[u32],
@@ -1148,21 +1964,49 @@ fn assess_mesh_pooled_fit(
     measurements: &Measurements,
     performance_depths: &[u32],
     sequences: u32,
+    allow_streamed: bool,
+    priced_bank: Option<&PricedBankContext>,
 ) -> Option<(ExecutionFit, ModelResidency, MeshAssessmentSummary)> {
-    let (budget, caps, links, interconnect) = mesh_device_capabilities(structure, measurements)?;
+    if crate::planning::sharded_mesh_unsupported_output_form(execution.definition()).is_some() {
+        return None;
+    }
+    let (budget, per_rank_costs, links, interconnect) =
+        mesh_placement_context(structure, measurements)?;
+    let cost_refs: Vec<Option<&ExecutorCosts>> =
+        per_rank_costs.iter().map(|c| c.as_deref()).collect();
     let primary = execution.primary();
     let total_weights = primary
         .draft
         .load()
         .weight_placement()
         .ok()
-        .map(|wp| wp.held.saturating_add(wp.host).saturating_add(wp.streamed).saturating_add(wp.tables))
+        .map(|wp| {
+            wp.held
+                .saturating_add(wp.host)
+                .saturating_add(wp.streamed)
+                .saturating_add(wp.tables)
+        })
         .unwrap_or(0);
     if total_weights == 0 {
         return None;
     }
-    let bpe = estimate_weight_bytes_per_elem(execution.definition(), total_weights);
-    let model = crate::planning::model_geometry_from_definition(execution.definition(), bpe);
+    let mut model =
+        crate::planning::model_geometry_from_load(execution.definition(), primary.draft.load());
+    let primary_bank = primary.draft.load().expert_bank();
+    let min_bank_floor = primary_bank.and_then(|b| b.resident_charge(b.floor()).ok());
+    if allow_streamed
+        && primary_bank.is_some()
+        && structure.devices.iter().all(|dev| {
+            magnitude_executor::device_supports_streamed_experts(dev, execution.definition())
+        })
+    {
+        if let Some(moe) = model.moe.as_mut() {
+            moe.allow_streamed_experts = true;
+            if let Some(bw) = streamed_transfer_bandwidth(measurements) {
+                moe.streamed_transfer_bytes_per_sec = bw;
+            }
+        }
+    }
     let pricing = structure.selected.graph_cost;
 
     for &tier in tiers {
@@ -1171,71 +2015,75 @@ fn assess_mesh_pooled_fit(
             .charge_at_context_with_pricing(u64::from(tier), &primary.draft, pricing)
             .ok()?;
         let kv_bytes = charge.state_bytes;
-        let overhead_bytes = charge
-            .serving_bytes
-            .saturating_sub(total_weights)
-            .saturating_sub(kv_bytes);
-        let input = magnitude_cost_model::PlacementInput {
-            devices: caps.clone(),
+        let per_rank_overhead = charge
+            .device_overhead_bytes(&structure.topology, &structure.selected.info)
+            .unwrap_or(0);
+        let overheads = vec![per_rank_overhead; structure.devices.len()];
+        let input = crate::planning::build_placement_input(crate::planning::PlacementInputParams {
+            selected: &structure.devices,
+            budget: &budget,
+            per_rank_overhead: &overheads,
+            per_rank_costs: &cost_refs,
             group_links: links.clone(),
             model: model.clone(),
             target_kv_budget_bytes: kv_bytes,
-            workload: magnitude_cost_model::WorkloadPrior::default(),
-        };
+            prefill_tokens: structure.service.prefill_tokens() as u64,
+            min_streamed_bank_bytes: min_bank_floor,
+        });
         let Ok(placement) = magnitude_cost_model::solve_placement(&input) else {
             continue;
         };
         if placement.is_single_device() {
             continue;
         }
-        let mut domains = Vec::with_capacity(placement.active_devices.len());
-        let mut all_fit = true;
-        let mut sum_weights = 0u64;
-        let mut sum_kv = 0u64;
-        for (rank, &dev_idx) in placement.active_devices.iter().enumerate() {
-            let w = placement.device_weight_bytes.get(rank).copied().unwrap_or(0);
-            let kv = placement.device_kv_bytes.get(rank).copied().unwrap_or(0);
-            let ov = placement
-                .device_overlap_bytes
-                .get(rank)
-                .copied()
-                .unwrap_or(0)
-                .saturating_add(overhead_bytes / (placement.active_devices.len() as u64).max(1));
-            let req = w.saturating_add(kv).saturating_add(ov);
-            let cap = budget.devices[dev_idx].available;
-            if req > cap {
-                all_fit = false;
-                break;
-            }
-            sum_weights = sum_weights.saturating_add(w);
-            sum_kv = sum_kv.saturating_add(kv);
-            let dev = &structure.devices[dev_idx];
-            let store = dev
-                .info
-                .paths(seismic::Contract::DeviceOnly)
-                .first()
-                .and_then(|&path_id| structure.topology.access_path(path_id))
-                .map(|path| path.store())
-                .unwrap_or_else(|| structure.topology.host_ram().id());
-            domains.push(magnitude_executor::assessment::DomainFit {
-                role: magnitude_executor::platform::DomainRole::Allocation,
-                domain: store,
-                capacity_bytes: cap,
-                required_bytes: req,
-                remaining_bytes: (cap as i64).saturating_sub(req as i64),
-            });
+        if placement.streamed_experts {
+            let Some(bank) = primary_bank else {
+                continue;
+            };
+            let Some((fit, residency, summary)) = build_pooled_streamed_mesh_fit(
+                execution,
+                tier,
+                &charge,
+                per_rank_overhead,
+                total_weights,
+                bank,
+                &model,
+                &placement,
+                &budget,
+                structure,
+                measurements,
+                interconnect,
+                performance_depths,
+                sequences,
+                priced_bank,
+            ) else {
+                continue;
+            };
+            return Some((fit, residency, summary));
         }
-        if !all_fit {
+
+        let mut rank_domains = Vec::with_capacity(placement.active_devices.len());
+        let mut stores_ok = true;
+        for &dev_idx in &placement.active_devices {
+            let cap = budget.devices[dev_idx].available;
+            let Some(store) = rank_allocation_store(structure, &budget, dev_idx) else {
+                stores_ok = false;
+                break;
+            };
+            rank_domains.push((store, cap));
+        }
+        if !stores_ok {
             continue;
         }
+        let Some((domains, breakdown)) =
+            build_mesh_domains_and_breakdown(&placement, per_rank_overhead, &rank_domains)
+        else {
+            continue;
+        };
         let fit = ExecutionFit {
             fit_context_tokens: tier,
             domains,
-            breakdown: magnitude_executor::assessment::MemoryBreakdown {
-                weights_bytes: sum_weights.max(total_weights),
-                context_bytes: sum_kv.max(kv_bytes),
-                overhead_bytes,
-            },
+            breakdown,
             placement: magnitude_executor::assessment::ModelPlacement {
                 device_bytes: total_weights,
                 host_bytes: 0,
@@ -1259,7 +2107,7 @@ fn assess_mesh_pooled_fit(
                 .clamp(0.5, structure.devices.len() as f64);
             scale_performance_speed(&mut perf, factor);
         }
-        let summary = build_mesh_summary(structure, &placement, interconnect);
+        let summary = build_mesh_summary(structure, &placement, interconnect, None);
         return Some((
             fit,
             ModelResidency::Resident { performance: perf },
@@ -1267,6 +2115,239 @@ fn assess_mesh_pooled_fit(
         ));
     }
     None
+}
+
+/// Build an authoritative pooled multi-GPU streamed MoE `ExecutionFit`,
+/// `ModelResidency::Streamed`, and `MeshAssessmentSummary` for a
+/// `PlacementPlan` with `streamed_experts == true` (including models whose
+/// non-bank resident weights exceed any single GPU's VRAM and therefore require
+/// `P >= 2` GPUs even to stream).
+#[allow(clippy::too_many_arguments)]
+fn build_pooled_streamed_mesh_fit(
+    execution: &PreparedExecutionAssessment,
+    tier: u32,
+    charge: &magnitude_executor::AssessmentMemoryCharge,
+    per_rank_overhead: u64,
+    total_stored: u64,
+    bank: &ExpertBankPlan,
+    model: &magnitude_cost_model::ModelGeometry,
+    placement: &magnitude_cost_model::PlacementPlan,
+    budget: &magnitude_executor::MeshBudget,
+    structure: &AssessmentStructure,
+    measurements: &Measurements,
+    interconnect: Option<seismic::InterconnectKind>,
+    performance_depths: &[u32],
+    sequences: u32,
+    priced_bank: Option<&PricedBankContext>,
+) -> Option<(ExecutionFit, ModelResidency, MeshAssessmentSummary)> {
+    let p = placement.active_devices.len();
+    if p < 2 {
+        return None;
+    }
+    let min_rank_bank_bytes = model.moe.as_ref().map_or(0, |moe| moe.min_streamed_bank_bytes);
+    let pooled = pool_streamed_mesh_ranks(
+        bank,
+        model,
+        placement,
+        budget,
+        structure,
+        per_rank_overhead,
+        total_stored,
+        min_rank_bank_bytes,
+    )?;
+    let experts = pooled.experts;
+    let slot_bytes = pooled.slot_bytes;
+    let sum_gpu_weights = pooled.sum_gpu_weights;
+    let sum_kv = pooled.sum_kv;
+    let sum_pooled_slots = pooled.sum_pooled_slots;
+    let rank_weights = pooled.rank_weights;
+    let mut seen_stores = pooled.seen_stores;
+    let mut domains = pooled.gpu_domains;
+    let mut host_slots = 0u64;
+    let mut host_cache_bytes = 0u64;
+    let mut extra_host_weights = 0u64;
+    let cold = if let Some(host_budget) = budget.host {
+        let single_rank_host_req = charge
+            .store_demands(&structure.topology, &structure.selected.info)
+            .ok()
+            .and_then(|d| d.host_store_bytes())
+            .unwrap_or(0);
+        // Process-wide host baseline (runtime + vocab + programs) is paid once
+        // across all P ranks sharing HostRam; per-rank host graphs/staging/tables
+        // scale with P.
+        let process_once = charge
+            .bounds
+            .host_process
+            .runtime
+            .saturating_add(charge.bounds.host_process.vocabulary)
+            .saturating_add(charge.bounds.host_process.programs);
+        let per_rank_host = single_rank_host_req.saturating_sub(process_once);
+        let host_req = process_once.saturating_add(per_rank_host.saturating_mul(p as u64));
+        if host_req > host_budget.available {
+            return None;
+        }
+        let host_spare = host_budget.available - host_req;
+        host_slots = (host_spare / slot_bytes).min(experts);
+        host_cache_bytes = host_slots.saturating_mul(slot_bytes).min(host_spare);
+        if let Some(host_store) = host_budget.store {
+            if !seen_stores.contains(&host_store) {
+                seen_stores.push(host_store);
+                domains.push(magnitude_executor::assessment::DomainFit {
+                    role: magnitude_executor::platform::DomainRole::Allocation,
+                    domain: host_store,
+                    capacity_bytes: host_budget.available,
+                    required_bytes: host_req,
+                    remaining_bytes: i64::try_from(host_spare).ok()?,
+                });
+                extra_host_weights = host_req;
+            }
+        }
+        if host_slots > 0 {
+            magnitude_executor::assessment::ColdSource::HostTier {
+                slots: host_slots,
+                cache_bytes: host_cache_bytes,
+            }
+        } else {
+            magnitude_executor::assessment::ColdSource::File(
+                magnitude_executor::assessment::FileOnly::NoHostRoom,
+            )
+        }
+    } else {
+        magnitude_executor::assessment::ColdSource::File(
+            magnitude_executor::assessment::FileOnly::Unified,
+        )
+    };
+
+    let weights_bytes = sum_gpu_weights.checked_add(extra_host_weights)?;
+    let breakdown =
+        magnitude_executor::assessment::MemoryBreakdown::from_domains(&domains, weights_bytes, sum_kv)
+            .ok()?;
+
+    let lookup_disk_bytes = execution
+        .primary()
+        .draft
+        .load()
+        .weight_placement()
+        .ok()
+        .map_or(0, |wp| wp.tables);
+    let non_lookup_stored = total_stored.saturating_sub(lookup_disk_bytes);
+    let placed_device_bytes = sum_gpu_weights.min(non_lookup_stored);
+    let remaining_cold = non_lookup_stored.saturating_sub(placed_device_bytes);
+    let placed_host_bytes = remaining_cold.min(host_cache_bytes);
+    let placed_disk_bytes = remaining_cold.saturating_sub(placed_host_bytes);
+
+    let floor = bank.floor().min(experts.saturating_sub(1));
+    let pooled_slots = if experts > 1 {
+        sum_pooled_slots.clamp(floor, experts - 1)
+    } else {
+        0
+    };
+    let mut pooled_bank = bank.clone();
+    pooled_bank.slots = pooled_slots;
+    pooled_bank.host_slots = host_slots;
+
+    let shares = ExpertShares::new(
+        floor,
+        pooled_slots,
+        std::num::NonZeroU64::new(experts)?,
+        cold,
+    );
+    let request = AssessmentRequest {
+        context_limit: tier,
+        performance_depths: performance_depths.to_vec(),
+        release: structure.release,
+        sequences,
+    };
+    let held_steady = pooled_bank.held_slots_runtime(pooled_slots, host_slots);
+    let held_floor = pooled_bank.held_slots_runtime(floor, host_slots);
+    let (mut performance, mut floor_performance) = streamed_performance_pair(
+        measurements,
+        execution,
+        &pooled_bank,
+        &request,
+        |_depth| Ok(Some([held_steady.clone(), held_floor.clone()])),
+        priced_bank,
+    )
+    .ok()?;
+    if placement.break_even.multi_gpu_decode_seconds > 0.0
+        && placement.break_even.single_gpu_decode_seconds > 0.0
+    {
+        let factor = (placement.break_even.single_gpu_decode_seconds
+            / placement.break_even.multi_gpu_decode_seconds)
+            .clamp(1.0, structure.devices.len() as f64);
+        scale_performance_speed(&mut performance, factor);
+        scale_performance_speed(&mut floor_performance, factor);
+    }
+
+    let fit = ExecutionFit {
+        fit_context_tokens: tier,
+        domains,
+        breakdown,
+        placement: magnitude_executor::assessment::ModelPlacement {
+            device_bytes: placed_device_bytes,
+            host_bytes: placed_host_bytes,
+            disk_bytes: placed_disk_bytes,
+            lookup_disk_bytes,
+        },
+        bank: Some(pooled_bank),
+    };
+    let summary = build_mesh_summary_with_weights(
+        structure,
+        placement,
+        &rank_weights,
+        interconnect,
+        None,
+    );
+    Some((
+        fit,
+        ModelResidency::Streamed {
+            performance,
+            floor_performance,
+            shares,
+        },
+        summary,
+    ))
+}
+
+/// The largest tier in `tiers` (largest first) that fits, preferring the
+/// largest resident tier at or above [`RESIDENT_AUTO_CONTEXT_FLOOR`] before
+/// falling back to the largest fitting tier (streamed or below the resident
+/// floor).
+fn select_served_tier<F, S, E>(
+    tiers: &[u32],
+    is_resident: impl Fn(&F) -> bool,
+    mut assess: impl FnMut(usize) -> Result<Result<F, S>, E>,
+) -> Result<Result<(usize, F), (usize, S)>, E> {
+    let served = served_tier(tiers.len(), |index| {
+        Ok(match assess(index)? {
+            Ok(fit) => Ok((index, fit)),
+            Err(shortfall) => Err((index, shortfall)),
+        })
+    })?;
+    let Ok((pos, fit)) = served else {
+        return Ok(served);
+    };
+    if is_resident(&fit) {
+        return Ok(Ok((pos, fit)));
+    }
+    let resident_cutoff = tiers
+        .iter()
+        .take_while(|&&t| t >= RESIDENT_AUTO_CONTEXT_FLOOR)
+        .count();
+    if pos + 1 >= resident_cutoff {
+        return Ok(Ok((pos, fit)));
+    }
+    let resident = served_tier(resident_cutoff - (pos + 1), |offset| {
+        let index = pos + 1 + offset;
+        Ok(match assess(index)? {
+            Ok(candidate) if is_resident(&candidate) => Ok((index, candidate)),
+            _ => Err(()),
+        })
+    })?;
+    Ok(Ok(match resident {
+        Ok(found) => found,
+        Err(()) => (pos, fit),
+    }))
 }
 
 /// The largest of `count` served tiers, largest first, at which `assess`
@@ -1565,6 +2646,7 @@ fn prepare_model_assessment_with(
     headers: HeaderInput<'_>,
     structure: &AssessmentStructure,
 ) -> Result<PreparedModelAssessment, ModelAssessmentError> {
+    let _planning = seismic::PlanningSession::begin();
     let layout = resident_layout(ExecutionPath::Native, structure.selected.info.backend());
     let source = headers.as_source();
     let draft_prefetch_path = match headers {
@@ -1968,6 +3050,59 @@ fn apply_served_context(
     u32::try_from(limit).map_err(|_| ModelAssessmentError::ContextLimit(limit))
 }
 
+/// Finalizes a drafted plan out of line to keep [`plan_package`]'s stack frame
+/// below the clippy `large_stack_frames` limit.
+#[inline(never)]
+fn finish_drafted_plan(
+    planned: Box<DraftedPlan>,
+    mut preplanned_plain: Option<Result<FloorForms<()>, Refusal>>,
+) -> Result<Result<(PreparedDrafter, Box<PreparedExecutionAssessment>), UnsupportedModel>, ModelAssessmentError> {
+    let refused = |refusal| match refusal {
+        Refusal::Unsupported(unsupported) => Ok(Err(unsupported)),
+        Refusal::Failed(error) => Err(error),
+    };
+    let DraftedPlan {
+        method,
+        manifest,
+        forms,
+        demands,
+        decode_demand_ns,
+        alone,
+    } = *planned;
+    if stage_timer::is_recording() {
+        stage_timer::record_stage(|t| t.decode_demand_ns += decode_demand_ns);
+    }
+    let (draft, mut structure) = match alone {
+        Some(Ok(alone)) => alone,
+        Some(Err(refusal)) => return refused(refusal),
+        None => {
+            let HeldForm { draft, structure, .. } = preplanned_plain
+                .take()
+                .expect("reused plain target_alone requires preplanned plain forms")
+                .ok()
+                .expect("reused plain target_alone came from Ok plain forms")
+                .into_primary();
+            (draft, structure)
+        }
+    };
+    structure.release_target_cache();
+    let demands = match demands {
+        Ok(demands) => demands,
+        Err(AssessmentError::Graph(error)) => return refused(Refusal::of(classify_graph(error))),
+        Err(error) => return Err(ModelAssessmentError::Assessment(error)),
+    };
+    let alone = Box::new(TargetAlone {
+        draft,
+        structure,
+    });
+    let execution = PreparedExecutionAssessment::from_demands(
+        manifest.definition,
+        forms.structures(),
+        demands,
+    );
+    Ok(Ok((PreparedDrafter::Bound { method, alone }, execution)))
+}
+
 /// `admitted` planned at its served context, as a load serving it there
 /// plans it, each way of holding its experts outlined once
 /// ([`prepare_forms`]): the drafted plan when its drafter plans, the
@@ -1977,7 +3112,7 @@ fn plan_package(
     plain_definition: Box<ModelDefinition>,
     drafter: DrafterAdmission,
     structure: &AssessmentStructure,
-    mut preplanned_plain: Option<Result<FloorForms<()>, Refusal>>,
+    preplanned_plain: Option<Result<FloorForms<()>, Refusal>>,
 ) -> Result<Result<(PreparedDrafter, Box<PreparedExecutionAssessment>), UnsupportedModel>, ModelAssessmentError> {
     let _scope = SizingScope::enter();
     let environment = Environment {
@@ -2002,48 +3137,7 @@ fn plan_package(
         &structure.selected,
         plain_forms_ref,
     ) {
-        Ok(planned) => {
-            let DraftedPlan {
-                method,
-                manifest,
-                forms,
-                demands,
-                decode_demand_ns,
-                alone,
-            } = *planned;
-            if stage_timer::is_recording() {
-                stage_timer::record_stage(|t| t.decode_demand_ns += decode_demand_ns);
-            }
-            let (draft, mut structure) = match alone {
-                Some(Ok(alone)) => alone,
-                Some(Err(refusal)) => return refused(refusal),
-                None => {
-                    let HeldForm { draft, structure, .. } = preplanned_plain
-                        .take()
-                        .expect("reused plain target_alone requires preplanned plain forms")
-                        .ok()
-                        .expect("reused plain target_alone came from Ok plain forms")
-                        .into_primary();
-                    (draft, structure)
-                }
-            };
-            structure.release_target_cache();
-            let demands = match demands {
-                Ok(demands) => demands,
-                Err(AssessmentError::Graph(error)) => return refused(Refusal::of(classify_graph(error))),
-                Err(error) => return Err(ModelAssessmentError::Assessment(error)),
-            };
-            let alone = Box::new(TargetAlone {
-                draft,
-                structure,
-            });
-            let execution = PreparedExecutionAssessment::from_demands(
-                manifest.definition,
-                forms.structures(),
-                demands,
-            );
-            Ok(Ok((PreparedDrafter::Bound { method, alone }, execution)))
-        }
+        Ok(planned) => finish_drafted_plan(planned, preplanned_plain),
         Err((verdict, mut package)) => {
             let recording = stage_timer::is_recording();
             let (plain_definition, forms, demands_res, dd_ns) = match preplanned_plain {
@@ -2314,7 +3408,9 @@ fn inventory(
             Err(ModelAssessmentError::Planning(format!("{store}: {memory}")))
         }
         PlanOutcome::WeightBound(error) => Err(ModelAssessmentError::WeightBound(error)),
-        PlanOutcome::PricesPending(_) => unreachable!("assessment plans without banking"),
+        PlanOutcome::PricesPending(_) | PlanOutcome::PricesUnavailable(_) => {
+            unreachable!("assessment plans without banking")
+        }
         PlanOutcome::Internal(reason) => Err(ModelAssessmentError::Planning(reason)),
     };
     let plan = match plan_backend(manifest, backend) {
@@ -2352,7 +3448,9 @@ impl Refusal {
                 Self::Failed(ModelAssessmentError::Planning(format!("{store}: {memory}")))
             }
             PlanOutcome::WeightBound(error) => Self::Failed(ModelAssessmentError::WeightBound(error)),
-            PlanOutcome::PricesPending(_) => unreachable!("assessment plans without banking"),
+            PlanOutcome::PricesPending(_) | PlanOutcome::PricesUnavailable(_) => {
+            unreachable!("assessment plans without banking")
+        }
             PlanOutcome::Internal(reason) => Self::Failed(ModelAssessmentError::Planning(reason)),
         }
     }
@@ -3355,5 +4453,1400 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn select_served_tier_prefers_resident_at_or_above_64k_floor() {
+        let tiers = served_contexts(1_048_576);
+        assert_eq!(RESIDENT_AUTO_CONTEXT_FLOOR, 65_536);
+
+        // Largest fitting tier is 1M streamed, 512K is resident -> picks 512K resident.
+        let picked = select_served_tier(
+            &tiers,
+            |resident: &bool| *resident,
+            |idx| Ok::<_, ()>(Ok::<_, ()>(tiers[idx] <= 524_288)),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(tiers[picked.0], 524_288);
+        assert!(picked.1);
+
+        // Largest fitting tier is 1M streamed, 64K is resident -> picks 64K resident (at floor).
+        let picked = select_served_tier(
+            &tiers,
+            |resident: &bool| *resident,
+            |idx| Ok::<_, ()>(Ok::<_, ()>(tiers[idx] <= 65_536)),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(tiers[picked.0], 65_536);
+        assert!(picked.1);
+
+        // Largest fitting tier is 256K streamed, only 48K/32K are resident (< 64K floor)
+        // -> keeps 256K streamed instead of shrinking below 64K.
+        let picked = select_served_tier(
+            &tiers,
+            |resident: &bool| *resident,
+            |idx| {
+                let t = tiers[idx];
+                Ok::<_, ()>(if t > 262_144 { Err(t) } else { Ok(t <= 49_152) })
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(tiers[picked.0], 262_144);
+        assert!(!picked.1);
+
+        // Dense model that only fits at 48K/32K resident (nothing >= 64K fits at all)
+        // -> still picks 48K resident.
+        let picked = select_served_tier(
+            &tiers,
+            |resident: &bool| *resident,
+            |idx| {
+                let t = tiers[idx];
+                Ok::<_, ()>(if t <= 49_152 { Ok(true) } else { Err(t) })
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(tiers[picked.0], 49_152);
+        assert!(picked.1);
+
+        // Model with native limit 48K (< 64K): 48K streamed vs 32K resident -> keeps 48K streamed.
+        let small_tiers = served_contexts(49_152);
+        let picked = select_served_tier(
+            &small_tiers,
+            |resident: &bool| *resident,
+            |idx| Ok::<_, ()>(Ok::<_, ()>(small_tiers[idx] <= 32_768)),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(small_tiers[picked.0], 49_152);
+        assert!(!picked.1);
+    }
+
+    fn multi_rtx3090_topology(count: usize) -> (DeviceTopology, Vec<seismic::StoreId>) {
+        let mut reports = seismic::fixtures::rtx3090_host();
+        for i in 0..count {
+            let mut uuid = seismic::fixtures::rtx3090_uuid();
+            uuid[15] = uuid[15].wrapping_add(i as u8);
+            reports.cuda.push(seismic::fixtures::rtx3090_cuda(uuid));
+        }
+        let topology = seismic::fixtures::topology(&reports);
+        let stores: Vec<seismic::StoreId> = topology
+            .executors()
+            .iter()
+            .filter(|ex| ex.backend() == seismic::BackendName::Cuda)
+            .map(|ex| {
+                ex.paths(seismic::Contract::DeviceOnly)
+                    .first()
+                    .and_then(|&id| topology.access_path(id))
+                    .map(|p| p.store())
+                    .expect("CUDA device has DeviceOnly store")
+            })
+            .collect();
+        assert_eq!(stores.len(), count);
+        (topology, stores)
+    }
+
+    /// Assert the exact `packages/acn-protocol/src/schemas/model-state.ts`
+    /// `LocalModelMemorySchema` invariant on `(domains, breakdown)`.
+    fn assert_memory_evidence_invariant(
+        domains: &[magnitude_executor::assessment::DomainFit],
+        breakdown: &magnitude_executor::assessment::MemoryBreakdown,
+    ) {
+        let mut unique_stores = Vec::with_capacity(domains.len());
+        let mut total_required = 0u64;
+        for domain in domains {
+            assert!(
+                !unique_stores.contains(&domain.domain),
+                "duplicate memory domain {:?}",
+                domain.domain
+            );
+            unique_stores.push(domain.domain);
+            assert!(
+                domain.required_bytes <= domain.capacity_bytes,
+                "domain {:?} required {} > capacity {}",
+                domain.domain,
+                domain.required_bytes,
+                domain.capacity_bytes
+            );
+            assert_eq!(
+                domain.remaining_bytes,
+                (domain.capacity_bytes - domain.required_bytes) as i64,
+                "domain {:?} remaining_bytes must equal capacity - required",
+                domain.domain
+            );
+            total_required = total_required
+                .checked_add(domain.required_bytes)
+                .expect("domain required_bytes sum must not overflow");
+        }
+        let breakdown_total = breakdown
+            .checked_total()
+            .expect("breakdown total must not overflow");
+        assert_eq!(
+            breakdown_total, total_required,
+            "weights ({}) + context ({}) + overhead ({}) = {} != sum(domains.required_bytes) = {}",
+            breakdown.weights_bytes,
+            breakdown.context_bytes,
+            breakdown.overhead_bytes,
+            breakdown_total,
+            total_required
+        );
+    }
+
+    fn pcie_link_curve() -> magnitude_cost_model::LinkCurve {
+        magnitude_cost_model::LinkCurve::single_regime(
+            magnitude_cost_model::InterconnectKind::PcieP2p,
+            25e-6,
+            12e9,
+            50e-6,
+        )
+    }
+
+    fn rtx3090_cap(vram_bytes: u64) -> magnitude_cost_model::DeviceCapability {
+        magnitude_cost_model::DeviceCapability::measured(820e9, 110e12, vram_bytes, 12e-6)
+    }
+
+    fn all_group_links(
+        n: usize,
+        link: magnitude_cost_model::LinkCurve,
+    ) -> std::collections::BTreeMap<Vec<usize>, magnitude_cost_model::LinkCurve> {
+        let mut map = std::collections::BTreeMap::new();
+        for k in 2..=n {
+            map.insert((0..k).collect(), link);
+        }
+        map
+    }
+
+    /// Regression test for BUG-008: on `muse-glimmer` (~23.8 GB dense model,
+    /// 3.56 GB KV at 131K context) across 4× RTX 3090 (25.006 GB each),
+    /// deducting realistic per-rank runtime overhead before calling
+    /// `solve_placement` prevents `FullModelOverlap` from falsely packing every
+    /// GPU to 24.7 GB (98.9 GB total, 67.4 GB overlap), produces symmetric
+    /// `[25, 25, 25, 25]` splits, and upholds the exact memory-evidence
+    /// invariant.
+    #[test]
+    fn muse_glimmer_4x3090_reserves_overhead_avoids_false_full_overlap_and_holds_invariant() {
+        const CAP: u64 = 25_006_000_000;
+        const PER_RANK_OVERHEAD: u64 = 1_200_000_007; // intentionally non-divisible by 4
+        const KV_BYTES: u64 = 3_561_000_000;
+
+        let (_, stores) = multi_rtx3090_topology(4);
+        let mut model = magnitude_cost_model::ModelGeometry::dense(
+            6656,
+            20_480,
+            2,
+            32,
+            52,
+            202_048,
+            0.5625,
+            256,
+        );
+        model.head_dim = Some(128);
+        // Tune weight_bytes_per_elem so resident_weight_bytes() ≈ 23.828 GB.
+        let scale = 23_828_000_000.0 / model.resident_weight_bytes() as f64;
+        model.weight_bytes_per_elem *= scale;
+        assert!(
+            (model.resident_weight_bytes() as i64 - 23_828_000_000).abs() < 10_000_000,
+            "expected ~23.828 GB resident weights, got {}",
+            model.resident_weight_bytes()
+        );
+
+        let raw_caps = vec![rtx3090_cap(CAP); 4];
+        let input = magnitude_cost_model::PlacementInput {
+            devices: deduct_per_rank_overhead(&raw_caps, PER_RANK_OVERHEAD),
+            group_links: all_group_links(4, pcie_link_curve()),
+            model,
+            target_kv_budget_bytes: KV_BYTES,
+            workload: magnitude_cost_model::WorkloadPrior::default(),
+        };
+        let placement = magnitude_cost_model::solve_placement(&input)
+            .expect("muse-glimmer must fit across 4x RTX 3090");
+        assert_eq!(placement.active_devices.len(), 4);
+        assert!(
+            !placement.full_model_overlap_funded,
+            "FullModelOverlap must NOT be funded when full weights + KV + overhead exceed 25 GB"
+        );
+        assert_eq!(
+            placement.device_overlap_bytes,
+            vec![0, 0, 0, 0],
+            "homogeneous 4x RTX 3090 without FullModelOverlap must have zero overlap bytes"
+        );
+        assert_eq!(
+            crate::planning::split_percents(&placement),
+            vec![25, 25, 25, 25],
+            "identical GPUs with shared measured costs must split symmetrically"
+        );
+
+        let rank_domains: Vec<(seismic::StoreId, u64)> = placement
+            .active_devices
+            .iter()
+            .map(|&idx| (stores[idx], CAP))
+            .collect();
+        let (domains, breakdown) =
+            build_mesh_domains_and_breakdown(&placement, PER_RANK_OVERHEAD, &rank_domains)
+                .expect("mesh domains and breakdown must succeed");
+        assert_memory_evidence_invariant(&domains, &breakdown);
+        assert_eq!(breakdown.overhead_bytes, 4 * PER_RANK_OVERHEAD);
+        for d in &domains {
+            assert!(
+                d.required_bytes < 12_000_000_000,
+                "each RTX 3090 should need ~9 GB, not 24.7 GB; got {}",
+                d.required_bytes
+            );
+        }
+    }
+
+    /// Verify the exact memory-evidence invariant across P = 1, 2, 3, 4 for:
+    /// - resident dense placements (both sharded and FullModelOverlap-funded),
+    /// - heterogeneous multi-GPU with non-zero FFN overlap band,
+    /// - resident MoE (`ExpertOwned`) placements, and
+    /// - streamed MoE placements (`streamed_experts = true`, `candidate_unique_slots > 0`).
+    #[test]
+    fn mesh_domains_and_breakdown_hold_memory_invariant_across_all_placement_modes() {
+        const CAP: u64 = 25_000_000_000;
+        const ODD_OVERHEAD: u64 = 1_000_000_007; // prime, never divisible by 2, 3, or 4
+
+        let (_, stores) = multi_rtx3090_topology(4);
+        let link = pcie_link_curve();
+
+        // 1. P = 1, 2, 3, 4 resident dense placements (including prime overhead & FullModelOverlap).
+        for p in 1..=4usize {
+            let mut model = magnitude_cost_model::ModelGeometry::dense(
+                4096,
+                14_336,
+                8,
+                32,
+                32,
+                128_000,
+                1.0,
+                256,
+            );
+            // Make P=1 fit a smaller model and P>=2 exercise both sharded and overlap fits.
+            if p >= 2 {
+                model.layers = 64; // ~26 GB dense model -> forces multi-GPU on 25 GB cards
+            }
+            let raw_caps = vec![rtx3090_cap(CAP); p];
+            let mut group_links = std::collections::BTreeMap::new();
+            if p >= 2 {
+                group_links.insert((0..p).collect(), link);
+            }
+            let input = magnitude_cost_model::PlacementInput {
+                devices: deduct_per_rank_overhead(&raw_caps, ODD_OVERHEAD),
+                group_links,
+                model,
+                target_kv_budget_bytes: 2_000_000_003,
+                workload: magnitude_cost_model::WorkloadPrior::default(),
+            };
+            let placement = magnitude_cost_model::solve_placement(&input)
+                .unwrap_or_else(|e| panic!("P={p} dense placement must succeed: {e}"));
+            let rank_domains: Vec<(seismic::StoreId, u64)> = placement
+                .active_devices
+                .iter()
+                .map(|&idx| (stores[idx], CAP))
+                .collect();
+            let (domains, breakdown) =
+                build_mesh_domains_and_breakdown(&placement, ODD_OVERHEAD, &rank_domains)
+                    .expect("dense placement domains/breakdown must succeed");
+            assert_memory_evidence_invariant(&domains, &breakdown);
+            assert_eq!(
+                breakdown.overhead_bytes,
+                placement.active_devices.len() as u64 * ODD_OVERHEAD
+            );
+        }
+
+        // 2. Small model where FullModelOverlap genuinely fits WITH overhead reserved
+        //    (rank 0 holds full weights + full 2 GB KV for single-GPU decode alongside
+        //    multi-GPU prefill): device_overlap_bytes > 0 must appear in both domains
+        //    and breakdown.weights_bytes.
+        {
+            let model = magnitude_cost_model::ModelGeometry::dense(
+                4096,
+                14_336,
+                8,
+                32,
+                32,
+                128_256,
+                0.5625,
+                256,
+            ); // ~4.5 GB weights + 2 GB KV + 1 GB overhead <= 25 GB on rank 0
+            let raw_caps = vec![
+                magnitude_cost_model::DeviceCapability::measured(1792e9, 419e12, CAP, 10e-6);
+                2
+            ];
+            let nvlink = magnitude_cost_model::LinkCurve::two_regime(
+                magnitude_cost_model::InterconnectKind::NvLink,
+                magnitude_cost_model::LINK_REGIME_CROSSOVER_BYTES,
+                magnitude_cost_model::LinkRegime::new(22e-6, 12e9),
+                magnitude_cost_model::LinkRegime::new(25e-6, 200e9),
+                20e-6,
+            );
+            let mut group_links = std::collections::BTreeMap::new();
+            group_links.insert(vec![0, 1], nvlink);
+            let input = magnitude_cost_model::PlacementInput {
+                devices: deduct_per_rank_overhead(&raw_caps, ODD_OVERHEAD),
+                group_links,
+                model,
+                target_kv_budget_bytes: 2_000_000_000,
+                workload: magnitude_cost_model::WorkloadPrior::default(),
+            };
+            let placement = magnitude_cost_model::solve_placement(&input)
+                .expect("FullModelOverlap scenario must succeed");
+            assert!(
+                placement.full_model_overlap_funded,
+                "expected FullModelOverlap to be funded when 4.5 GB weights + 2 GB KV + 1 GB overhead <= 25 GB"
+            );
+            assert!(
+                placement.device_overlap_bytes.iter().copied().sum::<u64>() > 0,
+                "expected non-zero device_overlap_bytes"
+            );
+            let rank_domains: Vec<(seismic::StoreId, u64)> = placement
+                .active_devices
+                .iter()
+                .map(|&idx| (stores[idx], CAP))
+                .collect();
+            let (domains, breakdown) =
+                build_mesh_domains_and_breakdown(&placement, ODD_OVERHEAD, &rank_domains)
+                    .expect("FullModelOverlap domains/breakdown must succeed");
+            assert_memory_evidence_invariant(&domains, &breakdown);
+            let expected_weights: u64 = placement
+                .device_weight_bytes
+                .iter()
+                .zip(&placement.device_overlap_bytes)
+                .map(|(w, o)| w + o)
+                .sum();
+            assert_eq!(breakdown.weights_bytes, expected_weights);
+        }
+
+        // 3. Heterogeneous 2-GPU with non-zero FFN overlap band (different BW/FLOPS ratios).
+        {
+            let model = magnitude_cost_model::ModelGeometry::dense(
+                5120,
+                16_384,
+                8,
+                40,
+                96,
+                64_000,
+                1.0,
+                256,
+            ); // ~28 GB -> 2 GPUs, cannot fit FullModelOverlap on 25 GB cards, exercises FFN overlap band
+            let fast_bw =
+                magnitude_cost_model::DeviceCapability::measured(1000e9, 60e12, CAP, 12e-6);
+            let fast_flops =
+                magnitude_cost_model::DeviceCapability::measured(450e9, 180e12, CAP, 12e-6);
+            let raw_caps = vec![fast_bw, fast_flops];
+            let mut group_links = std::collections::BTreeMap::new();
+            group_links.insert(vec![0, 1], link);
+            let input = magnitude_cost_model::PlacementInput {
+                devices: deduct_per_rank_overhead(&raw_caps, ODD_OVERHEAD),
+                group_links,
+                model,
+                target_kv_budget_bytes: 4_000_000_000,
+                workload: magnitude_cost_model::WorkloadPrior::default(),
+            };
+            let placement = magnitude_cost_model::solve_placement(&input)
+                .expect("heterogeneous FFN overlap scenario must succeed");
+            assert!(!placement.is_single_device());
+            assert!(!placement.full_model_overlap_funded);
+            assert!(
+                placement.device_overlap_bytes.iter().copied().sum::<u64>() > 0,
+                "heterogeneous BW/FLOPS ratios should produce a funded FFN overlap band"
+            );
+            let rank_domains: Vec<(seismic::StoreId, u64)> = placement
+                .active_devices
+                .iter()
+                .map(|&idx| (stores[idx], CAP))
+                .collect();
+            let (domains, breakdown) =
+                build_mesh_domains_and_breakdown(&placement, ODD_OVERHEAD, &rank_domains)
+                    .expect("heterogeneous domains/breakdown must succeed");
+            assert_memory_evidence_invariant(&domains, &breakdown);
+        }
+
+        // 4. Resident MoE (ExpertOwned) across P = 2, 3, 4.
+        for p in 2..=4usize {
+            let mut model = magnitude_cost_model::ModelGeometry::dense(
+                4096,
+                0,
+                8,
+                32,
+                32,
+                64_000,
+                0.5625,
+                256,
+            );
+            model.moe = Some(magnitude_cost_model::MoeGeometry::resident(
+                64, 4, 4096, 2048, 0.5625,
+            ));
+            let raw_caps = vec![rtx3090_cap(CAP); p];
+            let mut group_links = std::collections::BTreeMap::new();
+            group_links.insert((0..p).collect(), link);
+            let input = magnitude_cost_model::PlacementInput {
+                devices: deduct_per_rank_overhead(&raw_caps, ODD_OVERHEAD),
+                group_links,
+                model,
+                target_kv_budget_bytes: 2_000_000_000,
+                workload: magnitude_cost_model::WorkloadPrior::default(),
+            };
+            let placement = magnitude_cost_model::solve_placement(&input)
+                .unwrap_or_else(|e| panic!("P={p} resident MoE placement must succeed: {e}"));
+            let rank_domains: Vec<(seismic::StoreId, u64)> = placement
+                .active_devices
+                .iter()
+                .map(|&idx| (stores[idx], CAP))
+                .collect();
+            let (domains, breakdown) =
+                build_mesh_domains_and_breakdown(&placement, ODD_OVERHEAD, &rank_domains)
+                    .expect("resident MoE domains/breakdown must succeed");
+            assert_memory_evidence_invariant(&domains, &breakdown);
+        }
+
+        // 5. Streamed MoE placement (`streamed_experts = true` with spare-VRAM slots).
+        {
+            let mut model = magnitude_cost_model::ModelGeometry::dense(
+                4096,
+                10_240,
+                8,
+                32,
+                40,
+                64_000,
+                0.5625,
+                256,
+            );
+            let mut moe = magnitude_cost_model::MoeGeometry::resident(
+                128, 8, 4096, 1536, 0.5625,
+            );
+            moe.streamed_experts = true;
+            moe.candidate_unique_slots = 16;
+            moe.unique_slot_seconds_saved = 1e-4;
+            moe.hot_overlap_experts = 4;
+            moe.hot_overlap_seconds_saved = 5e-5;
+            model.moe = Some(moe);
+            let raw_caps = vec![rtx3090_cap(CAP); 4];
+            let mut group_links = std::collections::BTreeMap::new();
+            group_links.insert(vec![0, 1, 2, 3], link);
+            let input = magnitude_cost_model::PlacementInput {
+                devices: deduct_per_rank_overhead(&raw_caps, ODD_OVERHEAD),
+                group_links,
+                model,
+                target_kv_budget_bytes: 8_000_000_000,
+                workload: magnitude_cost_model::WorkloadPrior::default(),
+            };
+            let placement = magnitude_cost_model::solve_placement(&input)
+                .expect("streamed MoE placement must succeed");
+            let rank_domains: Vec<(seismic::StoreId, u64)> = placement
+                .active_devices
+                .iter()
+                .map(|&idx| (stores[idx], CAP))
+                .collect();
+            let (domains, breakdown) =
+                build_mesh_domains_and_breakdown(&placement, ODD_OVERHEAD, &rank_domains)
+                    .expect("streamed MoE domains/breakdown must succeed");
+            assert_memory_evidence_invariant(&domains, &breakdown);
+        }
+    }
+
+    /// `build_mesh_domains_and_breakdown` must reject duplicate domain stores
+    /// (`uniqueDomains` invariant) and over-capacity placements by construction.
+    #[test]
+    fn mesh_domains_builder_rejects_duplicate_stores_and_over_capacity() {
+        const CAP: u64 = 25_000_000_000;
+        let (_, stores) = multi_rtx3090_topology(2);
+        let model = magnitude_cost_model::ModelGeometry::dense(
+            5120,
+            16_384,
+            8,
+            40,
+            60,
+            64_000,
+            1.0,
+            256,
+        );
+        let raw_caps = vec![rtx3090_cap(CAP); 2];
+        let mut group_links = std::collections::BTreeMap::new();
+        group_links.insert(vec![0, 1], pcie_link_curve());
+        let input = magnitude_cost_model::PlacementInput {
+            devices: raw_caps,
+            group_links,
+            model,
+            target_kv_budget_bytes: 2_000_000_000,
+            workload: magnitude_cost_model::WorkloadPrior::default(),
+        };
+        let placement = magnitude_cost_model::solve_placement(&input).unwrap();
+        assert_eq!(placement.active_devices.len(), 2);
+
+        // Duplicate store ID must be rejected.
+        assert!(
+            build_mesh_domains_and_breakdown(&placement, 1024, &[(stores[0], CAP), (stores[0], CAP)])
+                .is_none(),
+            "duplicate StoreId must be rejected to enforce uniqueDomains"
+        );
+        // Over-capacity rank must be rejected.
+        assert!(
+            build_mesh_domains_and_breakdown(&placement, CAP, &[(stores[0], CAP), (stores[1], CAP)])
+                .is_none(),
+            "rank requiring more than capacity must be rejected"
+        );
+    }
+
+    #[test]
+    fn same_device_model_matches_identical_rtx3090_peers() {
+        let (topology, _) = multi_rtx3090_topology(4);
+        let cudas: Vec<&seismic::Executor> = topology
+            .executors()
+            .iter()
+            .filter(|ex| ex.backend() == seismic::BackendName::Cuda)
+            .collect();
+        assert_eq!(cudas.len(), 4);
+        for peer in &cudas[1..] {
+            assert!(
+                crate::planning::same_device_model(cudas[0], peer),
+                "identical RTX 3090 peers must share measured device capabilities"
+            );
+        }
+        let cpu = topology
+            .executors()
+            .iter()
+            .find(|ex| ex.backend() == seismic::BackendName::Cpu)
+            .expect("host CPU executor");
+        assert!(
+            !crate::planning::same_device_model(cudas[0], cpu),
+            "different backends must not share measured device capabilities"
+        );
+    }
+
+    fn fixture_status(topology: &DeviceTopology) -> Status {
+        let at_once = std::time::Duration::ZERO;
+        let at = std::time::Instant::now();
+        let host = seismic::HostSample {
+            at,
+            page_bytes: 4096,
+            total: topology.host_ram().capacity().value,
+            supply: seismic::Supply {
+                free_beyond_target: 0,
+                clean_cache: 0,
+                cold_reclaimable: 0,
+            },
+            reclaim_band: 0,
+            counted: seismic::Counted { at, lag: at_once },
+            cold: seismic::ColdPages::default(),
+            evicted_anon: 0,
+            own_reclaimed: Some(seismic::OwnReclaimed::NONE),
+            wired: None,
+            harm: Some(seismic::Harm { machine: 0, own: 0 }),
+            pressure: Some(seismic::PressureLevel::Normal),
+            lag: seismic::Lag {
+                release: at_once,
+                growth: at_once,
+            },
+        };
+        Status {
+            sample: seismic::Sample {
+                taken: std::time::SystemTime::now(),
+                host,
+                volumes: Vec::new(),
+                executors: topology.executors().iter().map(|e| e.id()).collect(),
+                grants: Vec::new(),
+            },
+            runtime: Default::default(),
+        }
+    }
+
+    fn store_cuda_graph_cost(
+        topology: &DeviceTopology,
+        executor: &seismic::Executor,
+        cache: &Path,
+        graph: u64,
+        launch: u64,
+        granule: u64,
+    ) {
+        use seismic::measure::{Record, RecordStore, Timing};
+        let identity = topology.executor_identity(executor.id()).unwrap();
+        let records = KernelCache::measurement_records(cache);
+        for (term, value) in [("graph", graph), ("launch", launch), ("granule", granule)] {
+            let key = seismic::PointKey {
+                subject: seismic::PointSubject::executor(&identity),
+                kernels: Vec::new(),
+                configuration: std::collections::BTreeMap::from([("graph_memory".into(), 1)]),
+                point: std::collections::BTreeMap::from([(term.into(), 1)]),
+            };
+            RecordStore::store(
+                &records,
+                &key,
+                &Record::Measured(Timing {
+                    median: value as f64,
+                    interval: None,
+                    samples: 1,
+                }),
+            )
+            .unwrap();
+        }
+    }
+
+    fn two_gpu_structure(heterogeneous: bool) -> (Arc<AssessmentStructure>, seismic::Executor, seismic::Executor) {
+        let mut fixture = seismic::fixtures::rtx3090_host();
+        let gpu0_report = seismic::fixtures::rtx3090_cuda([0x10; 16]);
+        let mut gpu1_report = seismic::fixtures::rtx3090_cuda([0x20; 16]);
+        if heterogeneous {
+            gpu1_report.name = "NVIDIA GeForce RTX 4090".into();
+        }
+        fixture.cuda.push(gpu0_report);
+        fixture.cuda.push(gpu1_report);
+        let topology = Arc::new(seismic::fixtures::topology(&fixture));
+        let status = fixture_status(&topology);
+        let cuda_execs: Vec<seismic::Executor> = topology
+            .executors()
+            .iter()
+            .filter(|e| e.backend() == seismic::BackendName::Cuda)
+            .cloned()
+            .collect();
+        assert_eq!(cuda_execs.len(), 2);
+        let release = ReleaseRate::of_machine(None);
+        let sel0 = platform::selected(
+            &topology,
+            &status,
+            &release,
+            cuda_execs[0].clone(),
+            GraphPricing::Bound(seismic::unmeasured_graph_cost(seismic::BackendName::Cuda)),
+        );
+        let sel1 = platform::selected(
+            &topology,
+            &status,
+            &release,
+            cuda_execs[1].clone(),
+            GraphPricing::Bound(seismic::unmeasured_graph_cost(seismic::BackendName::Cuda)),
+        );
+        let selectors = vec![sel0.info.selector(), sel1.info.selector()];
+        let structure = Arc::new(AssessmentStructure {
+            topology,
+            status,
+            device: DeviceRequest::Selector(sel0.info.selector()),
+            device_selection: crate::options::DeviceSelection::Mesh(selectors),
+            selected: sel0.clone(),
+            devices: vec![sel0, sel1],
+            release,
+            policy: ModelPolicy::default(),
+            service: crate::options::standard_service_limits(),
+            served_context: None,
+        });
+        (structure, cuda_execs[0].clone(), cuda_execs[1].clone())
+    }
+
+    #[test]
+    fn homogeneous_peer_shares_standing_measurements_and_graph_pricing() {
+        let cache = tempfile::tempdir().unwrap();
+        let (structure, gpu0, gpu1) = two_gpu_structure(false);
+        assert!(crate::planning::same_device_model(&gpu0, &gpu1));
+
+        // Store standing costs + graph memory ONLY for GPU 0.
+        crate::execution::store_fixed_costs(&structure.topology, &gpu0, cache.path());
+        store_cuda_graph_cost(&structure.topology, &gpu0, cache.path(), 92_663, 8_102, 2 << 20);
+
+        // GPU 1 resolves GPU 0's graph pricing and standing measurements via peer sharing.
+        let gpu1_graph =
+            platform::graph_pricing(&structure.topology, &gpu1, Some(cache.path())).unwrap();
+        assert_eq!(
+            gpu1_graph,
+            GraphPricing::Measured(seismic::GraphCost::Pooled {
+                graph: 92_663,
+                launch: 8_102,
+                granule: 2 << 20,
+            })
+        );
+        let gpu1_meas =
+            stored_measurements(&structure.topology, &gpu1, cache.path(), cache.path());
+        assert!(
+            matches!(gpu1_meas, Measurements::Measured { .. }),
+            "homogeneous peer GPU 1 must resolve GPU 0 standing measurements, never Pending"
+        );
+        // Runtime `load_measures` uses the same single-owner peer lookup.
+        let records = KernelCache::measurement_records(cache.path());
+        let (source, walked) =
+            stored_executor_costs_or_peer(&structure.topology, &gpu1, &records);
+        assert_eq!(source.id(), gpu0.id());
+        assert!(
+            matches!(priced_costs(walked), Priced::Measured(_)),
+            "load_measures peer lookup on GPU 1 must resolve Measured costs from GPU 0"
+        );
+
+        // AssessmentStructure::stored refreshes graph_cost on BOTH devices and does not
+        // falsely mark GPU 1 as needing a separate baseline measurement job.
+        let setup = structure.stored(cache.path(), cache.path());
+        assert_eq!(setup.structure.devices[0].graph_cost, gpu1_graph);
+        assert_eq!(setup.structure.devices[1].graph_cost, gpu1_graph);
+        assert!(matches!(setup.measurements, Measurements::Measured { .. }));
+        assert_eq!(
+            setup
+                .structure
+                .next_measurement_device(cache.path(), cache.path())
+                .info
+                .id(),
+            gpu0.id()
+        );
+    }
+
+    #[test]
+    fn estimate_weight_bytes_per_elem_uses_resident_moe_weights_for_q2_iq3() {
+        let def = magnitude_executor::fixtures::qwen4exp_fixture_definition();
+        let geom_1 = crate::planning::model_geometry_from_definition(&def, 1.0);
+        let elems = geom_1.resident_weight_bytes();
+        assert!(elems > 0);
+        for target_bpe in [0.25, 0.34, 0.43, 0.5625] {
+            let total_bytes = (elems as f64 * target_bpe).round() as u64;
+            let got = estimate_weight_bytes_per_elem(&def, total_bytes);
+            assert!(
+                (got - target_bpe).abs() < 0.01,
+                "expected bpe ~{target_bpe}, got {got} (resident elems={elems})"
+            );
+        }
+    }
+
+    #[test]
+    fn heterogeneous_secondary_gpu_remains_pending_and_is_selected_for_measurement() {
+        let cache = tempfile::tempdir().unwrap();
+        let (structure, gpu0, gpu1) = two_gpu_structure(true);
+        assert!(!crate::planning::same_device_model(&gpu0, &gpu1));
+
+        // Store standing costs + graph memory ONLY for GPU 0 (RTX 3090).
+        crate::execution::store_fixed_costs(&structure.topology, &gpu0, cache.path());
+        store_cuda_graph_cost(&structure.topology, &gpu0, cache.path(), 92_663, 8_102, 2 << 20);
+
+        // GPU 1 (RTX 4090) must NOT inherit RTX 3090 measurements.
+        let gpu1_meas =
+            stored_measurements(&structure.topology, &gpu1, cache.path(), cache.path());
+        assert!(
+            matches!(gpu1_meas, Measurements::Pending(_)),
+            "heterogeneous secondary GPU 1 must remain Pending until measured"
+        );
+
+        // AssessmentStructure::stored stays refining (`pending: true`) so ServiceMachine
+        // keeps running and schedules GPU 1 next!
+        let setup = structure.stored(cache.path(), cache.path());
+        assert!(
+            matches!(setup.measurements, Measurements::Measured { pending: true, .. }),
+            "heterogeneous setup must stay refining while secondary GPU 1 is Pending"
+        );
+        assert_eq!(
+            setup
+                .structure
+                .next_measurement_device(cache.path(), cache.path())
+                .info
+                .id(),
+            gpu1.id(),
+            "next_measurement_device must prioritize unmeasured heterogeneous GPU 1"
+        );
+
+        // Once GPU 1's standing costs are stored too, GPU 1 resolves Measured cleanly.
+        crate::execution::store_fixed_costs(&structure.topology, &gpu1, cache.path());
+        store_cuda_graph_cost(&structure.topology, &gpu1, cache.path(), 80_000, 7_500, 2 << 20);
+        let gpu1_after =
+            stored_measurements(&structure.topology, &gpu1, cache.path(), cache.path());
+        assert!(matches!(gpu1_after, Measurements::Measured { .. }));
+        let setup_after = structure.stored(cache.path(), cache.path());
+        assert_eq!(
+            setup_after.structure.devices[1].graph_cost,
+            GraphPricing::Measured(seismic::GraphCost::Pooled {
+                graph: 80_000,
+                launch: 7_500,
+                granule: 2 << 20,
+            })
+        );
+    }
+
+    #[test]
+    fn post_norm_forms_are_mesh_eligible_and_unsupported_features_disable_mesh_pooling() {
+        use magnitude_family_contracts::{OutputForm, RmsNorm, WeightDescriptor};
+
+        let cache = tempfile::tempdir().unwrap();
+        let (structure, gpu0, _gpu1) = two_gpu_structure(false);
+        crate::execution::store_fixed_costs(&structure.topology, &gpu0, cache.path());
+        let setup = structure.stored(cache.path(), cache.path());
+
+        let base_def = magnitude_executor::fixtures::tiny_definition();
+        let hidden = base_def.decoder.hidden;
+        let norm = RmsNorm {
+            weight: WeightDescriptor::stored("blk.0.post_attn_norm.weight", vec![hidden]),
+            epsilon: 1e-6,
+        };
+        let supported_cases: [(&str, OutputForm); 3] = [
+            ("PostNorm", OutputForm::PostNorm(norm.clone())),
+            (
+                "ScaledPostNorm",
+                OutputForm::ScaledPostNorm {
+                    norm: norm.clone(),
+                    layer_scale: WeightDescriptor::stored("blk.0.layer_scale.weight", vec![1]),
+                },
+            ),
+            (
+                "GatedPostNorm",
+                OutputForm::GatedPostNorm {
+                    norm,
+                    residual_scale: WeightDescriptor::stored(
+                        "blk.0.residual_scale.weight",
+                        vec![hidden],
+                    ),
+                },
+            ),
+        ];
+
+        for (label, output_form) in supported_cases {
+            let mut def = base_def.clone();
+            def.decoder.blocks[0].sublayers[0].output = output_form;
+            assert_eq!(
+                crate::planning::sharded_mesh_unsupported_output_form(&def),
+                None,
+                "{label} must now be eligible for ShardedMeshExecutor multi-GPU pooling"
+            );
+        }
+
+        // Qwen4Exp (LowRankGated HyperConnections + GatedDelta) is now eligible.
+        let qwen4_def = magnitude_executor::fixtures::qwen4exp_fixture_definition();
+        assert_eq!(
+            crate::planning::sharded_mesh_unsupported_output_form(&qwen4_def),
+            None
+        );
+
+        // Genuinely unsupported feature (`ShortConv`) MUST still disable mesh
+        // pooling and report an honest single-GPU fallback summary.
+        let mut def = base_def.clone();
+        def.decoder.blocks[0].sublayers[0].op = magnitude_family_contracts::Operator::ShortConv(
+            Box::new(magnitude_family_contracts::ShortConv {
+                channels: hidden,
+                width: 3,
+                input_gate: WeightDescriptor::stored("blk.0.shortconv.in_b", vec![hidden, hidden]),
+                output_gate: WeightDescriptor::stored("blk.0.shortconv.in_c", vec![hidden, hidden]),
+                value: WeightDescriptor::stored("blk.0.shortconv.in_x", vec![hidden, hidden]),
+                convolution: WeightDescriptor::stored("blk.0.shortconv.conv", vec![hidden, 3]),
+                output: WeightDescriptor::stored("blk.0.shortconv.out", vec![hidden, hidden]),
+            }),
+        );
+        let label = "ShortConv";
+        assert_eq!(
+            crate::planning::sharded_mesh_unsupported_output_form(&def),
+            Some(label)
+        );
+        let pkg = magnitude_executor::fixtures::streamed_experts_manifest(&def);
+        let policy = ModelPolicy::default().resolve(&def).unwrap();
+        let manifest = ExecutionManifest::new(
+            pkg,
+            def.clone(),
+            policy,
+            crate::options::standard_service_limits(),
+            ExecutionPath::Native,
+            DeviceRequest::Selector(gpu0.selector()),
+            Some(cache.path().to_owned()),
+            Some(cache.path().to_owned()),
+            ReleaseRate::of_machine(None),
+        )
+        .unwrap();
+        let resident =
+            crate::planning::plan_resident(&manifest, &setup.structure.selected).unwrap();
+        let forms = resident
+            .floor_forms(&def, manifest.model.weight_bound, |draft| {
+                StructuralCharge::of(&def, draft)
+                    .map(|charge| (charge, ()))
+                    .map_err(|error| {
+                        magnitude_executor::PlanError::ResourcePlanning(format!("{error:?}"))
+                    })
+            })
+            .unwrap();
+        let prepared =
+            magnitude_executor::assessment::prepare_execution_assessment(def, forms).unwrap();
+
+        assert!(
+            assess_mesh_pooled_fit(
+                &prepared,
+                &[2048],
+                &setup.structure,
+                &setup.measurements,
+                &[0],
+                1,
+                true,
+                None,
+            )
+            .is_none(),
+            "{label} must never claim multi-GPU pooled fit"
+        );
+
+        let fit = ExecutionFit {
+            fit_context_tokens: 2048,
+            domains: Vec::new(),
+            breakdown: magnitude_executor::assessment::MemoryBreakdown {
+                weights_bytes: 16 << 20,
+                context_bytes: 4 << 20,
+                overhead_bytes: 4 << 20,
+            },
+            placement: magnitude_executor::assessment::ModelPlacement {
+                device_bytes: 16 << 20,
+                host_bytes: 0,
+                disk_bytes: 0,
+                lookup_disk_bytes: 0,
+            },
+            bank: None,
+        };
+        let (summary, speedup) = evaluate_mesh_summary_for_fit(
+            &prepared,
+            &fit,
+            &setup.structure,
+            &setup.measurements,
+        );
+        let summary = summary.expect("single-GPU mesh summary must be produced");
+        assert_eq!(summary.gpu_count, 1, "{label} must summarize as 1 GPU");
+        assert!(summary.split_percents.is_empty(), "{label} must have empty split_percents");
+        assert!(summary.gpu_split_bytes.is_empty(), "{label} must have empty gpu_split_bytes");
+        assert!(speedup.is_none(), "{label} must not claim multi-GPU speedup");
+        let reason = summary.single_gpu_reason.as_deref().unwrap_or("");
+        assert!(
+            reason.contains(label),
+            "{label} fallback reason must name unsupported feature, got: {reason:?}"
+        );
+    }
+
+    #[test]
+    fn ergo_gated_post_norm_streamed_moe_admits_pooled_multi_gpu_when_single_gpu_fails() {
+        use magnitude_family_contracts::{
+            ActivationDType, ActivationFunction, Attention, AttentionGate, AttentionSinks, Block,
+            Decoder, DenseFfn, EmbeddingScale, EntryForm, ExitForm, ExitNorm, ExpertSelection,
+            FamilyId, FeedForwardUp, HeadNorm, HistoryRows, HistorySource, InputNorm,
+            InputSemantics, MediaRowAttention, ModelDefinition, Operator, OutputForm,
+            OutputProjection, ProjectedRows, QueryKeys, QueryProjection, ResidualForm, RmsNorm,
+            Rotary, RouteNormalization, RoutedFfn, RoutedInputBasis, Router, RouterInput,
+            RowProducer, RowRounding, ScoreFunction, SharedExpert, SharedExpertGate, Sublayer,
+            TokenDomain, ValueNorm, ValueSource, WeightDescriptor,
+        };
+
+        // 1. 4x 24 GB CUDA GPUs (96 GB total VRAM) + 256 GB host RAM: non-banked weights
+        //    (~29.5 GB) exceed 1 GPU VRAM, and routed experts (~135 GB) exceed 4-GPU VRAM.
+        let mut fixture = seismic::fixtures::linux_host(256u64 << 30);
+        for i in 0u8..4 {
+            let gpu = seismic::fixtures::rtx3090_cuda([0x30 + i; 16]);
+            fixture.cuda.push(gpu);
+        }
+        let topology = Arc::new(seismic::fixtures::topology(&fixture));
+        let mut status = fixture_status(&topology);
+        status.sample.host.supply.free_beyond_target = 220i64 << 30;
+
+        let cuda_execs: Vec<seismic::Executor> = topology
+            .executors()
+            .iter()
+            .filter(|e| e.backend() == seismic::BackendName::Cuda)
+            .cloned()
+            .collect();
+        assert_eq!(cuda_execs.len(), 4);
+        let release = ReleaseRate::of_machine(None);
+        let selected_devices: Vec<_> = cuda_execs
+            .iter()
+            .map(|ex| {
+                platform::selected(
+                    &topology,
+                    &status,
+                    &release,
+                    ex.clone(),
+                    GraphPricing::Bound(seismic::unmeasured_graph_cost(seismic::BackendName::Cuda)),
+                )
+            })
+            .collect();
+        let selectors: Vec<_> = selected_devices
+            .iter()
+            .map(|d| d.info.selector())
+            .collect();
+        let structure = Arc::new(AssessmentStructure {
+            topology,
+            status,
+            device: DeviceRequest::Selector(selected_devices[0].info.selector()),
+            device_selection: crate::options::DeviceSelection::Mesh(selectors),
+            selected: selected_devices[0].clone(),
+            devices: selected_devices,
+            release,
+            policy: ModelPolicy::default(),
+            service: crate::options::standard_service_limits(),
+            served_context: None,
+        });
+
+        let cache = tempfile::tempdir().unwrap();
+        crate::execution::store_fixed_costs(&structure.topology, &cuda_execs[0], cache.path());
+        store_cuda_graph_cost(
+            &structure.topology,
+            &cuda_execs[0],
+            cache.path(),
+            92_663,
+            8_102,
+            2 << 20,
+        );
+        let setup = structure.stored(cache.path(), cache.path());
+
+        // 2. Construct an Ergo-architecture ModelDefinition (D=8192, L=64: 1 dense + 63 MoE,
+        //    GatedPostNorm, Rht256, expert_output_norm, shared.output_norm, Plain ReluSquared)
+        //    where non-banked weights (~29.5 GB) exceed 1x 20 GB GPU and routed experts (~135 GB)
+        //    exceed 4x 20 GB = 80 GB VRAM, so ONLY pooled multi-GPU streamed MoE fits.
+        let hidden = 8192u64;
+        let heads = 64u64;
+        let kv_heads = 8u64;
+        let head_dim = 128u64;
+        let vocab = 131_072u64;
+        let dense_inter = 32_768u64;
+        let experts = 32u64;
+        let selected_experts = 8u64;
+        let exp_inter = 2048u64;
+        let shared_inter = 2048u64;
+        let layers = 64u64;
+        let rms = |name: String, shape: Vec<u64>| RmsNorm {
+            weight: WeightDescriptor::stored(name, shape),
+            epsilon: 1e-6,
+        };
+
+        let mut blocks = Vec::with_capacity(layers as usize);
+        for l in 0..layers {
+            let p = format!("blk.{l}.");
+            let attn = Operator::Attention(Box::new(Attention {
+                heads,
+                kv_heads,
+                width: head_dim,
+                query: QueryProjection::Full(WeightDescriptor::stored(
+                    format!("{p}attn_q.weight"),
+                    vec![heads * head_dim, hidden],
+                )),
+                query_keys: QueryKeys::Direct,
+                gate: AttentionGate::None,
+                query_norm: HeadNorm::Rms(rms(format!("{p}attn_q_norm.weight"), vec![head_dim])),
+                history: vec![HistorySource::visible(HistoryRows::Own(
+                    RowProducer::Projected(ProjectedRows {
+                        key: WeightDescriptor::stored(
+                            format!("{p}attn_k.weight"),
+                            vec![kv_heads * head_dim, hidden],
+                        ),
+                        value: ValueSource::Projected(WeightDescriptor::stored(
+                            format!("{p}attn_v.weight"),
+                            vec![kv_heads * head_dim, hidden],
+                        )),
+                        key_conv: None,
+                        value_conv: None,
+                        key_norm: HeadNorm::Rms(rms(
+                            format!("{p}attn_k_norm.weight"),
+                            vec![head_dim],
+                        )),
+                        value_norm: ValueNorm::None,
+                        domain: if l % 4 == 3 {
+                            TokenDomain::Token
+                        } else {
+                            TokenDomain::Window { tokens: 1024 }
+                        },
+                        rounding: RowRounding::None,
+                    }),
+                ))],
+                rotary: Rotary::None,
+                relative_bias: None,
+                log_scale: None,
+                scale: 1.0 / (head_dim as f64).sqrt(),
+                media_rows: MediaRowAttention::Causal,
+                sinks: AttentionSinks::None,
+                output: OutputProjection::Full(WeightDescriptor::stored(
+                    format!("{p}attn_output.weight"),
+                    vec![hidden, heads * head_dim],
+                )),
+            }));
+            let ffn = if l == 0 {
+                Operator::DenseFfn(Box::new(DenseFfn {
+                    intermediate: dense_inter,
+                    up: FeedForwardUp::Plain {
+                        activation: ActivationFunction::ReluSquared,
+                        up: WeightDescriptor::stored(
+                            format!("{p}ffn_up.weight"),
+                            vec![dense_inter, hidden],
+                        ),
+                    },
+                    down: WeightDescriptor::stored(
+                        format!("{p}ffn_down.weight"),
+                        vec![hidden, dense_inter],
+                    ),
+                }))
+            } else {
+                Operator::RoutedFfn(Box::new(RoutedFfn {
+                    experts,
+                    selected: selected_experts,
+                    intermediate: exp_inter,
+                    router: Router {
+                        weight: WeightDescriptor::stored(
+                            format!("{p}ffn_gate_inp.weight"),
+                            vec![experts, hidden],
+                        ),
+                        input: RouterInput::Operator,
+                        score: ScoreFunction::Sigmoid,
+                        selection: ExpertSelection::TopK {
+                            bias: Some(WeightDescriptor::stored(
+                                format!("{p}exp_probs_b.bias"),
+                                vec![experts],
+                            )),
+                        },
+                        media_bias: None,
+                        normalization: RouteNormalization::SumPlusEpsilon(1e-20),
+                        scale: 1.0,
+                    },
+                    expert_up: FeedForwardUp::Plain {
+                        activation: ActivationFunction::ReluSquared,
+                        up: WeightDescriptor::stored(
+                            format!("{p}ffn_up_exps.rht256.weight"),
+                            vec![experts, exp_inter, hidden],
+                        ),
+                    },
+                    expert_down: WeightDescriptor::stored(
+                        format!("{p}ffn_down_exps.rht256.weight"),
+                        vec![experts, hidden, exp_inter],
+                    ),
+                    expert_scale: None,
+                    expert_output_norm: Some(rms(
+                        format!("{p}ffn_exp_out_norm.weight"),
+                        vec![experts, hidden],
+                    )),
+                    input_basis: Some(RoutedInputBasis::Rht256 {
+                        seed: 42,
+                        layer: l as u32,
+                    }),
+                    latent: None,
+                    shared: Some(SharedExpert {
+                        intermediate: shared_inter,
+                        up: FeedForwardUp::Plain {
+                            activation: ActivationFunction::ReluSquared,
+                            up: WeightDescriptor::stored(
+                                format!("{p}ffn_up_shexp.weight"),
+                                vec![shared_inter, hidden],
+                            ),
+                        },
+                        down: WeightDescriptor::stored(
+                            format!("{p}ffn_down_shexp.weight"),
+                            vec![hidden, shared_inter],
+                        ),
+                        gate: SharedExpertGate::None,
+                        output_norm: Some(rms(
+                            format!("{p}ffn_shexp_out_norm.weight"),
+                            vec![hidden],
+                        )),
+                    }),
+                }))
+            };
+            blocks.push(Block {
+                sublayers: vec![
+                    Sublayer {
+                        input: InputNorm::Rms(rms(format!("{p}attn_norm.weight"), vec![hidden])),
+                        op: attn,
+                        post_conv: None,
+                        output: OutputForm::GatedPostNorm {
+                            norm: rms(format!("{p}post_attention_norm.weight"), vec![hidden]),
+                            residual_scale: WeightDescriptor::stored(
+                                format!("{p}post_attention_res_scale.weight"),
+                                vec![hidden],
+                            ),
+                        },
+                    },
+                    Sublayer {
+                        input: InputNorm::Rms(rms(format!("{p}ffn_norm.weight"), vec![hidden])),
+                        op: ffn,
+                        post_conv: None,
+                        output: OutputForm::GatedPostNorm {
+                            norm: rms(format!("{p}post_ffw_norm.weight"), vec![hidden]),
+                            residual_scale: WeightDescriptor::stored(
+                                format!("{p}post_ffw_res_scale.weight"),
+                                vec![hidden],
+                            ),
+                        },
+                    },
+                ],
+                transition: None,
+            });
+        }
+
+        let def = ModelDefinition {
+            family: FamilyId("ergo".into()),
+            artifact_identity: magnitude_executor::fixtures::tiny_definition().artifact_identity,
+            inputs: InputSemantics { coordinate_axes: 1 },
+            decoder: Decoder {
+                activation_dtype: ActivationDType::BF16,
+                hidden,
+                vocabulary: vocab,
+                context_limit: 32_768,
+                residual: ResidualForm::Single,
+                entry: EntryForm {
+                    embedding: WeightDescriptor::stored(
+                        "token_embd.weight",
+                        vec![vocab, hidden],
+                    ),
+                    scale: EmbeddingScale::Unit,
+                    norm: None,
+                    per_layer: None,
+                },
+                blocks,
+                exit: ExitForm {
+                    norm: ExitNorm::Rms(rms("output_norm.weight".into(), vec![hidden])),
+                    output: WeightDescriptor::stored("output.weight", vec![vocab, hidden]),
+                    softcap: None,
+                    unpadded_vocabulary: None,
+                },
+            },
+            head: None,
+            vision: None,
+            draft: None,
+        };
+        assert_eq!(
+            crate::planning::sharded_mesh_unsupported_output_form(&def),
+            None,
+            "Ergo GatedPostNorm + Rht256 must be mesh-eligible"
+        );
+
+        let pkg = magnitude_executor::fixtures::tiny_manifest(&def);
+        let policy = ModelPolicy::default().resolve(&def).unwrap();
+        let manifest = ExecutionManifest::new(
+            pkg,
+            def.clone(),
+            policy,
+            crate::options::standard_service_limits(),
+            ExecutionPath::Native,
+            DeviceRequest::Selector(cuda_execs[0].selector()),
+            Some(cache.path().to_owned()),
+            Some(cache.path().to_owned()),
+            ReleaseRate::of_machine(None),
+        )
+        .unwrap();
+        let resident =
+            crate::planning::plan_resident(&manifest, &setup.structure.selected).unwrap();
+        let forms = resident
+            .floor_forms(&def, manifest.model.weight_bound, |draft| {
+                StructuralCharge::of(&def, draft)
+                    .map(|charge| (charge, ()))
+                    .map_err(|error| {
+                        magnitude_executor::PlanError::ResourcePlanning(format!("{error:?}"))
+                    })
+            })
+            .unwrap();
+        let prepared =
+            magnitude_executor::assessment::prepare_execution_assessment(def, forms).unwrap();
+        assert!(
+            prepared.primary().draft.load().expert_bank().is_some(),
+            "Ergo routed experts (~135 GB) must plan with an ExpertBank on 19.5 GB GPU"
+        );
+
+        // Resident-only multi-GPU pooling cannot fit ~165 GB in 4x 20 GB = 80 GB VRAM.
+        assert!(
+            assess_mesh_pooled_fit(
+                &prepared,
+                &[32_768],
+                &setup.structure,
+                &setup.measurements,
+                &[0],
+                1,
+                false,
+                None,
+            )
+            .is_none(),
+            "100% resident multi-GPU must NOT falsely fit 165 GB into 80 GB VRAM"
+        );
+
+        // Streamed multi-GPU pooling MUST admit across >= 2 GPUs + HostTier RAM!
+        let (fit, residency, summary) = assess_mesh_pooled_fit(
+            &prepared,
+            &[32_768],
+            &setup.structure,
+            &setup.measurements,
+            &[0],
+            1,
+            true,
+            None,
+        )
+        .expect("Ergo GatedPostNorm streamed MoE must admit pooled multi-GPU on 4x RTX A4500 + 256 GB RAM");
+
+        assert!(
+            matches!(residency, ModelResidency::Streamed { .. }),
+            "expected Streamed residency, got {residency:?}"
+        );
+        assert!(
+            summary.gpu_count >= 2 && summary.gpu_count <= 4,
+            "expected 2..=4 active GPUs, got {}",
+            summary.gpu_count
+        );
+        assert_eq!(fit.fit_context_tokens, 32_768);
+        assert_eq!(
+            fit.domains.len(),
+            summary.gpu_count + 1,
+            "expected N GPU domains + 1 Host RAM domain"
+        );
+        for d in &fit.domains {
+            assert!(
+                d.required_bytes <= d.capacity_bytes,
+                "domain {:?} exceeded capacity ({} > {})",
+                d.domain,
+                d.required_bytes,
+                d.capacity_bytes
+            );
+        }
+        assert!(fit.placement.device_bytes > 0);
+        assert!(fit.placement.host_bytes > 0);
+        let bank_plan = fit.bank.expect("streamed pooled fit must populate ExpertBankPlan");
+        assert!(bank_plan.host_slots > 0, "expected host_slots > 0 on 256 GB RAM machine");
+        match residency {
+            ModelResidency::Streamed { shares, .. } => {
+                assert!(
+                    matches!(
+                        shares.cold(),
+                        magnitude_executor::assessment::ColdSource::HostTier { slots, cache_bytes }
+                        if *slots > 0 && *cache_bytes > 0
+                    ),
+                    "expected HostTier cold source on 256 GB RAM machine, got {:?}",
+                    shares.cold()
+                );
+            }
+            other => panic!("expected ModelResidency::Streamed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn heterogeneous_multi_gpu_assessment_resolves_measured_secondary_gpu_costs() {
+        let cache = tempfile::tempdir().unwrap();
+        let (structure, gpu0, gpu1) = two_gpu_structure(true);
+        assert!(!crate::planning::same_device_model(&gpu0, &gpu1));
+
+        // Store distinct measured costs for BOTH heterogeneous GPUs in the kernel cache.
+        crate::execution::store_fixed_costs(&structure.topology, &gpu0, cache.path());
+        crate::execution::store_fixed_costs(&structure.topology, &gpu1, cache.path());
+
+        let setup = structure.stored(cache.path(), cache.path());
+        let (budget, per_rank_costs, links, _) =
+            mesh_placement_context(&setup.structure, &setup.measurements)
+                .expect("mesh placement context");
+        assert_eq!(per_rank_costs.len(), 2);
+        assert!(per_rank_costs[0].is_some(), "rank 0 must resolve measured costs");
+        assert!(
+            per_rank_costs[1].is_some(),
+            "heterogeneous secondary GPU 1 must resolve measured costs from stored records"
+        );
+
+        let cost_refs: Vec<Option<&ExecutorCosts>> =
+            per_rank_costs.iter().map(|c| c.as_deref()).collect();
+        let def = magnitude_executor::fixtures::tiny_definition();
+        let geom = crate::planning::model_geometry_from_definition(&def, 0.5625);
+        let input = crate::planning::build_placement_input(crate::planning::PlacementInputParams {
+            selected: &setup.structure.devices,
+            budget: &budget,
+            per_rank_overhead: &[128 << 20, 128 << 20],
+            per_rank_costs: &cost_refs,
+            group_links: links,
+            model: geom,
+            target_kv_budget_bytes: 256 << 20,
+            prefill_tokens: setup.structure.service.prefill_tokens() as u64,
+            min_streamed_bank_bytes: None,
+        });
+        assert_eq!(input.devices.len(), 2);
+        assert!(input.devices[0].is_measured());
+        assert!(
+            input.devices[1].is_measured(),
+            "heterogeneous rank 1 DeviceCapability must be RateSource::Measured"
+        );
+        assert_eq!(
+            input.devices[0].vram_available_bytes,
+            budget.devices[0].available - (128 << 20)
+        );
+        assert_eq!(
+            input.devices[1].vram_available_bytes,
+            budget.devices[1].available - (128 << 20)
+        );
     }
 }

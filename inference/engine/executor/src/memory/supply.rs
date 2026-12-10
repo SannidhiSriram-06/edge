@@ -109,6 +109,67 @@ mod m5_supply_derivation_tests {
         assert_eq!(exogenous_relief_tolerance(unit, 8 << 20), unit);
         assert_eq!(calm_probe_bytes(unit, 8 << 20), unit);
     }
+
+    #[test]
+    fn wddm_local_cache_reserve_is_monotone_continuous_and_bounded() {
+        const MIB: u64 = 1 << 20;
+        const GIB: u64 = 1 << 30;
+        // 8 GiB WDDM laptop GPU (~6-7.2 GiB DXGI budget): 512 MiB floor.
+        assert_eq!(wddm_local_cache_reserve(6 * GIB), 512 * MIB);
+        assert_eq!(wddm_local_cache_reserve(7_200 * MIB), 512 * MIB);
+        assert_eq!(wddm_local_cache_reserve(8 * GIB), 512 * MIB);
+        // 16 GiB WDDM desktop GPU (14.72 GB ≈ 14_038 MiB DXGI budget): linear budget / 16 (~877 MiB).
+        let dxgi_16g = 14_720_000_000u64;
+        assert_eq!(wddm_local_cache_reserve(dxgi_16g), dxgi_16g / 16);
+        assert!(wddm_local_cache_reserve(dxgi_16g) > 512 * MIB);
+        assert!(wddm_local_cache_reserve(dxgi_16g) < 1024 * MIB);
+        // 24-32 GiB desktop GPU: capped at 1024 MiB (1 GiB).
+        assert_eq!(wddm_local_cache_reserve(16 * GIB), 1024 * MIB);
+        assert_eq!(wddm_local_cache_reserve(24 * GIB), 1024 * MIB);
+        assert_eq!(wddm_local_cache_reserve(32 * GIB), 1024 * MIB);
+        // Synthetic tiny budget never underflows.
+        assert_eq!(wddm_local_cache_reserve(256 * MIB), 256 * MIB);
+
+        // Continuity & monotonicity across clamping boundaries (512 MiB, 8 GiB, 16 GiB).
+        let samples = [
+            0,
+            256 * MIB,
+            512 * MIB - 1,
+            512 * MIB,
+            512 * MIB + 1,
+            8 * GIB - 1,
+            8 * GIB,
+            8 * GIB + 1,
+            12 * GIB,
+            16 * GIB - 1,
+            16 * GIB,
+            16 * GIB + 1,
+            24 * GIB,
+        ];
+        for pair in samples.windows(2) {
+            let (lo, hi) = (pair[0], pair[1]);
+            let r_lo = wddm_local_cache_reserve(lo);
+            let r_hi = wddm_local_cache_reserve(hi);
+            assert!(r_lo <= r_hi, "reserve must be non-decreasing across {lo} -> {hi}");
+            assert!(
+                lo - r_lo <= hi - r_hi,
+                "safe occupancy must be non-decreasing across {lo} -> {hi}"
+            );
+        }
+
+        // Issue #413 regression: WddmLocal must NOT double-count `others` already
+        // deducted from DXGI.Budget (unlike TtmSpill).
+        let total_16g = 16 * GIB;
+        let others_wddm = 2_104_365_056u64;
+        let dxgi_budget = total_16g - others_wddm;
+        let wddm_safe = DiscreteCacheReservePolicy::WddmLocal.safe_occupancy(total_16g, others_wddm, dxgi_budget, 0);
+        let ttm_safe = DiscreteCacheReservePolicy::TtmSpill.safe_occupancy(total_16g, others_wddm, dxgi_budget, 0);
+        assert_eq!(wddm_safe, dxgi_budget - wddm_local_cache_reserve(dxgi_budget));
+        assert!(
+            wddm_safe >= ttm_safe + 2_000_000_000,
+            "WddmLocal ({wddm_safe}) must reclaim >= 2.0 GB vs double-counted TtmSpill ({ttm_safe}) on 16 GB WDDM GPU"
+        );
+    }
 }
 
 /// Minimum elapsed time across consecutive thrashing spans (>= 2 spans) before
@@ -123,188 +184,15 @@ const STANDING_CRITICAL_DWELL: Duration = Duration::from_millis(250);
 /// Maximum exponential-backoff shift (`2^4 = 16x`) across consecutive probe strikes.
 const CALM_PROBE_MAX_SHIFT: u32 = 4;
 
-/// Derived immediate-supply scarcity threshold in bytes:
-///
-/// `reclaim_band + unit + others_step`
-///
-/// - `reclaim_band`: the OS's own active reclaim band above the floor already
-///   subtracted from `Supply::free_beyond_target` (Linux `/proc/zoneinfo`
-///   `Σ(high - low)`, macOS `vm.vm_page_background_target - free_target`,
-///   Windows `0` since `windows_floor` is already subtracted). Never
-///   double-counts the floor already removed from `free_beyond_target`.
-/// - `unit`: the smallest block we can give back to the OS (one pool granule /
-///   expert slot).
-/// - `others_step`: the competing-process allocation step measured by the
-///   ledger (`guarantee`: others' attributed rise between judged readings).
-///
-/// When immediate non-swapping supply (`free_beyond_target + clean_cache`) is
-/// at or below this threshold, either one more block of ours or one more step
-/// of competing processes pushes the OS into its active reclaim band.
-pub(crate) fn scarcity_threshold(reclaim_band: u64, unit: u64, others_step: u64) -> u64 {
-    reclaim_band.saturating_add(unit).saturating_add(others_step)
-}
-
-/// Derive the discrete CUDA elastic-cache reserve from measured primary-context
-/// overhead: `free_before_ctx - free_after_ctx` when both pre-open (NVML/DXGI)
-/// and post-open (`cuMemGetInfo`) readings were observed, or the initial
-/// post-open driver footprint `capacity - free_after_ctx` when opened directly
-/// without a pre-open reading.
-///
-/// Leaves enough free VRAM for an external process to retain a CUDA primary
-/// context and trigger Magnitude's live shrink path instead of failing
-/// immediately with `CUDA_ERROR_OUT_OF_MEMORY` (F-050), without arbitrary
-/// capacity fractions or clamps.
-///
-/// Applied strictly to elastic bank cache sizing (`import_room`, `hold_room`,
-/// `target`), never to `budget()` / `room()` / resident model admission.
-pub(crate) fn cuda_primary_ctx_reserve(
-    free_before_ctx: Option<u64>,
-    free_after_ctx: u64,
-    capacity: u64,
-) -> u64 {
-    match free_before_ctx {
-        Some(before) => before.saturating_sub(free_after_ctx).min(capacity),
-        None => capacity.saturating_sub(free_after_ctx).min(capacity),
-    }
-}
-
-/// Elastic VRAM cache reserve for discrete devices whose memory manager needs
-/// projected-occupancy eviction / residency headroom (discrete Vulkan under
-/// AMDGPU/RADV TTM and Windows WDDM discrete CUDA under VidMm), evaluated at
-/// `projected_used` (live heap usage plus proposed elastic cache growth).
-///
-/// Below the 75% spill point (`projected_used <= 3 * capacity / 4`), reserves
-/// only the baseline `(capacity / 32).min(512 MiB)` (256 MiB at 8 GiB), so
-/// banks that fit comfortably below the spill point are never shrunk. Above
-/// the spill point, ramps smoothly at `2 * (projected_used - 3 * capacity / 4)`
-/// (capped at `2560 MiB`) so saturating elastic bank import leaves TTM / WDDM
-/// VidMm residency, page-table, and submission headroom before one-shot import
-/// or post-startup settle fills VRAM. Both the reserve and `capacity - reserve`
-/// are continuous and strictly monotone in `capacity`.
-///
-/// Applied strictly to elastic bank cache sizing (`import_room`, `hold_room`,
-/// `target`), never to `budget()` / `room()` / resident model admission.
-pub(crate) fn discrete_device_cache_reserve(capacity: u64, projected_used: u64) -> u64 {
-    const MIB: u64 = 1 << 20;
-    let base = (capacity / 32).min(512 * MIB);
-    let spill_point = (capacity / 4).saturating_mul(3);
-    let extra = projected_used
-        .min(capacity)
-        .saturating_sub(spill_point)
-        .saturating_mul(2)
-        .min(2560 * MIB);
-    base.saturating_add(extra).min(capacity)
-}
-
-/// Largest owned VRAM occupancy `u <= process_budget` satisfying
-/// `u + discrete_device_cache_reserve(capacity, external_used + u) <= process_budget`.
-///
-/// Accounts for `external_used` held by other processes on the same heap so
-/// total heap occupancy (`external_used + u`) never violates the TTM spill
-/// margin. Continuous and strictly monotone in `capacity` and `process_budget`.
-pub(crate) fn discrete_device_safe_occupancy(capacity: u64, external_used: u64, process_budget: u64) -> u64 {
-    const MIB: u64 = 1 << 20;
-    let base = (capacity / 32).min(512 * MIB);
-    let max_with_base = process_budget.saturating_sub(base);
-    let spill_point = (capacity / 4).saturating_mul(3);
-    if external_used.saturating_add(max_with_base) <= spill_point {
-        return max_with_base;
-    }
-    let rhs = u128::from(max_with_base)
-        .saturating_add(u128::from(spill_point) * 2)
-        .saturating_sub(u128::from(external_used) * 2);
-    let ramp = u64::try_from(rhs / 3).unwrap_or(u64::MAX);
-    let capped = max_with_base.saturating_sub(2560 * MIB);
-    ramp.max(capped).min(max_with_base)
-}
-
-/// Parse Linux `/proc/zoneinfo` `high` watermarks plus `/proc/sys/vm/min_free_kbytes`
-/// (or summed zone `min` watermarks when `min_free_kbytes` is absent) into the
-/// kernel compaction/reclaim reserve in bytes.
-///
-/// High-order GPU/DMA page allocations (`cuMemAlloc`, Vulkan `DEVICE_LOCAL`) on
-/// Linux UMA trigger direct reclaim and compaction stalls when free RAM drops
-/// below the kernel's `high` watermark + `min_free_kbytes` floor.
-pub(crate) fn parse_linux_uma_reserve(
-    zoneinfo: &str,
-    min_free_kbytes: Option<u64>,
-    page_bytes: u64,
-) -> Option<u64> {
-    if page_bytes == 0 {
-        return None;
-    }
-    let mut total_high_pages = 0u64;
-    let mut total_min_pages = 0u64;
-    let mut in_zone = false;
-    for line in zoneinfo.lines() {
-        if line.starts_with("Node ") {
-            in_zone = true;
-            continue;
-        }
-        if !in_zone {
-            continue;
-        }
-        let mut fields = line.split_whitespace();
-        match fields.next() {
-            Some("high") => {
-                if let Some(val) = fields.next().and_then(|v| v.parse::<u64>().ok()) {
-                    total_high_pages = total_high_pages.saturating_add(val);
-                }
-            }
-            Some("min") => {
-                if let Some(val) = fields.next().and_then(|v| v.parse::<u64>().ok()) {
-                    total_min_pages = total_min_pages.saturating_add(val);
-                }
-            }
-            _ => {}
-        }
-    }
-    if total_high_pages == 0 {
-        return None;
-    }
-    let high_bytes = total_high_pages.saturating_mul(page_bytes);
-    let min_bytes = match min_free_kbytes {
-        Some(kib) => kib.saturating_mul(1024),
-        None => total_min_pages.saturating_mul(page_bytes),
-    };
-    Some(high_bytes.saturating_add(min_bytes))
-}
-
-/// Elastic bank headroom reserved below `budget()` on unified GPU host stores
-/// without a wired ceiling (`HostGrant::Limit` / `HostGrant::Budget` on
-/// Linux/Windows UMA), derived directly from OS watermark state:
-/// - On Linux: `/proc/zoneinfo` summed `high` watermarks + `/proc/sys/vm/min_free_kbytes`.
-/// - Fallback (non-Linux or unavailable `/proc/zoneinfo`): `2 * reclaim_band`
-///   (`high - min = 2 * distance` in `mm/page_alloc.c`, `0` on Windows where
-///   `windows_floor` is already subtracted from `free_beyond_target`).
-///
-/// Applied via [`Reading::cache_reserve`] strictly to elastic bank sizing
-/// (`bank_budget`, `import_room`, `hold_room`, `grow_room`, `target`), never
-/// to `budget()` / `room()` / resident model admission.
-pub(crate) fn unified_gpu_bank_reserve(reclaim_band: u64, page_bytes: u64, total: u64) -> u64 {
-    #[cfg(target_os = "linux")]
-    {
-        // On Linux unwired unified GPU hosts (e.g. CUDA/Vulkan UMA), unswappable
-        // GPU-mapped allocations (`cuMemAlloc` / `DEVICE_LOCAL`) also carry kernel
-        // IOMMU/GPU page-table and driver overhead (~1.5% of mapped RAM, up to
-        // 2 GiB on 128 GB hosts) beyond `/proc/zoneinfo` `high + min` (~140-350 MB).
-        // Preserving `max(os_watermarks, min(total / 64, 2 GiB))` strictly on the
-        // Linux `/proc/zoneinfo` unwired-UMA path keeps the host clear of kernel
-        // OOM-kill during `bind_head` and `pass=P` prefill graph instantiation
-        // without altering the non-Linux / Windows fallback.
-        if let Ok(zoneinfo) = std::fs::read_to_string("/proc/zoneinfo") {
-            let min_free_kbytes = std::fs::read_to_string("/proc/sys/vm/min_free_kbytes")
-                .ok()
-                .and_then(|s| s.trim().parse::<u64>().ok());
-            if let Some(reserve) = parse_linux_uma_reserve(&zoneinfo, min_free_kbytes, page_bytes) {
-                let driver_overhead_floor = (total / 64).min(2u64 << 30);
-                return reserve.max(driver_overhead_floor).min(total);
-            }
-        }
-    }
-    let _ = page_bytes;
-    reclaim_band.saturating_mul(2).min(total)
-}
+pub use super::headroom::DiscreteCacheReservePolicy;
+#[cfg(any(target_os = "windows", test))]
+pub(crate) use super::headroom::windows_uma_bank_reserve;
+#[cfg(test)]
+pub(crate) use super::headroom::{discrete_device_safe_occupancy, parse_linux_uma_reserve};
+pub(crate) use super::headroom::{
+    discrete_cuda_elastic_headroom, discrete_device_cache_reserve, scarcity_threshold,
+    unified_gpu_bank_reserve, wddm_local_cache_reserve,
+};
 
 /// One store's figures at one sample: the ledger's one OS input
 /// ([`super::ledger::Ledger::read`]). Fields are private: `supply ≤ total`
@@ -312,6 +200,10 @@ pub(crate) fn unified_gpu_bank_reserve(reclaim_band: u64, page_bytes: u64, total
 #[derive(Clone, Copy, Debug)]
 pub struct Reading {
     total: u64,
+    /// OS-unmanaged device-dedicated bytes folded into `total` and
+    /// `supply.free_beyond_target` via [`Self::with_dedicated`] (e.g. Windows
+    /// DXGI BIOS carve-out on AMD/Intel APUs); `0` everywhere else.
+    dedicated: u64,
     supply: seismic::Supply,
     /// The OS's active reclaim band above the floor already subtracted from
     /// `supply.free_beyond_target` (`0` on non-host device stores).
@@ -321,10 +213,9 @@ pub struct Reading {
     /// `0` on host stores. Never subtracted from `budget()` or resident
     /// admission `room()`.
     cache_reserve: u64,
-    /// When true (discrete Vulkan), elastic bank growth evaluates
-    /// `discrete_device_cache_reserve(total, projected_used)` including
-    /// proposed growth rather than using a fixed reserve.
-    pressure_cache_reserve: bool,
+    /// Elastic VRAM cache reserve policy for discrete device stores
+    /// (`Fixed`, `WddmLocal`, or `TtmSpill`).
+    reserve_policy: DiscreteCacheReservePolicy,
     /// A unified device's grant over host RAM (§4.3).
     grant: Option<HostGrant>,
     /// Host RAM's paging signals, where the store is host RAM.
@@ -407,10 +298,11 @@ impl Reading {
         assert!(supply <= sample.total, "invariant violated: host RAM's supply reads {supply} of {} total", sample.total);
         Self {
             total: sample.total,
+            dedicated: 0,
             supply: sample.supply,
             reclaim_band: sample.reclaim_band,
             cache_reserve: 0,
-            pressure_cache_reserve: false,
+            reserve_policy: DiscreteCacheReservePolicy::Fixed,
             grant: None,
             paging: Some(Paging {
                 harm: sample.harm,
@@ -501,11 +393,21 @@ impl Reading {
     /// and shared system RAM.
     pub fn with_dedicated(mut self, dedicated: u64) -> Self {
         if dedicated > 0 {
+            self.dedicated = self.dedicated.saturating_add(dedicated);
             self.total = self.total.saturating_add(dedicated);
             let add = i64::try_from(dedicated).expect("dedicated memory fits i64");
             self.supply.free_beyond_target = self.supply.free_beyond_target.saturating_add(add);
+            if matches!(self.grant, Some(HostGrant::Limit(_) | HostGrant::Budget { .. })) {
+                self.cache_reserve = self
+                    .cache_reserve
+                    .max(unified_gpu_bank_reserve(self.reclaim_band, 0, self.total));
+            }
         }
         self
+    }
+
+    pub(crate) fn dedicated(&self) -> u64 {
+        self.dedicated
     }
 
     /// A device store's reading: `free` of `capacity` its grant leaves
@@ -517,7 +419,7 @@ impl Reading {
     pub fn device(capacity: u64, free: u64, lag: seismic::Lag) -> Self {
         assert!(free <= capacity, "invariant violated: a device's grant leaves {free} of its {capacity} bytes");
         let supply = seismic::Supply { free_beyond_target: i64::try_from(free).expect("a store's bytes fit i64"), clean_cache: 0, cold_reclaimable: 0 };
-        Self { total: capacity, supply, reclaim_band: 0, cache_reserve: 0, pressure_cache_reserve: false, grant: None, paging: None, own_reclaimed: None, lag }
+        Self { total: capacity, dedicated: 0, supply, reclaim_band: 0, cache_reserve: 0, reserve_policy: DiscreteCacheReservePolicy::Fixed, grant: None, paging: None, own_reclaimed: None, lag }
     }
 
     /// Attach an elastic-cache-only headroom reserve to a discrete device
@@ -527,16 +429,11 @@ impl Reading {
         self
     }
 
-    /// Mark this discrete device reading as using projected-occupancy TTM /
-    /// WDDM VidMm headroom (`discrete_device_cache_reserve` /
-    /// `discrete_device_safe_occupancy`).
-    pub fn with_pressure_cache_reserve(mut self) -> Self {
-        self.pressure_cache_reserve = true;
+    /// Attach an elastic VRAM cache reserve policy to a discrete device reading
+    /// (`DiscreteCacheReservePolicy::WddmLocal` or `TtmSpill`).
+    pub fn with_reserve_policy(mut self, policy: DiscreteCacheReservePolicy) -> Self {
+        self.reserve_policy = policy;
         self
-    }
-
-    pub(crate) fn pressure_cache_reserve(&self) -> bool {
-        self.pressure_cache_reserve
     }
 
     /// Elastic-cache-only headroom reserved below `budget()`:
@@ -602,17 +499,15 @@ impl Reading {
         self.own_reclaimed
     }
 
-    /// The clean cache that is supply: all of it, unless the host gives no
-    /// feedback of any kind (no harm and no pressure level: Linux without
-    /// PSI, in a cgroup shared with other processes), where growth into
-    /// cache others use would go unobserved, and the free pages above the
-    /// target are the supply alone. Clean cache costs nothing to drop; what
-    /// it risks is others' refaults, which harm or pressure would show.
+    /// The clean cache that is supply: all clean, unmapped, non-dirty file
+    /// cache reported by the OS (`Supply::clean_cache`). Even in a shared
+    /// Linux cgroup without PSI (`harm: None, pressure: None`), clean file
+    /// cache (such as freshly read GGUF model pages) is immediately
+    /// reclaimable by the kernel without writing dirty pages or swapping
+    /// anonymous working sets, while swap-backed `cold_reclaimable` remains
+    /// excluded when `harm` is unavailable (#418).
     pub(crate) fn clean_cache_supply(&self) -> u64 {
-        match self.paging {
-            Some(Paging { harm: None, pressure: None, .. }) => 0,
-            _ => self.supply.clean_cache,
-        }
+        self.supply.clean_cache
     }
 
     /// Immediate non-swapping supply: free pages beyond the OS target plus
@@ -624,6 +519,40 @@ impl Reading {
         self.supply.free_beyond_target.saturating_add(clean)
     }
 
+    /// Structural and OS reserve policy profile of this reading, feeding the
+    /// single-owner headroom calculator in [`super::headroom`].
+    pub(crate) fn reserve_policy_spec(
+        &self,
+        max_allocation_bytes: u64,
+    ) -> super::headroom::StoreReservePolicy {
+        use super::headroom::{StoreReserveKind, StoreReservePolicy};
+        let kind = match (self.grant, self.paging) {
+            (Some(HostGrant::Wired { ceiling, .. }), _) => StoreReserveKind::WiredUnified {
+                reclaim_band: self.reclaim_band,
+                wired_limit: ceiling.limit,
+            },
+            (Some(HostGrant::Limit(_) | HostGrant::Budget { .. }), Some(_))
+                if self.cache_reserve > 0 =>
+            {
+                StoreReserveKind::UnwiredUnified {
+                    cache_reserve: self.cache_reserve,
+                    reclaim_band: self.reclaim_band,
+                }
+            }
+            (_, Some(_)) => StoreReserveKind::Host {
+                reclaim_band: self.reclaim_band,
+            },
+            (_, None) => StoreReserveKind::Discrete {
+                policy: self.reserve_policy,
+                fixed_reserve: self.cache_reserve,
+            },
+        };
+        StoreReservePolicy {
+            kind,
+            max_allocation_bytes,
+        }
+    }
+
     /// OS/container reserve that unreclaimable pinned host allocations must
     /// leave untouched in immediate supply (`free_beyond_target + clean_cache`)
     /// beside `guarantee`: [`scarcity_threshold`] with `others_step = 0`
@@ -633,23 +562,34 @@ impl Reading {
     /// supply equals `scarcity_threshold(reclaim_band, unit, guarantee)`
     /// without double-counting `guarantee`.
     pub(crate) fn pinned_reserve(&self, unit: u64) -> u64 {
-        match self.paging {
-            Some(_) => scarcity_threshold(self.reclaim_band, unit, 0),
-            None => 0,
-        }
+        self.reserve_policy_spec(u64::MAX).pinned_reserve(unit)
     }
 
     /// Live pinned-host headroom in bytes beyond the OS/container reserve
     /// ([`Self::pinned_reserve`]) and `guarantee` (others' rise):
     /// `max(0, immediate_supply - pinned_reserve(unit) - guarantee)`.
     ///
-    /// Single owner for sizing and gating unreclaimable pinned host
-    /// allocations (CUDA `cuMemHostAlloc`, linked host expert tiers across
-    /// all backends) directly from a host reading.
+    /// Delegates to the single-owner [`super::headroom::StoreReservePolicy`].
+    #[cfg(test)]
     pub(crate) fn pinned_headroom(&self, guarantee: u64, unit: u64) -> u64 {
-        let reserve = i128::from(self.pinned_reserve(unit)).saturating_add(i128::from(guarantee));
-        let room = (i128::from(self.immediate_supply()) - reserve).max(0);
-        u64::try_from(room).expect("a store's bytes fit u64")
+        let immediate_budget =
+            u64::try_from(self.immediate_supply().max(0)).expect("a store's bytes fit u64");
+        self.reserve_policy_spec(u64::MAX)
+            .compute(super::headroom::StoreHeadroomInput {
+                total: self.total,
+                capacity: self.capacity(),
+                budget: immediate_budget,
+                immediate_budget,
+                others: 0,
+                grant: None,
+                unit,
+                guarantee,
+                cap: None,
+                pressure: self.paging.and_then(|p| p.pressure),
+                allow_critical_veto: false,
+            })
+            .pinned_budget
+            .saturating_sub(guarantee)
     }
 
     pub fn lag(&self) -> seismic::Lag {
@@ -702,6 +642,11 @@ pub(crate) struct Boundary {
     /// Whether immediate free supply sat at or below the scarcity threshold
     /// at the latest reading.
     scarce: bool,
+    /// Latest observed `evicted_anon` on the live clock (updated every reading,
+    /// not only across `lag`-gated counter spans) so live compressor/swap
+    /// growth triggers standing `Warn` dwell immediately inside a 1 s
+    /// `host_statistics64` cache window (#383).
+    last_evicted_anon: Option<u64>,
     /// When standing pressure began (or last stepped `cap` downward).
     pressure_at: Option<Instant>,
     /// The level when a pressure event or standing dwell step triggered at this reading.
@@ -865,7 +810,11 @@ impl Boundary {
         self.scarce = scarce_free;
         let prev_level = self.level;
         self.level = paging.pressure.filter(|level| *level != seismic::PressureLevel::Normal);
-        let evicted_anon_grew = self.last.is_some_and(|last| evicted_anon > last.evicted_anon);
+        let evicted_anon_grew = self
+            .last_evicted_anon
+            .or_else(|| self.last.map(|last| last.evicted_anon))
+            .is_some_and(|prev| evicted_anon > prev);
+        self.last_evicted_anon = Some(evicted_anon);
         // Immediate free + clean cache above `scarcity_threshold` means the host
         // can satisfy allocations without swapping/compressing anonymous pages
         // (e.g. Linux PSI firing on clean page-cache reclaim or compaction with
@@ -886,13 +835,13 @@ impl Boundary {
                     None => self.pressure_at = None,
                     Some(dwell) => {
                         if events > 0 || prev_level.is_none() || self.pressure_at.is_none() {
-                            self.pressure_at = Some(at);
+                            self.pressure_at = Some(live_at);
                         } else if unit > 0
                             && held > self.committed
-                            && self.pressure_at.is_some_and(|since| at.saturating_duration_since(since) >= dwell)
+                            && self.pressure_at.is_some_and(|since| live_at.saturating_duration_since(since) >= dwell)
                         {
                             pressure_trigger = Some(level);
-                            self.pressure_at = Some(at);
+                            self.pressure_at = Some(live_at);
                         }
                     }
                 }
@@ -1232,6 +1181,7 @@ impl Boundary {
     /// to one active interval.
     pub(crate) fn settle_idle(&mut self) {
         self.last = None;
+        self.last_evicted_anon = None;
         self.quiet_since = None;
         self.step = None;
         self.thrash = None;
@@ -1811,27 +1761,13 @@ Node 0, zone   Normal
         // Empty or missing zoneinfo returns None cleanly.
         assert_eq!(parse_linux_uma_reserve("", Some(65536), 4096), None);
 
-        // 2. CUDA: measured `free_before_ctx - free_after_ctx` on 12 GB, 24 GB, 32 GB.
-        // 12 GB RTX 3060 (~280 MiB primary context):
-        assert_eq!(
-            cuda_primary_ctx_reserve(Some(12 * GIB - 200 * MIB), 12 * GIB - 480 * MIB, 12 * GIB),
-            280 * MIB
-        );
-        // 24 GB A10G (~258 MiB primary context):
-        assert_eq!(
-            cuda_primary_ctx_reserve(Some(24 * GIB), 24 * GIB - 258 * MIB, 24 * GIB),
-            258 * MIB
-        );
-        // 32 GB RTX 5090 (~410 MiB primary context):
-        assert_eq!(
-            cuda_primary_ctx_reserve(Some(32 * GIB), 32 * GIB - 410 * MIB, 32 * GIB),
-            410 * MIB
-        );
-        // Direct open without prior unopened sample uses initial post-open driver delta:
-        assert_eq!(
-            cuda_primary_ctx_reserve(None, 24 * GIB - 320 * MIB, 24 * GIB),
-            320 * MIB
-        );
+        // 2. CUDA: pure capacity-derived elastic headroom on 8/12/16/24/32 GB & tiny stores.
+        assert_eq!(discrete_cuda_elastic_headroom(8 * GIB), 256 * MIB);
+        assert_eq!(discrete_cuda_elastic_headroom(12 * GIB), 384 * MIB);
+        assert_eq!(discrete_cuda_elastic_headroom(16 * GIB), 512 * MIB);
+        assert_eq!(discrete_cuda_elastic_headroom(24 * GIB), 512 * MIB);
+        assert_eq!(discrete_cuda_elastic_headroom(32 * GIB), 512 * MIB);
+        assert_eq!(discrete_cuda_elastic_headroom(512 * MIB), 128 * MIB);
 
         // 3. Metal: `Ceiling::execution_reserve()` derives from OS `reclaim_band`, bounded by `limit`.
         let m4_sample = seismic::host_samples::m4_pro();
@@ -1948,5 +1884,33 @@ Node 0, zone   Normal
         let t8 = start + Duration::from_secs(8);
         boundary.observe(make_obs(t8, t8, base - unit, base - unit, base - unit, 6 * GB, 3000 * MB, seismic::PressureLevel::Normal));
         assert_eq!(boundary.cap(), None, "genuine app exit freeing RAM lifts cap cleanly");
+
+        // 6. Standing Critical pressure reacts on `live_at` (250 ms) even when
+        //    `paging.counted.at` stays frozen inside macOS's 1 s
+        //    `host_statistics64` cache window (#383).
+        let t9 = start + Duration::from_secs(9);
+        boundary.observe(make_obs(t9, t9, base, base, base, 100 * MB, 3000 * MB, seismic::PressureLevel::Critical));
+        assert_eq!(boundary.pressed(), None, "first standing Critical reading arms dwell timer");
+        let t9_300ms = t9 + Duration::from_millis(300);
+        boundary.observe(make_obs(t9, t9_300ms, base, base, base, 100 * MB, 3000 * MB, seismic::PressureLevel::Critical));
+        assert_eq!(
+            boundary.pressed(),
+            Some(seismic::PressureLevel::Critical),
+            "standing Critical dwell (250 ms) must fire on live_at without waiting 1 s for host_statistics64"
+        );
+        assert_eq!(boundary.cap(), Some(base - unit));
+    }
+
+    /// Regression for #393: `windows_uma_bank_reserve` provides non-zero WDDM/UMA
+    /// headroom across 16 GiB (Radeon 780M), 32 GiB (Arc 140V), and 128 GiB
+    /// (Strix Halo) Windows APUs, capped at `total / 4` on small synthetic stores.
+    #[test]
+    fn windows_uma_bank_reserve_scales_and_bounds_cleanly() {
+        assert_eq!(windows_uma_bank_reserve(16 * GB), 512 * MB);
+        assert_eq!(windows_uma_bank_reserve(32 * GB), GB);
+        assert_eq!(windows_uma_bank_reserve(64 * GB), 2 * GB);
+        assert_eq!(windows_uma_bank_reserve(128 * GB), 2 * GB);
+        assert_eq!(windows_uma_bank_reserve(GB), 256 * MB, "small synthetic store capped at total / 4");
+        assert_eq!(windows_uma_bank_reserve(0), 0);
     }
 }

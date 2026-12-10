@@ -671,6 +671,42 @@ impl Passes {
             .chain((0..full).map(move |pass| singles + pass * most..singles + (pass + 1) * most))
             .chain((rest > 0).then(|| runs - rest..runs))
     }
+
+    /// Like [`Self::sets`], further splitting any merge-set pass at chunk
+    /// boundaries of `max_chunk_places` places so every returned range lies
+    /// contiguously within a single backing chunk of a chunked `GroupBuffers`
+    /// allocation (`1 <= range.len() <= self.launches.min(max_chunk_places)`
+    /// and `range.start / max_chunk_places == (range.end - 1) / max_chunk_places`).
+    /// Identical to [`Self::sets`] whenever `max_chunk_places >= runs`.
+    pub(crate) fn sets_within(
+        self,
+        runs: usize,
+        merged: usize,
+        max_chunk_places: usize,
+    ) -> Vec<std::ops::Range<usize>> {
+        if runs == 0 {
+            return Vec::new();
+        }
+        let max_chunk_places = max_chunk_places.max(1);
+        if max_chunk_places >= runs {
+            return self.sets(runs, merged).collect();
+        }
+        let merged = merged.clamp(1, runs.max(1)).min(runs);
+        let singles = runs - merged;
+        let most = self.launches;
+        let mut out = Vec::with_capacity(singles + merged.div_ceil(most.min(max_chunk_places)));
+        for start in 0..singles {
+            out.push(start..start + 1);
+        }
+        let mut cursor = singles;
+        while cursor < runs {
+            let chunk_end = ((cursor / max_chunk_places) + 1) * max_chunk_places;
+            let next = (cursor + most).min(chunk_end).min(runs);
+            out.push(cursor..next);
+            cursor = next;
+        }
+        out
+    }
 }
 
 /// What a chain of `launches` launches, in one submission, runs of a
@@ -683,22 +719,26 @@ impl Passes {
 /// (`certify_target_family`) and the sealed family (`PreparedTargetGraphs`)
 /// both count a chain's graphs by it.
 pub(super) fn chained_once_runs(passes: Passes, launches: usize, windows: u64) -> Vec<((OnceStage, u64), u64)> {
-    // Passes by length (in runs), the most any merge set makes.
-    let mut most = vec![0u64; passes.launches + 1];
-    for merged in 1..=launches {
-        // Its single runs' passes, then its merge set's (`Passes::sets`).
-        let (singles, (full, rest)) = (launches - merged, passes.merge_passes(merged));
-        let of_length = |length: usize| {
-            usize::from(length == 1) * singles + usize::from(length == passes.launches) * full + usize::from(length == rest)
-        };
-        for length in [1, passes.launches, rest].into_iter().filter(|&length| length > 0) {
-            most[length] = most[length].max(of_length(length) as u64);
-        }
-    }
-    most.into_iter()
-        .enumerate()
-        .skip(1)
-        .map(|(length, count)| {
+    // Closed form of the maximum passes of each length over every merge set
+    // `merged in 1..=launches` (`Passes::sets`):
+    // - length 1: `singles + usize::from(merged % max_len == 1)` (or
+    //   `singles + full` when `max_len == 1`) attains `launches` at `merged = 1`;
+    // - length `max_len` (when `max_len > 1`): `merged / max_len` attains
+    //   `launches / max_len` at `merged = launches`;
+    // - length `1 < length < max_len`: `usize::from(merged % max_len == length)`
+    //   attains `1` iff `length <= launches`.
+    let max_len = passes.launches;
+    (1..=max_len)
+        .map(|length| {
+            let count = if launches == 0 {
+                0
+            } else if length == 1 {
+                launches as u64
+            } else if length == max_len {
+                (launches / max_len) as u64
+            } else {
+                u64::from(length <= launches)
+            };
             let base = if length == 1 { windows } else { 1 };
             ((OnceStage::Pass, passes.of_chain(length)), (count * windows).saturating_sub(base))
         })

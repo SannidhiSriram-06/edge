@@ -369,7 +369,12 @@ pub const STREAMING_ROWS: u64 = 8;
 /// `alpha = 8.0`, admitting FP8/G3/s4 paths on coarse weights while tightening
 /// fine-weight bounds (`INT8` on `BF16`, `F16` activations), so stored searches
 /// run again to discover newly admissible candidates.
-pub const SEARCH_VERSION: u32 = 47;
+/// 48: invalidates poisoned `ReferenceFallback` records (and `prepared`
+/// markers) written prior to #417 (`412b2d975`) when `OnDevice::with_defaults_at`
+/// dropped distinct reference values on dependent launch parameters (e.g.
+/// `DOWN_TALL_K` on Metal `routed_experts`), so upgrading re-tunes cleanly
+/// instead of failing load against stale on-disk records.
+pub const SEARCH_VERSION: u32 = 48;
 /// The tuning budget of a served load: the time one first-load preparation
 /// spends tuning, on any device.
 pub const STANDARD_TUNING_BUDGET: Duration = Duration::from_secs(60);
@@ -665,8 +670,13 @@ pub(crate) fn apply_invocation_counts(
         } else {
             let longest = contexts.last().expect("a point").0;
             // Keep all declared numerical witnesses, but time only the
-            // explicit empty, short and longest history representatives.
-            contexts.retain(|(context, _)| matches!(*context, 0 | 4096) || *context == longest);
+            // explicit empty, workload-policy (4096, 65536), and longest
+            // history representatives. Retaining 65536 prevents 256K/1M
+            // context limits from discarding 65536 and interpolating
+            // workload launches (which are <= 65536) onto c262144/c1048576.
+            contexts.retain(|(context, _)| {
+                matches!(*context, 0 | 4096 | 65536) || *context == longest
+            });
             let history = launch.history.min(longest);
             let upper = contexts
                 .iter()
@@ -2455,15 +2465,6 @@ impl ModelInputs<'_> {
             .ok_or_else(|| format!("{scope:?} names no sublayer of the model"))
     }
 
-    fn streams(residual: &ResidualForm) -> Result<u64, String> {
-        match residual {
-            ResidualForm::HyperConnections(form) => Ok(form.streams),
-            ResidualForm::Single | ResidualForm::BlockAttention { .. } => {
-                Err("the sublayer has a single residual stream".into())
-            }
-        }
-    }
-
     /// The residual join of the sublayers `scopes` name (`scatter`): its
     /// streams `SN` and join width `IN` (`StreamsGeometry::join_width`) for
     /// a scatter into the hyper-connection streams, else (1, 0).
@@ -2487,7 +2488,7 @@ impl ModelInputs<'_> {
 
     /// The input form of the sublayers `scopes` name (`form_input`,
     /// `SublayerSource::form`): its parts `PT` and norm extent `NM`, a
-    /// low-rank site's S partials without a norm, else one row normalized
+    /// low-rank site's collapsed row without a norm, else one row normalized
     /// by a norm of `width` (a Sinkhorn site's input among them).
     pub fn input_form(&self, scopes: &[WeightScope], width: u64) -> Result<(u64, u64), String> {
         match self.sublayer(scopes)? {
@@ -2496,7 +2497,7 @@ impl ModelInputs<'_> {
                     input: input @ InputNorm::HyperConnectionMix(_),
                     ..
                 },
-                residual,
+                _,
             )) => {
                 let source = crate::operators::sublayer_source(input).map_err(|error| error.to_string())?;
                 let [(_, parts), (_, norm)] = source.form().dimensions(width);
@@ -2506,9 +2507,9 @@ impl ModelInputs<'_> {
         }
     }
 
-    /// The input form of a readout normalized by the norm of `scope`: the
-    /// decoder exit site's S partials without a norm, or the final row
-    /// normalized by a norm of `width`.
+    /// The input form of a readout normalized by the norm of `scope`: a
+    /// low-rank exit site's collapsed row without a norm (`PT = 1, NM = 0`),
+    /// or the final row normalized by a norm of `width` (`PT = 1, NM = width`).
     pub fn readout_form(&self, scope: WeightScope, width: u64) -> Result<(u64, u64), String> {
         let form = match scope {
             WeightScope::Target => InputForm::exit(&self.definition.decoder),
@@ -2519,10 +2520,10 @@ impl ModelInputs<'_> {
                     .as_ref()
                     .and_then(|head| head.blocks.get(index as usize))
                     .ok_or("head readout scope is absent")?;
-                match &block.residual {
-                    magnitude_family_contracts::ResidualForm::HyperConnections(_) => InputForm::PLAIN,
-                    _ => InputForm::SINGLE,
-                }
+                InputForm::read(matches!(
+                    block.residual,
+                    magnitude_family_contracts::ResidualForm::HyperConnections(_)
+                ))
             }
             _ => InputForm::SINGLE,
         };
@@ -3517,6 +3518,11 @@ struct CaseUnit<'a, T: EntryTuning> {
     /// Its implementation as the device offers it ([`offered`]).
     implementation: seismic::OnDevice,
     statics: NativeSpecialization,
+    /// Declared canonical default and validation reference at `statics`, held
+    /// so every publication enforces the same terminal-choice contract as
+    /// [`Tuner::stored`].
+    defaults: NativeSpecialization,
+    reference: NativeSpecialization,
     /// Full unfiltered logical statics derived directly from the model
     /// (`EntryTuning::statics`), independent of which axes a backend's
     /// specialization declares.
@@ -3663,7 +3669,21 @@ impl<'a, T: EntryTuning> SearchedUnit<'a> for CaseUnit<'a, T> {
         let began_seconds = tuner.started.elapsed().as_secs_f64();
         let owed = self.owed(false);
         let result = tuner
-            .publish(&self.key, true, || self.search.terminal_best())
+            .publish(
+                &self.key,
+                true,
+                |device, choice| {
+                    validate_choice(
+                        &self.case,
+                        device,
+                        choice,
+                        &self.shapes,
+                        &self.defaults,
+                        &self.reference,
+                    )
+                },
+                || self.search.terminal_best(),
+            )
             .map_err(|error| unit_failure(&self.key, error))?;
         self.unpublished = false;
         self.settled = Some(result);
@@ -3763,7 +3783,21 @@ impl<'a, T: EntryTuning> SearchedUnit<'a> for CaseUnit<'a, T> {
         let publishing = Instant::now();
         if performed.promoted {
             tuner
-                .publish(&self.key, false, || self.search.terminal())
+                .publish(
+                    &self.key,
+                    false,
+                    |device, choice| {
+                        validate_choice(
+                            &self.case,
+                            device,
+                            choice,
+                            &self.shapes,
+                            &self.defaults,
+                            &self.reference,
+                        )
+                    },
+                    || self.search.terminal(),
+                )
                 .map_err(|error| unit_failure(&self.key, error))?;
         }
         let published = publishing.elapsed();
@@ -4074,6 +4108,9 @@ trait CanonicalUnit: std::any::Any {
     fn grounded(&mut self, grounded: Option<seismic::Grounded>) -> Result<Duration, TuneError>;
     /// The unit's record as it stands.
     fn record(&self) -> Result<TuningResult, TuneError>;
+    /// Validate a record's choice against this unit's served contract before
+    /// publishing it.
+    fn validate_choice(&self, device: &Device, choice: &StoredChoice) -> Result<(), String>;
     fn into_any(self: Box<Self>) -> Box<dyn std::any::Any>;
 }
 
@@ -4081,6 +4118,8 @@ struct PreparedUnit<T: EntryTuning> {
     case: T,
     logical_statics: BTreeMap<String, u64>,
     shapes: Vec<PointShape>,
+    defaults: NativeSpecialization,
+    reference: NativeSpecialization,
     search: Box<dyn EntrySearch<T::Entry>>,
     cases: UnitCases<T::Case>,
     /// What the unit's mandatory work took.
@@ -4109,9 +4148,41 @@ impl<T: EntryTuning> CanonicalUnit for PreparedUnit<T> {
         self.search.terminal()
     }
 
+    fn validate_choice(&self, device: &Device, choice: &StoredChoice) -> Result<(), String> {
+        validate_choice(
+            &self.case,
+            device,
+            choice,
+            &self.shapes,
+            &self.defaults,
+            &self.reference,
+        )
+    }
+
     fn into_any(self: Box<Self>) -> Box<dyn std::any::Any> {
         self
     }
+}
+
+/// Validate `choice` against `case`'s served contract, declared canonical
+/// default and validation reference, and served shapes — the single validation
+/// gate shared by [`Tuner::publish`] (write path) and [`Tuner::stored`] (read
+/// path).
+fn validate_choice<T: EntryTuning>(
+    case: &T,
+    device: &Device,
+    choice: &StoredChoice,
+    shapes: &[PointShape],
+    defaults: &NativeSpecialization,
+    reference: &NativeSpecialization,
+) -> Result<(), String> {
+    choice.validate_terminal(
+        <T::Entry as seismic::Entry>::NAME,
+        shapes,
+        defaults,
+        reference,
+        |chosen| case.stored_valid(device, chosen),
+    )
 }
 
 /// What one native implementation on a device is a function of: its entry,
@@ -4612,29 +4683,34 @@ impl<'a> Tuner<'a> {
         self.room.map(|room| room.now(&self.charges.device()))
     }
 
-    /// Publish a unit's record as it stands: derive it (`record`), store it
-    /// where a later load reads it, and serve its choice. The whole is one
-    /// observation of the publication class. Returns the record. A record
-    /// published before the unit's optional work stopped is stored
-    /// provisional: a search abandoned then leaves nothing a later search
-    /// takes for the unit's choice, so that search searches the unit again.
-    /// What fails the record or its storing fails the unit, as its reason.
+    /// Publish a unit's record as it stands: derive it (`record`), enforce the
+    /// single terminal-choice contract (`validate`) before persisting anything
+    /// to disk or serving its choice, store it where a later load reads it, and
+    /// serve its choice. The whole is one observation of the publication class.
+    /// Returns the record. A record published before the unit's optional work
+    /// stopped is stored provisional: a search abandoned then leaves nothing a
+    /// later search takes for the unit's choice, so that search searches the
+    /// unit again. What fails the record, its contract, or its storing fails
+    /// the unit, as its reason, without writing an unloadable record to the
+    /// cache.
     fn publish(
         &mut self,
         key: &TuningKey,
         settled: bool,
+        validate: impl FnOnce(&Device, &StoredChoice) -> Result<(), String>,
         record: impl FnOnce() -> Result<TuningResult, TuneError>,
     ) -> Result<TuningResult, String> {
         let began = Instant::now();
         let result = record().map_err(|error| error.to_string())?;
+        let choice = StoredChoice::of(&result, self.budget());
+        let choice = if self.without_room.contains(key) {
+            choice.without_room()
+        } else {
+            choice
+        };
+        let choice = if settled { choice } else { choice.provisional() };
+        validate(&self.charges.device(), &choice)?;
         if let (Some(cache), Some(slot)) = (self.context.cache, self.slots.get(key)) {
-            let choice = StoredChoice::of(&result, self.budget());
-            let choice = if self.without_room.contains(key) {
-                choice.without_room()
-            } else {
-                choice
-            };
-            let choice = if settled { choice } else { choice.provisional() };
             cache.store_tuning(slot, &choice, &result)?;
         }
         self.chosen
@@ -4841,8 +4917,13 @@ impl<'a> Tuner<'a> {
             let forming = formed + forming.elapsed();
             self.longest_compile = self.longest_compile.max(longest);
             let publishing = Instant::now();
-            self.publish(key, false, || unit.record())
-                .map_err(|error| unit_failure(key, error))?;
+            self.publish(
+                key,
+                false,
+                |device, choice| unit.validate_choice(device, choice),
+                || unit.record(),
+            )
+            .map_err(|error| unit_failure(key, error))?;
             let publishing = publishing.elapsed();
             self.prepared.insert(key.clone(), unit);
             self.context.observer.event(&TuningEvent::Mandatory {
@@ -5177,7 +5258,7 @@ impl<'a> Tuner<'a> {
             Phase::Census { .. } => self.census_unit(case, offered, statics, key, shapes),
             // The search is over: the unit's published choice is read, and
             // nothing is prepared.
-            Phase::Searched => self.searched_unit(case, statics, key, shapes),
+            Phase::Searched => self.searched_unit(case, statics, key, shapes, &defaults, &reference),
             Phase::Serve(_) => self
                 .served_unit(case, &offered, statics, key, shapes, &defaults, &reference)
                 .map(Some),
@@ -5280,6 +5361,8 @@ impl<'a> Tuner<'a> {
                         case: case.clone(),
                         logical_statics,
                         shapes: shapes.to_vec(),
+                        defaults: defaults.clone(),
+                        reference: reference.clone(),
                         search,
                         cases,
                         mandatory: Duration::ZERO,
@@ -5336,6 +5419,8 @@ impl<'a> Tuner<'a> {
             .ok_or_else(|| failure("canonical preparation missing".into()))?;
         let PreparedUnit {
             logical_statics,
+            defaults,
+            reference,
             search,
             cases,
             mandatory,
@@ -5349,6 +5434,8 @@ impl<'a> Tuner<'a> {
             key: key.clone(),
             implementation: offered,
             statics: statics.clone(),
+            defaults,
+            reference,
             logical_statics,
             shapes,
             cases,
@@ -5424,6 +5511,8 @@ impl<'a> Tuner<'a> {
         statics: &NativeSpecialization,
         key: TuningKey,
         shapes: Vec<PointShape>,
+        defaults: &NativeSpecialization,
+        reference: &NativeSpecialization,
     ) -> Result<Option<NativeSpecialization>, CatalogFailure> {
         if let Some(chosen) = self.chosen.get(&key) {
             return Ok(Some(chosen.clone()));
@@ -5449,7 +5538,14 @@ impl<'a> Tuner<'a> {
             // time: the most a search of it could be given is all of it.
             survey::record(&key, self.budget(), &result).map_err(failure)?;
             let result = self
-                .publish(&key, true, || Ok(result))
+                .publish(
+                    &key,
+                    true,
+                    |device, choice| {
+                        validate_choice(case, device, choice, &shapes, defaults, reference)
+                    },
+                    || Ok(result),
+                )
                 .map_err(|error| unit_failure(&key, error))?;
             let tuned = searched_entry(entry, bindings, result, self.budget(), began);
             return Ok(Some(self.finish(key, tuned)));
@@ -5461,7 +5557,7 @@ impl<'a> Tuner<'a> {
             return Ok(None);
         }
         #[cfg(not(feature = "tuning-survey"))]
-        let _ = (case, statics, shapes);
+        let _ = (case, statics, shapes, defaults, reference);
         Err(unit_failure(
             &key,
             "the search published no choice for this unit",
@@ -5632,42 +5728,7 @@ impl<'a> Tuner<'a> {
             // implementation, the device and the served shapes it was
             // formed and checked for; the walk that prepares it forms what
             // it serves, once.
-            let chosen = choice.overall.specialization();
-            if !case.stored_valid(&self.charges.device(), &chosen) {
-                return Err(format!(
-                    "terminal tuning choice for {entry} fails its served contract; search cannot reopen"
-                ));
-            }
-            match &choice.disposition {
-                seismic::TuningDisposition::CanonicalFallback { .. } => {
-                    if chosen != *defaults {
-                        return Err(
-                            "terminal fallback: choice is not the declared canonical default; search cannot reopen"
-                                .into(),
-                        );
-                    }
-                    choice.chosen.usable_fallback()?;
-                }
-                seismic::TuningDisposition::ReferenceFallback { .. } => {
-                    if chosen != *reference {
-                        return Err(
-                            "terminal reference fallback: choice is not the declared validation reference; search cannot reopen"
-                                .into(),
-                        );
-                    }
-                    choice.chosen.usable_fallback()?;
-                }
-                seismic::TuningDisposition::QualifiedCandidate => {
-                    if demanded {
-                        choice
-                            .chosen
-                            .qualified_at(shapes, chosen == *reference)
-                            .map_err(|detail| {
-                                format!("terminal tuning choice for {entry} lacks matching numerical evidence: {detail}; search cannot reopen")
-                            })?;
-                    }
-                }
-            }
+            validate_choice(case, &self.charges.device(), choice, shapes, defaults, reference)?;
         }
         Ok(Some((cache, key, hit)))
     }

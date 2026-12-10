@@ -1,5 +1,5 @@
 use super::super::{ColdPages, Limit, PressureLevel, ProcessLimitKind};
-use super::limits::{diagnostics, limits, own_cgroup};
+use super::limits::{diagnostics, limits, memlock, own_cgroup};
 use super::memory::{host_total, sample};
 use super::*;
 use seismic_topology::ReportedBy;
@@ -234,7 +234,7 @@ fn psi_tracker_uses_instantaneous_total_rate_and_ignores_stale_avg10_tail() {
         "some avg10=2.40 avg60=0.40 avg300=0.10 total=100000\nfull avg10=0.80 avg60=0.15 avg300=0.05 total=50000\n",
     )
     .expect("valid psi");
-    assert_eq!(tracker.observe(1, path, t0, r0), PressureLevel::Critical);
+    assert_eq!(tracker.observe(path, t0, r0), PressureLevel::Critical);
 
     // 500 ms later: stall has completely stopped (`Δtotal = 0`), even though
     // `avg10` is still 0.72% (decays over 10s). Instantaneous rate is 0% -> Normal!
@@ -243,7 +243,7 @@ fn psi_tracker_uses_instantaneous_total_rate_and_ignores_stale_avg10_tail() {
     )
     .expect("valid psi");
     assert_eq!(
-        tracker.observe(1, path, t0 + Duration::from_millis(500), r1),
+        tracker.observe(path, t0 + Duration::from_millis(500), r1),
         PressureLevel::Normal
     );
 
@@ -253,7 +253,7 @@ fn psi_tracker_uses_instantaneous_total_rate_and_ignores_stale_avg10_tail() {
     )
     .expect("valid psi");
     assert_eq!(
-        tracker.observe(1, path, t0 + Duration::from_millis(1000), r2),
+        tracker.observe(path, t0 + Duration::from_millis(1000), r2),
         PressureLevel::Warn
     );
 
@@ -263,9 +263,38 @@ fn psi_tracker_uses_instantaneous_total_rate_and_ignores_stale_avg10_tail() {
     )
     .expect("valid psi");
     assert_eq!(
-        tracker.observe(1, path, t0 + Duration::from_millis(1500), r3),
+        tracker.observe(path, t0 + Duration::from_millis(1500), r3),
         PressureLevel::Critical
     );
+}
+
+/// End-to-end `sample()` PSI rate tracking uses the fixture's deterministic
+/// clock rather than wall time: advancing the clock past `PSI_MIN_DELTA` with
+/// unchanged `total=` drops immediately to `Normal`, while an active `total=`
+/// increment raises `Warn`/`Critical` deterministically.
+#[test]
+fn sample_psi_tracks_instantaneous_rate_deterministically() {
+    let mut machine = Machine::in_cgroup("psi-rate", "0::/app\n", V2_MOUNT);
+    machine.file("/proc/meminfo", MEMINFO);
+    machine.file(
+        "/proc/pressure/memory",
+        "some avg10=2.40 avg60=0.40 avg300=0.10 total=100000\nfull avg10=0.80 avg60=0.15 avg300=0.05 total=50000\n",
+    );
+    assert_eq!(sample(&*machine).pressure, Some(PressureLevel::Critical));
+
+    machine.advance(Duration::from_millis(500));
+    machine.file(
+        "/proc/pressure/memory",
+        "some avg10=2.10 avg60=0.40 avg300=0.10 total=100000\nfull avg10=0.72 avg60=0.15 avg300=0.05 total=50000\n",
+    );
+    assert_eq!(sample(&*machine).pressure, Some(PressureLevel::Normal));
+
+    machine.advance(Duration::from_millis(500));
+    machine.file(
+        "/proc/pressure/memory",
+        "some avg10=0.10 avg60=0.10 avg300=0.10 total=108000\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=50000\n",
+    );
+    assert_eq!(sample(&*machine).pressure, Some(PressureLevel::Warn));
 }
 
 /// Without `/proc/vmstat` there is no harm, even with the own cgroup's
@@ -483,6 +512,48 @@ fn rlimit_as_is_a_limit_against_vmsize() {
     );
     machine.address_space_limit = None;
     assert!(limits(&*machine).is_empty());
+}
+
+/// Issue #418: `RLIMIT_MEMLOCK` reports finite page-locked limits with
+/// `VmLck + VmPin` accounting, respects `CAP_IPC_LOCK` (`CapEff` bit 14)
+/// bypass, returns `None` when unlimited, and emits a host diagnostic when
+/// finite below `MemTotal`.
+#[test]
+fn rlimit_memlock_probes_limit_usage_cap_ipc_lock_and_diagnostic() {
+    let mut machine = Machine::new("rlimit-memlock");
+    machine.file("/proc/meminfo", MEMINFO);
+
+    // Unlimited (`None`): no memlock bound and no diagnostic.
+    assert_eq!(memlock(&*machine), None);
+    assert!(diagnostics(&*machine).is_empty());
+
+    // Finite soft limit without `CAP_IPC_LOCK` (e.g. Docker default `CapEff`
+    // `00000000a80405fb` has bit 14 clear): accounts `VmLck + VmPin`.
+    machine.memlock_limit = Some(4 * GB);
+    machine.file(
+        "/proc/self/status",
+        "VmLck:\t 524288 kB\nVmPin:\t 262144 kB\nCapEff:\t00000000a80405fb\n",
+    );
+    let m = memlock(&*machine).expect("finite RLIMIT_MEMLOCK without CAP_IPC_LOCK");
+    assert_eq!(m.limit_bytes, 4 * GB);
+    assert_eq!(m.used_bytes, (512 + 256) * (1 << 20));
+    assert_eq!(m.headroom(), 4 * GB - (768 << 20));
+    assert_eq!(m.room(GB), (3 * GB, 0));
+    assert_eq!(m.room(5 * GB), (0, GB));
+    let diags = diagnostics(&*machine);
+    assert!(
+        diags.iter().any(|d| d.message.starts_with("RLIMIT_MEMLOCK active:")),
+        "expected RLIMIT_MEMLOCK diagnostic, got {diags:?}"
+    );
+
+    // With `CAP_IPC_LOCK` (`1 << 14 = 0x4000`) set in `CapEff`: kernel bypasses
+    // `RLIMIT_MEMLOCK`, so `memlock()` returns `None` and no diagnostic fires.
+    machine.file(
+        "/proc/self/status",
+        "VmLck:\t 524288 kB\nCapEff:\t00000000a80445fb\n",
+    );
+    assert_eq!(memlock(&*machine), None, "CAP_IPC_LOCK bypasses RLIMIT_MEMLOCK");
+    assert!(diagnostics(&*machine).is_empty());
 }
 
 /// `cpuset.mems` allowing a strict subset of the nodes with memory limits

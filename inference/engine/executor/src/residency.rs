@@ -696,8 +696,9 @@ impl StoredRows for crate::host_tables::HostTable {
 /// Cache key for [`ResidencyStore`]. Covers every physical storage parameter
 /// checked by [`crate::planning::BankTable::shares_storage_with`] (backing
 /// artifact, full descriptor including shape/transforms, source/upload/resident
-/// elements, planned shape, scale, packing bound, holding, and banked state) so
-/// distinct planned layouts never collide in the residency cache.
+/// elements, planned shape, scale, packing bound, holding, axis slice, and
+/// banked state) so distinct planned layouts never collide in the residency
+/// cache.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct ResidencyKey {
     artifact: magnitude_artifacts::ArtifactIdentity,
@@ -709,6 +710,7 @@ struct ResidencyKey {
     scale: Option<crate::planning::WeightScalePlan>,
     bound: u64,
     holding: crate::Holding,
+    slice: crate::mesh::AxisSlice,
     banked: bool,
 }
 
@@ -724,6 +726,7 @@ impl ResidencyKey {
             scale: plan.scale.clone(),
             bound: plan.bound,
             holding: plan.holding,
+            slice: plan.slice.clone(),
             banked,
         }
     }
@@ -1054,7 +1057,9 @@ impl ResidencyStore {
         weights: &mut crate::memory::ledger::Held,
         pools: crate::experts::LoadPools,
     ) -> Result<Self, WeightImportError> {
-        let backing = ledgers.host_backing(weights, execution.load()).map_err(invalid)?;
+        // Elastic host-tier slots are never pre-claimed during `BankPhase::Loading`:
+        // `ExpertBank::begin_host_backing()` is the single post-seal owner that
+        // claims, opens, and backs host-tier slots after `seal_load(LoadComplete)`.
         ledgers.split_records(weights, execution.load()).map_err(invalid)?;
         Self::make(
             device,
@@ -1063,7 +1068,7 @@ impl ResidencyStore {
             domain,
             ledgers.changes().clone(),
             Some(ledgers.clone()),
-            backing,
+            None,
             pools,
         )
     }
@@ -3023,6 +3028,7 @@ mod tests {
                 directory: crate::planning::DirectoryForm::Hashed,
                 fill: crate::planning::TableFill::Stored,
             }),
+            slice: crate::mesh::AxisSlice::Full,
             banked: true,
         };
         let weight = ResidentWeight::stored(descriptor, table.clone());
@@ -3060,6 +3066,7 @@ mod tests {
             scale: None,
             bound: 0,
             holding: crate::Holding::Whole,
+            slice: crate::mesh::AxisSlice::Full,
             banked: false,
         };
         let projector = ResidencyKey {
@@ -3176,6 +3183,14 @@ mod tests {
                 true,
             ),
             (
+                "different axis slice",
+                WeightPlan {
+                    slice: crate::mesh::AxisSlice::Leading { start: 0, len: 4 },
+                    ..base_plan.clone()
+                },
+                true,
+            ),
+            (
                 "banked vs unbanked",
                 base_plan.clone(),
                 false,
@@ -3230,6 +3245,7 @@ mod tests {
                 scale: None,
                 bound: 0,
                 holding: crate::Holding::Whole,
+                slice: crate::mesh::AxisSlice::Full,
                 banked: false,
             };
             let weight = ResidentWeight {

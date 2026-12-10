@@ -8,7 +8,7 @@
 //! shape: every path is created between nodes it issued, and an executor's
 //! placements name only the access paths created for that executor.
 
-use crate::kind::{Kind, KindReport, NativeKind};
+use crate::kind::{Kind, KindMemory, KindReport, NativeKind};
 use crate::placement::Contract;
 use crate::processors::{HostNode, Processors};
 use crate::selector::ExecutorSelector;
@@ -357,7 +357,11 @@ impl Limits {
     /// Where it cannot report them: such an executor is unavailable
     /// (`Availability::Unavailable`), so nothing plans for or opens it.
     pub fn allocations(&self) -> NativeAllocations {
-        self.allocations.clone().unwrap_or_else(|error| panic!("invariant violated: the allocations of an unavailable executor are read: {error}"))
+        let mut allocations = self.allocations.clone().unwrap_or_else(|error| {
+            panic!("invariant violated: the allocations of an unavailable executor are read: {error}")
+        });
+        allocations.max_allocation = allocations.max_allocation.min(self.max_allocation.bytes());
+        allocations
     }
 }
 
@@ -371,11 +375,16 @@ pub struct NativeAllocations {
     /// What it rounds each allocation's bytes up to, at least 1 (CUDA's
     /// allocation granularity, `cuMemGetAllocationGranularity`).
     pub granularity: u64,
+    /// The largest single allocation the device permits
+    /// (`Limits::max_allocation.bytes()`, e.g. Vulkan `maxMemoryAllocationSize`
+    /// such as 4 GiB - 4 on Linux RADV or 2 GiB on Windows AMD); `u64::MAX`
+    /// when unbounded.
+    pub max_allocation: u64,
 }
 
 impl NativeAllocations {
-    /// An API that bounds no count and rounds nothing.
-    pub const EXACT: Self = Self { least: 0, granularity: 1 };
+    /// An API that bounds no count, rounds nothing, and imposes no single-allocation cap.
+    pub const EXACT: Self = Self { least: 0, granularity: 1, max_allocation: u64::MAX };
 }
 
 /// What bounds an executor's single allocation.
@@ -433,7 +442,8 @@ pub struct Executor {
     /// `DeviceInfo::side_family.is_some()`; Metal / CPU: false).
     has_side_queue: bool,
     /// Whether this executor runs under Windows WDDM (`CudaReport::luid.is_some()`
-    /// on CUDA; false on Linux, Windows TCC, and non-CUDA backends).
+    /// on CUDA or non-CPU `VulkanMemory::luid.is_some()` on Vulkan; false on
+    /// Linux, macOS, Windows TCC, and CPU/software executors).
     wddm: bool,
     /// Hardware properties queried from the backend API for contract evaluation
     /// (shared memory, threadgroup size, subgroup width, compute units).
@@ -517,8 +527,8 @@ impl Executor {
     }
     /// The kinds a buffer of `contract` is allocated from, in order: an
     /// allocation lands on the first with room along its paths
-    /// (`placement::place`). Empty when no kind is admitted, and for an
-    /// unavailable executor.
+    /// (`placement::place`). Non-empty for every available executor; empty
+    /// for an unavailable executor.
     pub fn placement(&self, contract: Contract) -> &[KindId] {
         &self.placed[contract as usize].kinds
     }
@@ -887,6 +897,38 @@ impl DeviceTopology {
         let store = |contract| self.first_store(executor, contract);
         store(Contract::Shared).is_some() && store(Contract::Shared) == store(Contract::DeviceOnly)
     }
+
+    /// Whether `Contract::Upload` reaches every non-window device-local heap
+    /// that `Contract::DeviceOnly` places on `executor`.
+    ///
+    /// False on discrete GPUs without ReBAR and on integrated GPUs (such as
+    /// non-ReBAR Windows AMD APUs) whose large `device_local` carve-out heap is
+    /// unmapped (`Reach::Device` only), restricting `Contract::Upload` to the
+    /// smaller shared heap.
+    pub fn upload_covers_device_memory(&self, executor: &Executor) -> bool {
+        if !self.shared_ranges_lie_in_device_memory(executor) {
+            return false;
+        }
+        let upload = executor.placement(Contract::Upload);
+        executor.placement(Contract::DeviceOnly).iter().all(|&id| {
+            let Some(kind) = self.kind(id) else {
+                return false;
+            };
+            match kind.memory() {
+                KindMemory::Heap {
+                    index,
+                    device_local: true,
+                    bytes,
+                } if bytes > crate::placement::WINDOW_BYTES => upload.iter().any(|&uid| {
+                    matches!(
+                        self.kind(uid).map(Kind::memory),
+                        Some(KindMemory::Heap { index: u_index, .. }) if u_index == index
+                    )
+                }),
+                _ => true,
+            }
+        })
+    }
     /// Whether `executor` has a host-to-device transfer path (`HostRam -> DeviceMemory`)
     /// that shares the physical `HostRam` store with a host CPU executor's `AccessPath`
     /// to `HostRam`.
@@ -1115,6 +1157,17 @@ impl Builder {
     }
 
     pub(crate) fn finish(self) -> DeviceTopology {
+        for executor in &self.topology.executors {
+            if executor.availability == Availability::Available {
+                for contract in Contract::ALL {
+                    assert!(
+                        !executor.paths(contract).is_empty(),
+                        "invariant violated: available executor {} places no kind for {contract:?}",
+                        executor.selector
+                    );
+                }
+            }
+        }
         self.topology
     }
 }
@@ -1134,7 +1187,8 @@ pub(crate) struct ExecutorReport {
     pub(crate) prefers_direct_prefill: bool,
     /// Distinct side queue for async transfers / fill DMA beside compute.
     pub(crate) has_side_queue: bool,
-    /// Windows WDDM display driver model (`CudaReport::luid.is_some()` on CUDA).
+    /// Windows WDDM display driver model (`CudaReport::luid.is_some()` on CUDA
+    /// or non-CPU `VulkanMemory::luid.is_some()` on Vulkan).
     pub(crate) wddm: bool,
     /// Hardware properties queried from the backend API, when reported.
     pub(crate) properties: Option<seismic_lang::device::DeviceProperties>,
@@ -1229,6 +1283,7 @@ impl ExecutorBuilder<'_> {
             native,
             name: report.name.clone(),
             reach: report.reach,
+            memory: report.memory,
             paths: paths.iter().map(|path| self.paths[path.0]).collect(),
         });
         self.kinds.push(id);

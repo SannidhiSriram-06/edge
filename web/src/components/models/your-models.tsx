@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
 import { FLOATING_MENU_ATTRIBUTE, FloatingMenu } from "../ui/floating-menu"
 import { HuggingFaceLogo, LabLogo, modelLabs, type ModelLab } from "../model-logo"
 import { cn } from "@/lib/utils"
-import { ContextText, LabMark, PlacementBar, RepositoryLink, Speed } from "./parts"
+import { ContextText, LabMark, PlacementBar, RepositoryLink, Speed, cardClass } from "./parts"
 import type { QuantView } from "./view"
 import { FailureDetails } from "../failure-details"
 
@@ -273,15 +273,41 @@ export function Hidden({ models, onUnhide }: { models: readonly OwnedModel[]; on
   </div>
 }
 
+/** Calm bottom-of-page kick-out card on Your models leading users directly to Explore on Hugging Face. */
+export function ExploreKickoutCard({ onExplore }: { onExplore: () => void }) {
+  return (
+    <div className={cn(cardClass, "mt-5 flex flex-wrap items-center justify-between gap-4 px-5 py-4")}>
+      <div className="flex min-w-0 items-center gap-3.5">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800">
+          <HuggingFaceLogo className="size-5" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100">
+            Explore more models on Hugging Face
+          </p>
+          <p className="text-xs text-slate-500">
+            Search any GGUF quant, finetune, or uncensored variant — assessed for your machine
+          </p>
+        </div>
+      </div>
+      <Button variant="outline" size="sm" onClick={onExplore}>
+        Explore
+        <ArrowRightIcon aria-hidden="true" />
+      </Button>
+    </div>
+  )
+}
+
 /**
  * The user's visible models: one row each, opened in place, with search and filters for this list only. It is shown
  * only while some model is visible, so "No models match." means the search or filters left none.
  */
-export function YourModels({ models, action, onExploreQuants, onRemove, onDrafter, onContext, onQuickContext, defaultOpen = null }: {
+export function YourModels({ models, action, onExploreQuants, onRemove, onDrafter, onContext, onQuickContext, onOpenFolders, defaultOpen = null }: {
   models: readonly OwnedModel[]; action: (model: OwnedModel) => ReactNode; onExploreQuants: (model: OwnedModel) => void
   onRemove: (model: OwnedModel) => void; onDrafter: (model: OwnedModel) => void
   onContext?: (model: OwnedModel) => void
   onQuickContext?: (model: OwnedModel, tokens: number) => void
+  onOpenFolders?: () => void
   defaultOpen?: string | null
 }) {
   const [open, setOpen] = useState<string | null>(defaultOpen)
@@ -293,6 +319,12 @@ export function YourModels({ models, action, onExploreQuants, onRemove, onDrafte
     <div className="mb-2 flex items-center justify-between gap-2 text-xs text-slate-500">
       <span className="tabular-nums">{shown.length === 1 ? "1 downloaded model" : `${shown.length} downloaded models`}</span>
       <div className="flex items-center gap-1">
+        {onOpenFolders && (
+          <Button size="sm" variant="ghost" onClick={onOpenFolders} className="h-7 gap-1.5 px-2 text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">
+            <FolderOpenIcon aria-hidden="true" className="size-3.5" />
+            Model folders
+          </Button>
+        )}
         <FindToggle value={find} onChange={setFind} placeholder="Find in your models" />
         <FilterMenu filters={filters} setFilters={setFilters} labs={labs} />
       </div>

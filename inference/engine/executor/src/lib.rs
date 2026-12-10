@@ -124,7 +124,7 @@ pub use domain::{
     ExpertMeasures, LoadCosts, LoadMeasures, ExpertCover, ExpertResidency, ExpertResizes, HeldBy, HostResidency, ThreadHeld, OptionalComponent,
     ExpertTargets, HeadFlight, LaunchDuration, LoadCharge, MemoryRead, MemoryReading, MemoryResponse, NativeFamily, OpenRequirements,
     PendingOperationOutcome, PhysicalDecision, PrimingCompletionFlight, ProgramFamily,
-    ReservedResources, ResumeState, RunningBegun, RunningPressure, StateBindings, StateBytes, StoreAllocation, StoreStateBytes, SubmitFailure, request_slot_bytes,
+    ReservedResources, ResumeState, RunningBegun, RunningPressure, StateBindings, StateBytes, StoreAllocation, StoreStateBytes, SubmitFailure, operations_require_head, request_slot_bytes,
     TargetContinuation, TargetFlight, TargetHostTiming, TrafficHold, VisionFlight, SizingFigures, SizingTerm, SizingTerms,
 };
 #[cfg(any(test, feature = "fixtures"))]
@@ -178,8 +178,8 @@ pub use operators::vision::{VisionEntry, VisionKernel};
 pub use planning::{
     growth_target,
     ArtifactComponent, ArtifactComponentKind, AssessmentFit, AssessmentFitVerdict,
-    AssessmentGraphResourceBounds, AssessmentHeaderBounds, AssessmentMemoryBounds, TargetGraphBounds, UndraftedBounds, VisionGraphBounds,
-    AssessmentMemoryCharge, AssessmentMemoryTerms, AttentionBinding, AttentionShape, StoreDemands, prompt_places_at,
+    AssessmentGraphResourceBounds, AssessmentHeaderBounds, AssessmentMemoryBounds, TargetGraphBounds, UndraftedBounds, VisionGraphBounds, VisionGraphRuntimeBounds,
+    AssessmentMemoryCharge, AssessmentMemoryTerms, AttentionBinding, AttentionShape, StoreDemands, device_supports_streamed_experts, prompt_places_at,
     RoundingArgs,
     BackendPlan,
     BankAllocation, BankBinding, BankSubstrate, BankTier, ConveyorCarrier, ExpertBankPlan, Holding, HostTier, StoredPart, StoredStack,
@@ -213,7 +213,7 @@ pub fn head_admitted(definition: &magnitude_family_contracts::ModelDefinition) -
 pub use residency::{
     ComponentLoader, ImportArtifactTensor, ResidentWeight, Stored, StoredTensor, WeightImportError,
 };
-pub use experts::LoadPools;
+pub use experts::{LoadComplete, LoadPools};
 pub use residency::{ImportReport, ResidencyStore};
 pub use storage_thread::Releases;
 pub use resident_weights::{

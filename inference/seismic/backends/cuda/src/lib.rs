@@ -12,7 +12,6 @@ mod enqueue;
 mod executor;
 mod graph_cost;
 pub mod model;
-#[cfg(not(target_os = "windows"))]
 mod nvml;
 pub mod nvrtc;
 mod open;
@@ -144,7 +143,7 @@ pub use compile::NativeCandidate;
 pub use direct::{DagToken, DirectExternalOp};
 pub use peer::BatchOpKind;
 pub use executor::{
-    wddm_non_local_headroom, CudaStores, Device, Executor, MemoryInfo, NativeStream,
+    wddm_non_local_headroom, wddm_non_local_room, CudaStores, Device, Executor, MemoryInfo, NativeStream,
 };
 pub use graph_cost::{graph_cost, UNMEASURED as UNMEASURED_GRAPH_COST};
 pub use open::{open, open_analytical, usable_memory_bytes, OpenedCuda};

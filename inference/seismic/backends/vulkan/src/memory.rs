@@ -49,6 +49,7 @@ const COMMAND_SUBMIT_HEADROOM_MIN: u64 = 16 << 20;
 /// The stores of the embedder's ledger a device's memory lies in, which it
 /// is opened with: each memory type's (kind's), and host RAM's, which
 /// staging is charged to whatever heap it is on.
+#[derive(Clone)]
 pub struct MemoryStores {
     pub kinds: Vec<(u32, Arc<dyn Store>)>,
     pub host: Arc<dyn Store>,
@@ -516,6 +517,50 @@ struct DriverMemory {
     /// `usage >= held`, so silent TTM eviction (`usage < held`) never zeroes
     /// the driver submission reserve.
     peak_driver: AtomicU64,
+    /// Coherent residency state for discrete `DEVICE_LOCAL` eviction detection,
+    /// updated only inside transition-quiet epochs (`unheld_snapshot`) and
+    /// decremented inside `Memory::free`'s transition.
+    residency: Mutex<ResidencyState>,
+}
+
+/// Coherent per-epoch residency tracker used to distinguish true `DEVICE_LOCAL`
+/// eviction/demotion (WDDM Local->NonLocal spill or amdgpu TTM VRAM->GTT
+/// eviction) from normal post-allocation `VK_EXT_memory_budget` counter lag.
+#[derive(Clone, Copy, Debug, Default)]
+struct ResidencyState {
+    /// Highest `device_usage` confirmed resident on `device_heaps` up to live
+    /// `device_held`, decremented in lockstep whenever `Memory::free` releases
+    /// a `device_heaps` block.
+    confirmed_resident: u64,
+    /// Peak non-device-local driver/outside usage (`non_local_usage - non_local_held`)
+    /// observed while every `device_heaps` block was locally resident
+    /// (`device_usage >= device_held`), absorbing normal command-buffer and
+    /// descriptor-pool overhead on the shared/GTT heap.
+    non_local_beyond: u64,
+    /// Edge-trigger state for eviction warning / recovery info logging.
+    eviction_active: bool,
+}
+
+/// Minimum confirmed residency loss on `device_heaps` (`confirmed_resident -
+/// device_usage`) treated as active VRAM eviction rather than page-granularity
+/// counter jitter (16 MiB).
+const LOCAL_EVICTION_THRESHOLD: u64 = 16 << 20;
+
+/// Minimum cross-heap spill (`min(device_held - device_usage, non_local_spill)`)
+/// treated as active VRAM eviction when newly allocated `DEVICE_LOCAL` blocks
+/// are placed directly into shared/GTT memory before ever being observed in
+/// `confirmed_resident` (64 MiB).
+const CROSS_HEAP_EVICTION_THRESHOLD: u64 = 64 << 20;
+
+/// Detected `DEVICE_LOCAL` eviction on one coherent `unheld_snapshot` epoch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LocalEviction {
+    /// Confirmed evicted bytes (`max(cross_heap_spill, lost_residency)`).
+    bytes: u64,
+    /// True when eviction exceeds `LOCAL_EVICTION_THRESHOLD` (for previously
+    /// resident VRAM) or `CROSS_HEAP_EVICTION_THRESHOLD` (for cross-heap spill),
+    /// meaning local VRAM is actively overcommitted and free room is 0.
+    active: bool,
 }
 
 /// One reading of the device heaps, settled ([`settle`]).
@@ -668,6 +713,13 @@ impl Memory {
         }
         let heap_blocks = (0..layout.heaps.len()).map(|_| AtomicU64::new(0)).collect();
         let initial_budgets = crate::device::heap_budgets(&instance, physical);
+        let initial_non_local_beyond: u64 = layout
+            .heaps
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| !h.device_local)
+            .map(|(i, _)| initial_budgets[i].usage)
+            .sum();
         let memory = Self {
             device_kinds,
             upload_kinds,
@@ -697,6 +749,11 @@ impl Memory {
                 baseline,
                 beyond: AtomicU64::new(baseline),
                 peak_driver: AtomicU64::new(0),
+                residency: Mutex::new(ResidencyState {
+                    confirmed_resident: 0,
+                    non_local_beyond: initial_non_local_beyond,
+                    eviction_active: false,
+                }),
             },
         };
         tracing::info!(
@@ -736,7 +793,16 @@ impl Memory {
             Held::Driver => None,
         };
         let _transition = self.transition();
-        self.device_blocks.fetch_sub(block.counted_bytes(&self.device_heaps), Ordering::SeqCst);
+        let freed_device = block.counted_bytes(&self.device_heaps);
+        self.device_blocks.fetch_sub(freed_device, Ordering::SeqCst);
+        if freed_device > 0 {
+            let mut residency = self
+                .driver
+                .residency
+                .lock()
+                .expect("residency lock poisoned");
+            residency.confirmed_resident = residency.confirmed_resident.saturating_sub(freed_device);
+        }
         self.heap_blocks[block.heap as usize].fetch_sub(block.allocated_bytes, Ordering::SeqCst);
         destroy_block(device, block);
         self.objects.fetch_sub(1, Ordering::SeqCst);
@@ -775,16 +841,18 @@ impl Memory {
             let change = driver.change();
             *charge = (snap.settled.driver > 0).then(|| Charge::took(&change, driver, snap.settled.driver, Wiring::Pageable));
         }
+        let submit_reserve = self.non_device_local_submit_reserve();
         let room = self
             .device_heaps
             .iter()
             .map(|&heap| {
                 let idx = heap as usize;
-                device_local_heap_room(
+                reconcile_heap_room(
                     self.layout.heaps[idx].bytes,
-                    snap.budgets[idx].budget,
-                    snap.budgets[idx].usage,
+                    self.layout.heaps[idx].device_local,
+                    snap.budgets[idx],
                     snap.heap_held[idx],
+                    submit_reserve,
                 )
             })
             .sum::<u64>();
@@ -796,8 +864,10 @@ impl Memory {
         // transition-quiet epoch as `snap.budgets`/`snap.settled` prevents a
         // concurrent block release from double-subtracting freed bytes.
         let unshown_beyond = unshown_beyond_bytes(snap.settled, snap.device_held, usage);
-        room.saturating_sub(unshown_beyond)
-            .saturating_sub(self.device_local_additional_driver_reserve(snap.settled.driver))
+        let room = room
+            .saturating_sub(unshown_beyond)
+            .saturating_sub(self.device_local_additional_driver_reserve(snap.settled.driver));
+        apply_local_eviction(room, snap.local_eviction)
     }
 
     /// Additional reconciled driver headroom (`peak_driver - live_driver`) kept
@@ -849,9 +919,10 @@ impl Memory {
                     snap.heap_held[heap_index],
                 );
                 let unshown_beyond = unshown_beyond_bytes(snap.settled, snap.device_held, device_usage);
-                base_room
+                let room = base_room
                     .saturating_sub(unshown_beyond)
-                    .saturating_sub(self.device_local_additional_driver_reserve(snap.settled.driver))
+                    .saturating_sub(self.device_local_additional_driver_reserve(snap.settled.driver));
+                apply_local_eviction(room, snap.local_eviction)
             })
     }
 
@@ -885,6 +956,11 @@ impl Memory {
                 .map(|b| b.load(Ordering::SeqCst))
                 .collect();
             let budgets = crate::device::heap_budgets(&self.instance, self.physical);
+            let mut residency = self
+                .driver
+                .residency
+                .lock()
+                .expect("residency lock poisoned");
             if self.transitions_begun.load(Ordering::SeqCst) == begun {
                 let usage = self.device_heaps.iter().map(|&heap| budgets[heap as usize].usage).sum::<u64>();
                 let settled = settle(usage, device_held, self.driver.baseline, self.driver.beyond.load(Ordering::SeqCst));
@@ -892,11 +968,77 @@ impl Memory {
                     self.driver.beyond.store(settled.beyond, Ordering::SeqCst);
                     self.driver.peak_driver.fetch_max(settled.driver, Ordering::SeqCst);
                 }
+                let has_non_local = self.host_tier_heap.is_some();
+                let (non_local_held, non_local_usage) = if has_non_local {
+                    self.layout
+                        .heaps
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, h)| !h.device_local)
+                        .fold((0u64, 0u64), |(held_acc, usage_acc), (i, _)| {
+                            (
+                                held_acc.saturating_add(heap_held[i]),
+                                usage_acc.saturating_add(budgets[i].usage),
+                            )
+                        })
+                } else {
+                    (0, 0)
+                };
+                residency.confirmed_resident = residency
+                    .confirmed_resident
+                    .min(device_held)
+                    .max(usage.min(device_held));
+                if usage >= device_held {
+                    residency.non_local_beyond = residency
+                        .non_local_beyond
+                        .max(non_local_usage.saturating_sub(non_local_held));
+                }
+                let local_eviction = detect_local_eviction(
+                    has_non_local,
+                    device_held,
+                    usage,
+                    residency.confirmed_resident,
+                    non_local_held,
+                    non_local_usage,
+                    residency.non_local_beyond,
+                );
+                let prev_active = residency.eviction_active;
+                residency.eviction_active = local_eviction.active;
+                let confirmed_resident = residency.confirmed_resident;
+                let non_local_beyond = residency.non_local_beyond;
+                drop(residency);
+                if local_eviction.active && !prev_active {
+                    let device_budget: u64 = self
+                        .device_heaps
+                        .iter()
+                        .map(|&heap| budgets[heap as usize].budget)
+                        .sum();
+                    tracing::warn!(
+                        device_held,
+                        device_usage = usage,
+                        device_budget,
+                        confirmed_resident,
+                        non_local_held,
+                        non_local_usage,
+                        non_local_beyond,
+                        evicted = local_eviction.bytes,
+                        "Vulkan DEVICE_LOCAL eviction detected; reporting 0 free VRAM to trigger bank shrink"
+                    );
+                } else if !local_eviction.active && prev_active {
+                    tracing::info!(
+                        device_held,
+                        device_usage = usage,
+                        non_local_held,
+                        non_local_usage,
+                        "Vulkan DEVICE_LOCAL residency recovered after eviction"
+                    );
+                }
                 return ReconcileSnapshot {
                     budgets,
                     settled,
                     device_held,
                     heap_held,
+                    local_eviction,
                 };
             }
         }
@@ -1073,13 +1215,21 @@ impl Memory {
             }
         }
         let room = self.candidate_block_room(pool, &pool.last, &snap);
-        if let Err(error) = admit_last_pool_candidate(least, room, mandatory_submission) {
+        let non_local = if mandatory_submission || self.layout.heaps[pool.last.heap as usize].device_local {
+            None
+        } else {
+            let idx = pool.last.heap as usize;
+            self.non_device_local_room_at(idx, snap.budgets[idx], snap.heap_held[idx])
+                .map(|non_local| (pool.last.heap, non_local))
+        };
+        if let Err(error) = admit_last_pool_candidate(least, room, non_local, mandatory_submission) {
             self.log_terminal_refusal("pool_block", pool.last, least, &snap.budgets, &error);
             return Err(error);
         }
         let holding = match charge(&pool.last, room) {
             Ok(holding) => holding,
             Err(error) => {
+                let error = self.tag_heap_refusal(pool.last.heap, error);
                 if error.capacity_refusal().is_some() {
                     self.log_terminal_refusal("pool_block", pool.last, least, &snap.budgets, &error);
                 }
@@ -1097,6 +1247,7 @@ impl Memory {
         ) {
             Ok(created) => Ok(created),
             Err(error) => {
+                let error = self.tag_heap_refusal(pool.last.heap, error);
                 if error.capacity_refusal().is_some() {
                     let fresh = crate::device::heap_budgets(&self.instance, self.physical);
                     self.log_terminal_refusal("pool_block", pool.last, least, &fresh, &error);
@@ -1194,6 +1345,21 @@ impl Memory {
             .map(|room| room.available)
     }
 
+    fn non_device_local_submit_reserve(&self) -> u64 {
+        let device_local_bytes: u64 = self
+            .layout
+            .heaps
+            .iter()
+            .filter(|h| h.device_local)
+            .map(|h| h.bytes)
+            .sum();
+        let staging_unit = crate::device::staging_bytes_for_device(device_local_bytes, None);
+        let staging_bound = staging_unit.saturating_mul(2);
+        let upload_bound = self.least_object.max(staging_unit);
+        let command_bound = staging_unit.max(COMMAND_SUBMIT_HEADROOM_MIN);
+        submit_reserve_bytes(staging_bound, upload_bound, command_bound)
+    }
+
     fn non_device_local_room_at(
         &self,
         heap_index: usize,
@@ -1206,18 +1372,7 @@ impl Memory {
         // driver.baseline`: on UMA that driver usage is already inside
         // `reported.usage` (subtracting it again double-counts), and on
         // discrete GPUs `driver.beyond` measures VRAM, not GTT.
-        let device_local_bytes: u64 = self
-            .layout
-            .heaps
-            .iter()
-            .filter(|h| h.device_local)
-            .map(|h| h.bytes)
-            .sum();
-        let staging_unit = crate::device::staging_bytes_for_device(device_local_bytes, None);
-        let staging_bound = staging_unit.saturating_mul(2);
-        let upload_bound = self.least_object.max(staging_unit);
-        let command_bound = staging_unit.max(COMMAND_SUBMIT_HEADROOM_MIN);
-        let submit_reserve = submit_reserve_bytes(staging_bound, upload_bound, command_bound);
+        let submit_reserve = self.non_device_local_submit_reserve();
         Some(non_device_local_room(
             self.layout.heaps[heap_index].bytes,
             reported.budget,
@@ -1227,14 +1382,60 @@ impl Memory {
         ))
     }
 
-    /// Live headroom for additional host-tier pool blocks on a discrete
-    /// device's non-device-local (GTT) heap, or `None` when the device has no
-    /// separate non-device-local host-tier heap.
-    pub(crate) fn host_tier_headroom(&self) -> Option<u64> {
+    /// Live headroom `(available, excess)` for host-tier pool blocks on a
+    /// discrete device's non-device-local (GTT / WDDM shared) heap, or `None`
+    /// when the device has no separate non-device-local host-tier heap.
+    pub(crate) fn host_tier_room(&self) -> Option<(u64, u64)> {
         let heap = self.host_tier_heap?;
         let budgets = crate::device::heap_budgets(&self.instance, self.physical);
         self.non_device_local_room(heap, &budgets)
-            .map(|room| room.available)
+            .map(|room| (room.available, room.excess))
+    }
+
+    /// Whether `heap` is a non-device-local heap distinct from `device_heaps`
+    /// (i.e. a discrete GPU's host/shared heap, not VRAM or a unified GPU's
+    /// shared device heap).
+    pub(crate) fn is_host_only_heap(&self, heap: u32) -> bool {
+        !self.device_heaps.contains(&heap)
+            && !self.layout.heaps[heap as usize].device_local
+    }
+
+    /// Reading for a `VK_ERROR_OUT_OF_DEVICE_MEMORY` refusal targeting `heap`:
+    /// reports `RefusalReading::HeapReserve` for non-device-local heaps (never
+    /// misreporting `device_heaps` VRAM) and `RefusalReading::HeapBudget` over
+    /// `device_heaps` for `DEVICE_LOCAL` heaps.
+    pub(crate) fn heap_refusal_reading(&self, heap: u32) -> RefusalReading {
+        let budgets = crate::device::heap_budgets(&self.instance, self.physical);
+        if let Some(room) = self.non_device_local_room(heap, &budgets) {
+            RefusalReading::HeapReserve {
+                heap,
+                budget: room.effective_budget,
+                usage: room.effective_usage,
+                reserve: room.submit_reserve,
+            }
+        } else {
+            let budget = self.memory_budget();
+            RefusalReading::HeapBudget {
+                budget: budget.heap_budget_bytes,
+                usage: budget.heap_usage_bytes,
+            }
+        }
+    }
+
+    /// Preserve store identity for a bare `AllocationCapacity` refusal on a
+    /// discrete GPU's host-only heap so executor callers attribute it to
+    /// `ResourceKind::HostStaging` rather than `ResourceKind::DeviceMemory`.
+    fn tag_heap_refusal(&self, heap: u32, error: ExecutionError) -> ExecutionError {
+        if !self.is_host_only_heap(heap) {
+            return error;
+        }
+        match error {
+            ExecutionError::AllocationCapacity { required, .. } => ExecutionError::DeviceRefused {
+                required: u64::try_from(&required).unwrap_or(u64::MAX),
+                reading: RefusalReading::Host,
+            },
+            other => other,
+        }
     }
 
     /// A block of its own of `bytes` on the first kind of `kinds` that admits
@@ -1307,7 +1508,7 @@ impl Memory {
         let charge = match Charge::take(&change, entry, bytes, Wiring::Pageable) {
             Ok(charge) => charge,
             Err(refused) => {
-                let error = ExecutionError::from(refused);
+                let error = self.tag_heap_refusal(pool.heap, ExecutionError::from(refused));
                 self.log_terminal_refusal("granule_block", pool, required, &budgets, &error);
                 return Err(error);
             }
@@ -1323,6 +1524,7 @@ impl Memory {
         ) {
             Ok(created) => created,
             Err(error) => {
+                let error = self.tag_heap_refusal(pool.heap, error);
                 if error.capacity_refusal().is_some() {
                     let fresh = crate::device::heap_budgets(&self.instance, self.physical);
                     self.log_terminal_refusal("granule_block", pool, required, &fresh, &error);
@@ -1500,6 +1702,7 @@ struct NonDeviceLocalRoom {
     effective_usage: u64,
     submit_reserve: u64,
     available: u64,
+    excess: u64,
 }
 
 /// Compute the non-device-local headroom reserved for unallocated future
@@ -1516,15 +1719,30 @@ fn submit_reserve_bytes(staging_bytes: u64, upload_bytes: u64, command_bytes: u6
 /// `least <= room` consistently with `pool.passable` (so a single-type pool
 /// never bypasses the physical heap reserve), while mandatory submission
 /// staging (`mandatory_submission == true`) may proceed to the driver.
+/// Non-device-local refusals emit [`RefusalReading::HeapReserve`] (matching
+/// [`Memory::block_kinds`]) so callers preserve heap/store identity and never
+/// misattribute shared-heap exhaustion to `DEVICE_LOCAL` VRAM.
 fn admit_last_pool_candidate(
     least: u64,
     room: u64,
+    non_local: Option<(u32, NonDeviceLocalRoom)>,
     mandatory_submission: bool,
 ) -> Result<(), ExecutionError> {
     if !mandatory_submission && least > room {
-        return Err(ExecutionError::AllocationCapacity {
-            required: least.into(),
-            available: room,
+        return Err(match non_local {
+            Some((heap, non_local)) => ExecutionError::DeviceRefused {
+                required: least,
+                reading: RefusalReading::HeapReserve {
+                    heap,
+                    budget: non_local.effective_budget,
+                    usage: non_local.effective_usage,
+                    reserve: non_local.submit_reserve,
+                },
+            },
+            None => ExecutionError::AllocationCapacity {
+                required: least.into(),
+                available: room,
+            },
         });
     }
     Ok(())
@@ -1546,6 +1764,61 @@ struct ReconcileSnapshot {
     settled: Settled,
     device_held: u64,
     heap_held: Vec<u64>,
+    local_eviction: LocalEviction,
+}
+
+/// Detect confirmed `DEVICE_LOCAL` eviction/demotion (Windows WDDM VidMm
+/// Local->NonLocal spill or Linux amdgpu TTM VRAM->GTT eviction) while
+/// avoiding false positives from post-allocation `VK_EXT_memory_budget`
+/// counter lag:
+/// - `cross_heap`: `device_held - device_usage` matched by excess usage on
+///   non-device-local (shared/GTT) heaps above tracked non-local blocks and
+///   normal non-local driver overhead (`non_local_beyond`). Catches both
+///   runtime demotion and brand-new blocks placed directly into shared memory.
+/// - `lost_residency`: bytes previously confirmed resident on `device_heaps`
+///   (`confirmed_resident`, decremented on `Memory::free`) that have since
+///   disappeared from `device_usage`.
+///
+/// Unified GPUs without a separate non-device-local heap (`has_non_local ==
+/// false`) always report `LocalEviction::default()`.
+fn detect_local_eviction(
+    has_non_local: bool,
+    device_held: u64,
+    device_usage: u64,
+    confirmed_resident: u64,
+    non_local_held: u64,
+    non_local_usage: u64,
+    non_local_beyond: u64,
+) -> LocalEviction {
+    if !has_non_local {
+        return LocalEviction::default();
+    }
+    let local_shortfall = device_held.saturating_sub(device_usage);
+    if local_shortfall == 0 {
+        return LocalEviction::default();
+    }
+    let non_local_spill = non_local_usage
+        .saturating_sub(non_local_held.saturating_add(non_local_beyond));
+    let cross_heap = local_shortfall.min(non_local_spill);
+    let lost_residency = confirmed_resident
+        .min(device_held)
+        .saturating_sub(device_usage);
+    let bytes = cross_heap.max(lost_residency);
+    let active = lost_residency >= LOCAL_EVICTION_THRESHOLD
+        || cross_heap >= CROSS_HEAP_EVICTION_THRESHOLD;
+    LocalEviction { bytes, active }
+}
+
+/// Apply detected `DEVICE_LOCAL` eviction to computed local heap room: when
+/// active eviction is present, local VRAM has 0 free headroom so the ledger
+/// shrinks elastic banks and blocks new `DEVICE_LOCAL` allocations until
+/// residency recovers; below threshold, deducts conservatively.
+fn apply_local_eviction(room: u64, eviction: LocalEviction) -> u64 {
+    if eviction.active {
+        0
+    } else {
+        room.saturating_sub(eviction.bytes)
+    }
 }
 
 /// Admissible `DEVICE_LOCAL` headroom computed from a single coherent
@@ -1572,6 +1845,28 @@ fn coherent_device_local_block_room(
     device_local_heap_room(heap_size, heap_budget, heap_usage, tracked_usage)
         .saturating_sub(unshown_beyond)
         .saturating_sub(additional_driver)
+}
+
+/// Admissible headroom on one heap in `device_heaps` during [`Memory::reconcile`]:
+/// - `DEVICE_LOCAL` heaps use `device_local_heap_room` (no `submit_reserve` deduction).
+/// - Non-device-local heaps included in `device_heaps` on unified 2-heap APUs
+///   (e.g. Windows AMD Radeon 780M / Strix Halo shared Windows RAM heap) deduct
+///   `submit_reserve` via `non_device_local_room`, matching `candidate_block_room`
+///   and `block_kinds` by construction so the ledger never admits bytes that
+///   physical pool allocation refuses (#393).
+fn reconcile_heap_room(
+    heap_bytes: u64,
+    device_local: bool,
+    reported: crate::HeapBudget,
+    tracked: u64,
+    submit_reserve: u64,
+) -> u64 {
+    if device_local {
+        device_local_heap_room(heap_bytes, reported.budget, reported.usage, tracked)
+    } else {
+        non_device_local_room(heap_bytes, reported.budget, reported.usage, tracked, submit_reserve)
+            .available
+    }
 }
 
 /// Available bytes on a `DEVICE_LOCAL` heap: respects the live `heap_budget`
@@ -1608,14 +1903,15 @@ fn non_device_local_room(
         heap_size
     };
     let effective_usage = heap_usage.max(tracked_usage);
-    let available = effective_budget
-        .saturating_sub(submit_reserve)
-        .saturating_sub(effective_usage);
+    let limit = effective_budget.saturating_sub(submit_reserve);
+    let available = limit.saturating_sub(effective_usage);
+    let excess = effective_usage.saturating_sub(limit);
     NonDeviceLocalRoom {
         effective_budget,
         effective_usage,
         submit_reserve,
         available,
+        excess,
     }
 }
 
@@ -1720,10 +2016,11 @@ fn create_block(
     }
     let bytes = holding.bytes();
     let info = block_buffer_create_info(bytes, shader_addressable, memory_owner.families.as_slice());
-    let buffer = crate::device::memory_call(
+    let buffer = crate::device::memory_call_on_heap(
         unsafe { device.create_buffer(&info, None) },
         "vkCreateBuffer",
         bytes,
+        pool.heap,
         memory_owner,
         ExecutionError::AllocationFailed,
     )?;
@@ -1763,10 +2060,11 @@ fn create_block(
         priority_info = priority_info.priority(priority);
         allocate = allocate.push_next(&mut priority_info);
     }
-    let memory = match crate::device::memory_call(
+    let memory = match crate::device::memory_call_on_heap(
         unsafe { device.allocate_memory(&allocate, None) },
         "vkAllocateMemory",
         bytes,
+        pool.heap,
         memory_owner,
         ExecutionError::AllocationFailed,
     ) {
@@ -1776,18 +2074,20 @@ fn create_block(
             return Err(error);
         }
     };
-    let bound = crate::device::memory_call(
+    let bound = crate::device::memory_call_on_heap(
         unsafe { device.bind_buffer_memory(buffer, memory, 0) },
         "vkBindBufferMemory",
         bytes,
+        pool.heap,
         memory_owner,
         ExecutionError::AllocationFailed,
     );
     let mapped = bound.and_then(|()| match pool.mapped {
-        true => crate::device::memory_call(
+        true => crate::device::memory_call_on_heap(
             unsafe { device.map_memory(memory, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()) },
             "vkMapMemory",
             bytes,
+            pool.heap,
             memory_owner,
             ExecutionError::AllocationFailed,
         )
@@ -2178,14 +2478,39 @@ mod tests {
         assert!(admissible_room < least);
         // A one-type storage pool (`passable` empty, hits `pool.last` directly)
         // must refuse rather than bypass the tracked-usage floor.
-        let err = admit_last_pool_candidate(least, admissible_room, false)
+        let err = admit_last_pool_candidate(least, admissible_room, None, false)
             .expect_err("non-staging single-type pool must refuse when admissible room < least");
         assert!(matches!(
             err,
             ExecutionError::AllocationCapacity { available, .. } if available == admissible_room
         ));
         // Mandatory submission staging is permitted to draw from the reserve.
-        assert!(admit_last_pool_candidate(least, admissible_room, true).is_ok());
+        assert!(admit_last_pool_candidate(least, admissible_room, None, true).is_ok());
+
+        // Non-device-local (shared/GTT) heap refusal must emit `HeapReserve`
+        // carrying the exact heap index and room so discrete-GPU callers route
+        // relief to `HostStaging` rather than `DeviceMemory`.
+        let non_local = non_device_local_room(16 * GIB, 16 * GIB, 0, 16 * GIB - 512 * MIB, 512 * MIB);
+        assert_eq!(non_local.available, 0);
+        assert_eq!(non_local.excess, 0);
+        let shared_err = admit_last_pool_candidate(least, non_local.available, Some((1, non_local)), false)
+            .expect_err("exhausted non-device-local heap must refuse");
+        assert_eq!(shared_err.capacity_refusal(), Some((least, 0)));
+        assert!(matches!(
+            shared_err,
+            ExecutionError::DeviceRefused {
+                required,
+                reading: RefusalReading::HeapReserve { heap: 1, budget, usage, reserve },
+            } if required == least
+                && budget == non_local.effective_budget
+                && usage == non_local.effective_usage
+                && reserve == non_local.submit_reserve
+        ));
+        // When external budget tightens below tracked usage + reserve, `excess`
+        // reports the exact overage so elastic host banks can shrink.
+        let tightened = non_device_local_room(16 * GIB, 12 * GIB, 13 * GIB, 13 * GIB, 512 * MIB);
+        assert_eq!(tightened.available, 0);
+        assert_eq!(tightened.excess, GIB + 512 * MIB);
     }
 
     #[test]
@@ -2224,7 +2549,7 @@ mod tests {
         );
         assert_eq!(coherent_room, unreserved_dip_room - 80 * MIB);
         assert!(coherent_room < least);
-        let err = admit_last_pool_candidate(least, coherent_room, false)
+        let err = admit_last_pool_candidate(least, coherent_room, None, false)
             .expect_err("peak-to-dip transient free bytes must not admit final storage candidate");
         assert!(matches!(
             err,
@@ -2266,7 +2591,7 @@ mod tests {
         );
         assert_eq!(coherent_room, floor_only_room - prior_beyond);
         assert!(coherent_room < least);
-        let err = admit_last_pool_candidate(least, coherent_room, false)
+        let err = admit_last_pool_candidate(least, coherent_room, None, false)
             .expect_err("usage < held must deduct carried unshown_beyond before admitting pool.last");
         assert!(matches!(
             err,
@@ -2396,7 +2721,7 @@ mod tests {
         let slab = 1_413_120u64;
         let block = seismic_memory::pool::block_bytes(seismic_memory::pool::BlockSizing {
             granule: slab,
-            allocations: seismic_topology::NativeAllocations { least, granularity: 1 },
+            allocations: seismic_topology::NativeAllocations { least, granularity: 1, max_allocation: u64::MAX },
         })
         .unwrap();
         assert_eq!(block.granules(slab), 9);
@@ -2514,6 +2839,28 @@ mod tests {
     }
 
     #[test]
+    fn resolve_memory_type_on_arrow_lake_anv_never_uses_non_coherent_cached_for_mapped() {
+        use crate::device_info::{MemoryHeap, MemoryLayout, MemoryType};
+        const GIB: u64 = 1 << 30;
+        // Intel Arrow Lake / Meteor Lake non-LLC Mesa ANV (#423):
+        // type 0 = DL, type 1 = DL|HV|HC (uncached coherent), type 2 = DL|HV|C (non-coherent).
+        let layout = MemoryLayout {
+            heaps: vec![MemoryHeap { bytes: 24 * GIB, device_local: true }],
+            types: vec![
+                MemoryType { heap: 0, device_local: true, host_visible: false, host_coherent: false, host_cached: false },
+                MemoryType { heap: 0, device_local: true, host_visible: true, host_coherent: true, host_cached: false },
+                MemoryType { heap: 0, device_local: true, host_visible: true, host_coherent: false, host_cached: true },
+            ],
+        };
+
+        let shared = pool_type(&layout, 1, 0b111).unwrap();
+        assert_eq!(shared, PoolType { kind: 1, memory_type: 1, heap: 0, mapped: true });
+
+        // Even if type 1's bit is clear, must never fall back to non-coherent type 2.
+        assert!(pool_type(&layout, 1, 0b101).is_err());
+    }
+
+    #[test]
     fn charged_with_first_avoids_double_charging_own_and_tolerates_padding() {
         const MIB: u64 = 1 << 20;
         let identity = seismic_topology::StoreIdentity::HostRam;
@@ -2600,5 +2947,188 @@ mod tests {
         drop(first);
         assert_eq!(own_tally.held(), 0);
         assert_eq!(entry_tally.held(), 0);
+    }
+
+    /// BUG-045 regression test: Windows WDDM Local->NonLocal demotion (or Linux
+    /// amdgpu TTM VRAM->GTT eviction) must NOT be hidden as free VRAM when
+    /// `heap_budget > device_held`, while normal post-allocation counter lag,
+    /// small driver non-local jitter, normal frees, and unified GPUs must never
+    /// false-trigger eviction.
+    #[test]
+    fn detect_local_eviction_catches_wddm_demotion_without_lag_false_positives() {
+        const MIB: u64 = 1 << 20;
+        const GIB: u64 = 1 << 30;
+        let heap_size = 24 * GIB;
+        let heap_budget = 21 * GIB + 600 * MIB;
+        let device_held = 20 * GIB + 500 * MIB;
+        let non_local_beyond = 100 * MIB;
+
+        // 1. Steady state (`device_usage >= device_held`): zero eviction.
+        let steady = detect_local_eviction(
+            true,
+            device_held,
+            device_held + 128 * MIB,
+            device_held,
+            0,
+            non_local_beyond,
+            non_local_beyond,
+        );
+        assert_eq!(steady, LocalEviction { bytes: 0, active: false });
+        let steady_room = device_local_heap_room(heap_size, heap_budget, device_held + 128 * MIB, device_held);
+        assert_eq!(apply_local_eviction(steady_room, steady), steady_room);
+
+        // 2. WDDM demotes 4.4 GiB of previously-resident `DEVICE_LOCAL` blocks
+        //    into Shared GPU memory (`non_local_usage` jumps +4.4 GiB) while
+        //    `heap_budget` still sits 1.1 GiB above `device_held`.
+        let demoted = 4 * GIB + 400 * MIB;
+        let demoted_usage = device_held - demoted;
+        let raw_room = device_local_heap_room(heap_size, heap_budget, demoted_usage, device_held);
+        assert_eq!(raw_room, GIB + 100 * MIB, "floor alone hides eviction as 1.1 GiB free");
+        let wddm_evict = detect_local_eviction(
+            true,
+            device_held,
+            demoted_usage,
+            device_held,
+            0,
+            non_local_beyond + demoted,
+            non_local_beyond,
+        );
+        assert_eq!(wddm_evict, LocalEviction { bytes: demoted, active: true });
+        assert_eq!(
+            apply_local_eviction(raw_room, wddm_evict),
+            0,
+            "active WDDM demotion must report 0 free VRAM to force bank shrink"
+        );
+
+        // 3. Even if non-local usage did not rise (e.g. paged out / counter
+        //    difference), confirmed residency loss alone detects eviction.
+        let lost_only = detect_local_eviction(
+            true,
+            device_held,
+            demoted_usage,
+            device_held,
+            0,
+            non_local_beyond,
+            non_local_beyond,
+        );
+        assert_eq!(lost_only, LocalEviction { bytes: demoted, active: true });
+        assert_eq!(apply_local_eviction(raw_room, lost_only), 0);
+
+        // 4. Brand-new `DEVICE_LOCAL` block placed directly into Shared GPU
+        //    memory (`confirmed_resident` never saw it, `non_local_spill = 256 MiB >= 64 MiB`):
+        //    caught immediately by cross-heap spill proof.
+        let new_block = 256 * MIB;
+        let direct_spill = detect_local_eviction(
+            true,
+            device_held + new_block,
+            device_held,
+            device_held,
+            0,
+            non_local_beyond + new_block,
+            non_local_beyond,
+        );
+        assert_eq!(direct_spill, LocalEviction { bytes: new_block, active: true });
+        assert_eq!(apply_local_eviction(raw_room, direct_spill), 0);
+
+        // 5. Post-allocation counter lag (`device_held` grew by +1 GiB, driver
+        //    has not reflected it yet in `device_usage`, `confirmed_resident`
+        //    still equals prior `device_held`, zero non-local spill): NO eviction!
+        let lag_only = detect_local_eviction(
+            true,
+            device_held + GIB,
+            device_held,
+            device_held,
+            0,
+            non_local_beyond,
+            non_local_beyond,
+        );
+        assert_eq!(lag_only, LocalEviction { bytes: 0, active: false });
+        assert_eq!(apply_local_eviction(raw_room, lag_only), raw_room);
+
+        // 6. Post-allocation counter lag with minor 20 MiB non-local command-buffer
+        //    jitter (`< 64 MiB` threshold): deducts 20 MiB conservatively without
+        //    false-zeroing room.
+        let minor_jitter = detect_local_eviction(
+            true,
+            device_held + GIB,
+            device_held,
+            device_held,
+            0,
+            non_local_beyond + 20 * MIB,
+            non_local_beyond,
+        );
+        assert_eq!(minor_jitter, LocalEviction { bytes: 20 * MIB, active: false });
+        assert_eq!(apply_local_eviction(raw_room, minor_jitter), raw_room - 20 * MIB);
+
+        // 7. Unified GPU (`has_non_local == false`): always zero eviction by construction.
+        let unified = detect_local_eviction(
+            false,
+            device_held,
+            demoted_usage,
+            device_held,
+            0,
+            non_local_beyond + demoted,
+            non_local_beyond,
+        );
+        assert_eq!(unified, LocalEviction { bytes: 0, active: false });
+
+        // 8. After bank shrinks by 4.4 GiB (`device_held` and `confirmed_resident`
+        //    both drop by 4.4 GiB) and remaining blocks are resident: instant recovery.
+        let shrunk_held = device_held - demoted;
+        let recovered = detect_local_eviction(
+            true,
+            shrunk_held,
+            shrunk_held,
+            shrunk_held,
+            0,
+            non_local_beyond,
+            non_local_beyond,
+        );
+        assert_eq!(recovered, LocalEviction { bytes: 0, active: false });
+        let recovered_room = device_local_heap_room(heap_size, heap_budget, shrunk_held, shrunk_held);
+        assert_eq!(apply_local_eviction(recovered_room, recovered), recovered_room);
+    }
+
+    /// Regression for #393: on a 2-heap Windows AMD APU (Heap 0 non-device-local
+    /// shared Windows RAM + Heap 1 `DEVICE_LOCAL` BIOS carve-out, both in
+    /// `device_heaps`), `reconcile_heap_room` MUST deduct `submit_reserve` on the
+    /// non-device-local shared heap so `reconcile()` agrees with `block_kinds()`
+    /// and never admits bank slots that fail `Contract::Upload` pool allocation,
+    /// while leaving `DEVICE_LOCAL` heaps on discrete GPUs untouched.
+    #[test]
+    fn reconcile_heap_room_deducts_submit_reserve_only_on_non_device_local_unified_heaps() {
+        const MIB: u64 = 1 << 20;
+        const GIB: u64 = 1 << 30;
+        let submit_reserve = 384 * MIB;
+
+        // 16 GiB Radeon 780M Windows layout: 4 GiB DEVICE_LOCAL carve-out + 6 GiB shared budget.
+        let local_budget = crate::HeapBudget { budget: 3800 * MIB, usage: 500 * MIB };
+        let shared_budget = crate::HeapBudget { budget: 6 * GIB, usage: 500 * MIB };
+
+        let local_room = reconcile_heap_room(4 * GIB, true, local_budget, 500 * MIB, submit_reserve);
+        assert_eq!(
+            local_room,
+            device_local_heap_room(4 * GIB, local_budget.budget, local_budget.usage, 500 * MIB),
+            "DEVICE_LOCAL heaps must not deduct submit_reserve (discrete Vulkan unchanged)"
+        );
+
+        let shared_room = reconcile_heap_room(8 * GIB, false, shared_budget, 500 * MIB, submit_reserve);
+        let expected_shared = non_device_local_room(
+            8 * GIB,
+            shared_budget.budget,
+            shared_budget.usage,
+            500 * MIB,
+            submit_reserve,
+        )
+        .available;
+        assert_eq!(
+            shared_room, expected_shared,
+            "non-device-local shared heap in device_heaps must match non_device_local_room"
+        );
+        assert_eq!(
+            shared_room,
+            (6 * GIB - 500 * MIB) - submit_reserve,
+            "shared heap room must preserve full submit_reserve so block_kinds never refuses"
+        );
     }
 }

@@ -11,7 +11,7 @@ import { buildApplicationMenu } from "./application-menu"
 import { buildTrayMenu, MODEL_STATUS_ITEM } from "./tray-menu"
 import { loadTrayStatusRow } from "./tray-status"
 import { initializeLoginStartup, makeLoginStartup, WINDOWS_APPLICATION_ID } from "./login-startup"
-import { ApplicationUpdateFailed, ApplicationUpdateSource, makeApplicationUpdate, unavailableApplicationUpdate, readLinuxUpdateMetadata, makeUpdateIdentity, makeUpdateSchedule, makeLinuxUpdateSource, makeWindowsUpdateSource, hostedUpdateSource, startMacForegroundInstallation, macStartupUpdateOperation } from "@magnitudedev/daemon-management/application-update"
+import { ApplicationUpdateFailed, ApplicationUpdateSource, makeApplicationUpdate, unavailableApplicationUpdate, readLinuxUpdateMetadata, makeUpdateIdentity, makeUpdateSchedule, makeLinuxUpdateSource, makeWindowsUpdateSource, hostedUpdateSource, startMacForegroundInstallation, macStartupUpdateOperation, MAC_INSTALL_PREPARED_UPDATE_ARG } from "@magnitudedev/daemon-management/application-update"
 import { PreparedUpdateInstaller, reconcilePreparedUpdate, recordStartupFailure, installPreparedUpdate, UpdateHardwareSource, updateHardwareFromService, type UpdateInstallationIntent } from "@magnitudedev/daemon-management/application-update"
 import { isNewerVersion } from "@magnitudedev/release"
 import { LINUX_DESKTOP_EXECUTABLE_PATH } from "@magnitudedev/release/executables"
@@ -26,15 +26,15 @@ import { slate } from "@magnitudedev/client-common"
 import { DESKTOP_APP_ORIGIN, handleAppProtocol, resolveRendererDir } from "./app-protocol"
 import { developmentRelaunchExitCode, rendererServedByDevServer } from "./development-relaunch"
 import { relaunchLinuxPackage } from "./linux-relaunch"
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, shell, Tray } from "electron"
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, session, shell, Tray } from "electron"
 import { join, resolve, dirname } from "node:path"
 import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
 import { Cause, Context, Deferred, Duration, Effect, Either, Exit, Fiber, Layer, Option, Queue, Ref, Runtime, Schema, Schedule, Scope, Stream } from "effect"
 import { RpcServer } from "@effect/rpc"
 import {
-  acquireApplicationOwner, applicationStateDirectory, isUpdateInstallationActive, NativeHost, nativeHostLayer,
-  resolveApplicationProfile, applicationNativeHostPath, makeApplicationService, type ApplicationRuntime, type OwnerAgent, ownerDone, ownerResult,
+  acquireApplicationOwner, applicationStateDirectory, firstNonEmptyCaseInsensitive, isUpdateInstallationActive, NativeHost, nativeHostLayer,
+  redactProxyUrl, resolveApplicationProfile, applicationNativeHostPath, makeApplicationService, resolveServiceProxyEnvironment, type ApplicationRuntime, type OwnerAgent, ownerDone, ownerResult,
   serveApplicationControl, serveWindowsApplicationControl, type ApplicationControlOptions,
   LinuxTrayHost, linuxTrayHostLayer,
   unixPrivateFilePermissions, windowsPrivateFilePermissions, recoverWindowsUpdateDirectory,
@@ -54,12 +54,14 @@ import { resolveHarnessEnvironment } from "@magnitudedev/harness-connections"
 import { guardedCommandLayer } from "@magnitudedev/utils/guarded-command"
 import { MAGNITUDE_VERSION } from "@magnitudedev/version"
 import { desktopLogLayer } from "./desktop-log"
+import { configureElectronProxy, electronNetFetch } from "./proxy"
 
 app.setName("Edge")
 if (process.platform === "win32") app.setAppUserModelId(WINDOWS_APPLICATION_ID)
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, "../../..")
 const background = process.argv.includes("--background") || (process.platform === "darwin" && app.isPackaged && app.getLoginItemSettings({ type: "mainAppService" }).wasOpenedAtLogin)
+const installPreparedUpdateOnly = process.platform === "darwin" && app.isPackaged && process.argv.includes(MAC_INSTALL_PREPARED_UPDATE_ARG)
 const applicationRuntime: ApplicationRuntime = app.isPackaged
   ? { _tag: "Installed", resourcesDirectory: process.resourcesPath, layout: "Desktop" }
   : { _tag: "Development", repository: root }
@@ -100,6 +102,7 @@ const program = Effect.scoped(Effect.gen(function* () {
   const owner = yield* acquireApplicationOwner(stateDir, { _tag: "Desktop", intent: background ? "EnsureRunning" : "ShowWindow" })
   if (owner._tag === "Forwarded") { exiting = true; app.quit(); return }
   if (yield* isUpdateInstallationActive(stateDir)) return "Quit" as const
+  const harnessEnvironment = yield* resolveHarnessEnvironment().pipe(Effect.provide(guardedCommandLayer(join(dirname(addonPath), "magnitude-command"))), Effect.forkScoped)
   if (app.isPackaged && !isolatedProfile) yield* absorbStandaloneInstallation({ home: homedir(), platform: process.platform }).pipe(Effect.provide(NodeContext.layer))
   let macInstallationReadOnly = false
   if (process.platform === "darwin" && app.isPackaged) {
@@ -139,6 +142,48 @@ const program = Effect.scoped(Effect.gen(function* () {
   const run = (effect: Effect.Effect<unknown>) => { Runtime.runFork(runtime)(effect) }
   requestQuit = () => run(Queue.offer(quit, "Quit"))
   if (earlyQuitRequested) yield* Queue.offer(quit, "Quit")
+  // Resolve login-shell and OS/Keychain/WinHTTP proxy settings in the background so tray, control socket,
+  // and window initialization never stall behind a slow shell rc file or WPAD lookup.
+  const windowsProxyResolver = process.platform === "win32" && native.resolveWindowsSystemProxy
+    ? (probeHttpUrl: string, probeHttpsUrl: string) => native.resolveWindowsSystemProxy!(probeHttpUrl, probeHttpsUrl).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      )
+    : undefined
+  const resolveDesktopProxy = Effect.gen(function* () {
+    const resolvedShellEnvironment = yield* Fiber.join(harnessEnvironment)
+    const proxyResolution = yield* resolveServiceProxyEnvironment({
+      environment: process.env,
+      fallbackEnvironment: resolvedShellEnvironment,
+      platform: process.platform,
+      allowKeychain: true,
+      ...(windowsProxyResolver ? { resolveWindowsSystemProxy: windowsProxyResolver } : {}),
+    })
+    const httpProxy = firstNonEmptyCaseInsensitive(proxyResolution.environment, "HTTP_PROXY")
+    const httpsProxy = firstNonEmptyCaseInsensitive(proxyResolution.environment, "HTTPS_PROXY")
+    const allProxy = firstNonEmptyCaseInsensitive(proxyResolution.environment, "ALL_PROXY")
+    const noProxy = firstNonEmptyCaseInsensitive(proxyResolution.environment, "NO_PROXY")
+    yield* Effect.logInfo("Resolved outbound proxy environment").pipe(Effect.annotateLogs({
+      source: proxyResolution.source,
+      ...(httpProxy ? { httpProxy: redactProxyUrl(httpProxy) } : {}),
+      ...(httpsProxy ? { httpsProxy: redactProxyUrl(httpsProxy) } : {}),
+      ...(allProxy ? { allProxy: redactProxyUrl(allProxy) } : {}),
+      ...(noProxy ? { noProxy } : {}),
+    }))
+    return proxyResolution
+  })
+  let resolveProxyConfigured!: () => void
+  const proxyConfigured = new Promise<void>(resolve => { resolveProxyConfigured = resolve })
+  const proxyReady = yield* resolveDesktopProxy.pipe(
+    Effect.tap(proxyResolution => configureElectronProxy({ session: session.defaultSession, app, resolution: proxyResolution })),
+    Effect.ensuring(Effect.sync(resolveProxyConfigured)),
+    Effect.forkScoped,
+  )
+  const netFetch = electronNetFetch(net)
+  const updateFetch = Layer.succeed(FetchHttpClient.Fetch, (async (input: RequestInfo | URL, init?: RequestInit) => {
+    await proxyConfigured
+    return netFetch(input, init)
+  }) as typeof globalThis.fetch)
   const updateConfiguration = yield* readUpdateConfiguration.pipe(Effect.option)
   let startupFailure: Effect.Effect<void> = Effect.void
   // Edge is a fork: its releases are published on GitHub, never on magnitude.dev. The inherited updater trusts Edge's
@@ -180,6 +225,7 @@ const program = Effect.scoped(Effect.gen(function* () {
           Effect.mapError(error => new ApplicationUpdateFailed({ message: error.message })))), installer: undefined }
       }).pipe(Effect.provideService(PreparedUpdateStore, store),
         Effect.provideService(UpdateHardwareSource, { current: Ref.get(state).pipe(Effect.map(current => current ? updateHardwareFromService(current) : Option.none())) }),
+        Effect.provide(updateFetch),
         Effect.provide(NodeContext.layer))
       restartPreparedUpdate = platform.installer ? intent => installPreparedUpdate(intent).pipe(
         Effect.provideService(PreparedUpdateStore, store), Effect.provideService(PreparedUpdateInstaller, platform.installer!)) : undefined
@@ -343,7 +389,6 @@ const program = Effect.scoped(Effect.gen(function* () {
     const trayHost = Context.get(yield* Layer.build(linuxTrayHostLayer()), LinuxTrayHost)
     yield* trayHost.changes.pipe(Stream.runForEach(tray.observeHost), Effect.forkScoped)
   }
-  const harnessEnvironment = yield* resolveHarnessEnvironment().pipe(Effect.provide(guardedCommandLayer(join(dirname(addonPath), "magnitude-command"))), Effect.forkScoped)
   const loginStartupObservation = Stream.repeatEffectWithSchedule(loginStartup.read.pipe(
     Effect.map(state => state._tag === "Unavailable" ? { ...state, message: isolatedProfile || !app.isPackaged ? "Launch at login isn’t available in this development or test build. Install Edge to enable it." : "Launch at login needs attention. Check Edge in your system startup settings." } : state),
     Effect.tapError(Effect.logError),
@@ -372,11 +417,36 @@ const program = Effect.scoped(Effect.gen(function* () {
       }
     },
   }
+  const spawnCount = yield* Ref.make(0)
   const service = yield* makeApplicationService({ owner: ownerAgent, output: "DiagnosticTail", admission: "Supervised", runtime: applicationRuntime, profile,
-    takeOverPort: !profile.isolated, stateDirectory: stateDir, home: homedir(), environment: process.env }).pipe(Effect.provide([NodeSqliteDriverLayer, NodeContext.layer]))
+    takeOverPort: !profile.isolated, stateDirectory: stateDir, home: homedir(), environment: process.env,
+    resolveEnvironment: Ref.getAndUpdate(spawnCount, n => n + 1).pipe(
+      Effect.flatMap(attempt => attempt === 0
+        ? Fiber.join(proxyReady).pipe(Effect.map(resolution => resolution.environment))
+        : resolveDesktopProxy.pipe(Effect.map(resolution => resolution.environment))),
+    ) }).pipe(Effect.provide([NodeSqliteDriverLayer, NodeContext.layer]))
   const snapshot = Effect.all({ service: service.state, tray: tray.state }).pipe(Effect.map(value => ({ version: 1 as const, pid: process.pid, endpoint, service: value.service, owner: { _tag: "Desktop" as const, tray: value.tray } })))
   const snapshots = Stream.zipLatest(service.changes, tray.changes).pipe(Stream.map(([service, tray]) => ({ version: 1 as const, pid: process.pid, endpoint, service, owner: { _tag: "Desktop" as const, tray } })))
-  yield* service.changes.pipe(Stream.runForEach(current => Ref.set(state, current).pipe(Effect.zipRight(refreshTray))), Effect.forkScoped)
+  const lastLoggedStatus = yield* Ref.make<string>("")
+  yield* service.changes.pipe(Stream.runForEach(current => Effect.gen(function* () {
+    yield* Ref.set(state, current)
+    yield* refreshTray
+    const summary = current._tag === "Starting"
+      ? Option.match(
+          Option.flatMap(current.health, h => h.state._tag === "Starting" ? h.state.retry : Option.none()),
+          { onNone: () => "", onSome: retry => `retrying:${retry.message}` },
+        )
+      : current._tag === "Failed" || current._tag === "CleanupFailed"
+        ? `${current._tag}:${current.message}`
+        : current._tag === "Ready"
+          ? "Ready"
+          : ""
+    if (summary !== "" && (yield* Ref.getAndSet(lastLoggedStatus, summary)) !== summary) {
+      if (summary === "Ready") yield* Effect.logInfo("Magnitude service is ready")
+      else if (summary.startsWith("retrying:")) yield* Effect.logWarning(`Magnitude service startup retrying: ${summary.slice("retrying:".length)}`)
+      else yield* Effect.logError(`Magnitude service entered ${summary}`)
+    }
+  })), Effect.forkScoped)
   yield* service.changes.pipe(Stream.filter(current => current._tag === "Ready" || current._tag === "Failed"), Stream.take(1),
     Stream.runForEach(current => (current._tag === "Failed" ? startupFailure : Effect.void).pipe(Effect.zipRight(Deferred.succeed(serviceSettled, undefined)))),
     Effect.forkScoped)
@@ -535,11 +605,11 @@ const program = Effect.scoped(Effect.gen(function* () {
     window = undefined
   }))
   const cliLink = process.platform === "darwin" && app.isPackaged && !isolatedProfile && app.isInApplicationsFolder()
-    ? yield* Effect.gen(function* () {
-      const environment = yield* Fiber.join(harnessEnvironment)
-      return yield* makeMacCliRegistration({ home: homedir(), resourcesDirectory: process.resourcesPath, environment })
-    }).pipe(Effect.provide(NodeContext.layer)) : undefined
-  const installCli: Effect.Effect<void, Effect.Effect.Error<NonNullable<typeof cliLink>["install"]>> = cliLink?.install ?? Effect.void
+    ? yield* Fiber.join(harnessEnvironment).pipe(
+      Effect.flatMap(environment => makeMacCliRegistration({ home: homedir(), resourcesDirectory: process.resourcesPath, environment })),
+      Effect.provide(NodeContext.layer),
+      Effect.forkScoped,
+    ) : undefined
   const cliResult = <A, E>(operation: Effect.Effect<A, E>) => operation.pipe(
     Effect.tapError(Effect.logError),
     Effect.catchAll(() => showNotice({ title: "Couldn’t install the command-line tool", description: "Edge couldn’t register its terminal command. Check that your application is installed in a writable location." })),
@@ -547,8 +617,8 @@ const program = Effect.scoped(Effect.gen(function* () {
   Menu.setApplicationMenu(Menu.buildFromTemplate(buildApplicationMenu(process.platform, {
     open: page => run(show(page)), quit: requestQuit,
     ...(cliLink ? { commandLine: {
-      install: () => run(cliResult(installCli)),
-      remove: () => run(cliResult(cliLink.remove)),
+      install: () => run(cliResult(Fiber.join(cliLink).pipe(Effect.flatMap(link => link.install)))),
+      remove: () => run(cliResult(Fiber.join(cliLink).pipe(Effect.flatMap(link => link.remove)))),
     } } : {}),
   })))
   yield* loadRenderer()
@@ -557,9 +627,11 @@ const program = Effect.scoped(Effect.gen(function* () {
   app.on("activate", activate)
   yield* Effect.addFinalizer(() => Effect.sync(() => app.removeListener("activate", activate)))
   if (wantsWindow) yield* show()
-  if (cliLink && wantsWindow && !startupUpdateDeferred) yield* installCli.pipe(
+  if (cliLink && wantsWindow && !startupUpdateDeferred) yield* Fiber.join(cliLink).pipe(
+    Effect.flatMap(link => link.install),
     Effect.catchAll(error => Effect.logWarning("Could not install the magnitude command", error.message)),
-  ).pipe(Effect.forkScoped)
+    Effect.forkScoped,
+  )
   for (;;) {
     const intent = yield* Queue.take(quit)
     reopenAfterUpdate = BrowserWindow.getAllWindows().some(window => window.isVisible())
@@ -583,6 +655,21 @@ const program = Effect.scoped(Effect.gen(function* () {
     }
   }
 })).pipe(Effect.provide(nativeHostLayer(addonPath)), Effect.provideService(ProcessGroupController, ProcessGroupControllerLive))
+if (installPreparedUpdateOnly) {
+  app.dock?.hide()
+  const install = Effect.scoped(Effect.gen(function* () {
+    const stateDirectory = yield* applicationStateDirectory({ platform: process.platform, dataDirectory: dataDir, override: Option.fromNullable(stateOverride) })
+    yield* acquireApplicationMaintenance(stateDirectory)
+    yield* acquireUpdateInstallationLease(stateDirectory)
+    const architecture = yield* Schema.decodeUnknown(Schema.Literal("arm64", "x64"))(process.arch)
+    return yield* startMacForegroundInstallation({ resources: process.resourcesPath, stateDirectory, dataDirectory: dataDir,
+      version: app.getVersion(), architecture, operation: "Install", continuation: { _tag: "None" } })
+  })).pipe(Effect.provide([NodeContext.layer, nativeHostLayer(addonPath)]))
+  void Effect.runPromiseExit(install).then(result => {
+    if (Exit.isFailure(result)) console.error(Cause.pretty(result.cause))
+    app.exit(Exit.isFailure(result) ? 1 : 0)
+  })
+} else {
 Effect.runPromiseExit(program.pipe(
   Effect.tapErrorCause(cause => Effect.logFatal("Edge stopped unexpectedly", cause)),
   Effect.provide(desktopLogLayer(dataDir)),
@@ -631,3 +718,4 @@ Effect.runPromiseExit(program.pipe(
     })
   },
 }))
+}

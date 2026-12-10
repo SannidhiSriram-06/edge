@@ -66,6 +66,9 @@ pub(in crate::experts) struct Layer {
     /// records only for non-draft layers, and draft decode steps only for
     /// draft layers.
     pub draft: bool,
+    /// Whether this layer reads host-RAM misses directly via zero-copy
+    /// (`ExpertBankPlan::direct_tier_for_group`) instead of CE DMA.
+    pub direct_tier: bool,
     /// Its experts: its map's extent.
     pub experts: usize,
     /// Its scratch window slots (`ExpertBankPlan::layer_window`).
@@ -635,6 +638,14 @@ impl Core {
                 deferred.push(std::mem::replace(&mut tensor.records, records));
             }
         }
+    }
+
+    /// Whether every group's host-writable tier tensors exist (`Group::tier`).
+    ///
+    /// False on unified banks whose `bank_stores` live in unmapped device-only
+    /// memory (`!mapped_bank`), where misses land via GPU `DeviceLanding`.
+    pub(super) fn has_tier(&self) -> bool {
+        self.groups.iter().all(|group| group.tier.is_some())
     }
 
     /// Each group's tier tensors' records with `evicted[group]` holes: what

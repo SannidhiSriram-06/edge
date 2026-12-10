@@ -169,17 +169,25 @@ mod upload_region_tests {
             max_segments: 4,
             region_bytes: 0,
         };
-        let controls = layout.controls(16, 2, 1);
+        let decode_rows = magnitude_kernels::constants::VERIFY_ROWS;
+        let prefill_rows = decode_rows * 2;
+        let controls = layout.controls(prefill_rows, 2, 1);
         let at = |control| {
             controls
                 .iter()
                 .find(|(of, _)| *of == control)
                 .map(|(_, extents)| extents.clone())
         };
-        assert_eq!(at(LaunchControl::Coordinates), Some(vec![16, 4]));
-        assert_eq!(at(LaunchControl::Visible { read: 0 }), Some(vec![16, 2, 2]));
+        assert_eq!(at(LaunchControl::Coordinates), Some(vec![prefill_rows, 4]));
+        assert_eq!(
+            at(LaunchControl::Visible { read: 0 }),
+            Some(vec![prefill_rows, 2, 2])
+        );
         assert_eq!(at(LaunchControl::Padded { read: 0 }), None);
-        assert_eq!(at(LaunchControl::Padded { read: 1 }), Some(vec![16, 4, 2]));
+        assert_eq!(
+            at(LaunchControl::Padded { read: 1 }),
+            Some(vec![prefill_rows, 4, 2])
+        );
         assert_eq!(at(LaunchControl::Segments), Some(vec![2, 2]));
         // Each control once: coordinates, two reads' three and one padded,
         // five slot controls.
@@ -188,7 +196,7 @@ mod upload_region_tests {
             assert_eq!(controls.iter().filter(|(of, _)| of == control).count(), 1);
         }
         // At the most segments, or in a decode launch, nothing pads.
-        for (rows, segments) in [(16, 4), (8, 2)] {
+        for (rows, segments) in [(prefill_rows, 4), (decode_rows, 2)] {
             assert!(
                 layout
                     .controls(rows, segments, 1)
@@ -666,6 +674,9 @@ mod resource_template_tests {
     /// that lists none, with the store's reservation of history rows.
     struct Charged {
         reservation: u64,
+        /// The family's decode-only startup floor workspace (`rows <= VERIFY_ROWS`).
+        decode_floor: u64,
+        /// The family's 1-place prefill floor workspace (`rows > VERIFY_ROWS`).
         family: u64,
         /// The largest workspace of the block's exact 512-row classes.
         largest: u64,
@@ -732,7 +743,7 @@ mod resource_template_tests {
             },
         )
         .unwrap();
-        let certificate = certify_target_family(
+        let certificate = certify_target_family::<seismic::NativeGraphLayout>(
             backend,
             &load,
             &definition.decoder,
@@ -742,10 +753,34 @@ mod resource_template_tests {
             crate::PassLaunches::whole_chain(limits),
         )
         .unwrap();
-        let family = certificate.resources.storage.workspace;
-        // The load's assessment charges the family's workspace, and every
-        // exact 512-row class of the block seals into the layout the family
-        // certified for it and is charged that layout.
+        let decode_floor = certificate.resources.storage.workspace;
+        let family = certificate.prefill_floor_workspace;
+        let all_prefill_max = certificate
+            .blocks
+            .iter()
+            .flat_map(|map| map.iter())
+            .filter(|(&(row_form, .., stage, _), _)| {
+                !row_form.is_decode() || matches!(stage, Stage::Once(_))
+            })
+            .map(|(_, g)| g.layout.storage_bytes().workspace)
+            .max()
+            .unwrap_or(0);
+        assert_eq!(
+            family, all_prefill_max,
+            "the family's prefill floor workspace is its largest prefill class's"
+        );
+        let attention_certified_prefill = certificate.blocks[index]
+            .iter()
+            .filter(|(&(row_form, .., stage, _), _)| {
+                !row_form.is_decode() || matches!(stage, Stage::Once(_))
+            })
+            .map(|(_, g)| g.layout.storage_bytes().workspace)
+            .max()
+            .unwrap_or(0);
+        // The load's assessment charges the family's decode floor workspace and
+        // elastic prefill workspace arena, and every exact 512-row class of the
+        // block seals into the layout the family certified for it and is
+        // charged in the prefill floor.
         let assessed = crate::AssessmentGraphResourceBounds::derive(
             &definition,
             &load,
@@ -756,7 +791,11 @@ mod resource_template_tests {
             backend,
         )
         .unwrap();
-        assert_eq!(assessed.target.charge.workspace_bytes, family);
+        assert_eq!(assessed.target.charge.workspace_bytes, decode_floor);
+        assert_eq!(
+            *assessed.target.prefill_arena.at(crate::PassLaunches::FLOOR),
+            if family > decode_floor { family } else { 0 }
+        );
         let max_segments = state.target_state().span_limit().next_power_of_two() as u64;
         let listings =
             block_listings(&state, backend, plan.target().blocks()[index], index, 512).unwrap();
@@ -825,8 +864,13 @@ mod resource_template_tests {
                     <= context + limits.max_launch_rows as u64 + 4 * u64::from(history.page_rows)
             );
         }
+        assert_eq!(
+            attention_certified_prefill, most,
+            "the attention block's certified prefill workspace is its largest 512-row class's"
+        );
         Charged {
             reservation: history.rows as u64,
+            decode_floor,
             family,
             largest: most,
             listed: listings.tiles.iter().map(|&tiles| class(tiles)).collect(),
@@ -838,9 +882,11 @@ mod resource_template_tests {
     /// reservation of history rows (an address-space ceiling from the
     /// device's bytes) nor the context limit: on Metal over K8/V4 history
     /// every 512-row class that lists tiles is charged at least what the
-    /// class that lists none is, each over the configurations it admits, and
-    /// the family, its largest class's, holds the same bytes with and
-    /// without tensor operations.
+    /// class that lists none is, each over the configurations it admits;
+    /// the attention block's certified prefill workspace equals its largest
+    /// 512-row class's, the family's decode and prefill floors match
+    /// assessment, and all hold the same bytes with and without tensor
+    /// operations.
     #[test]
     fn attention_graph_scratch_follows_neither_the_reservation_nor_the_context() {
         for heads in [(4, 256), (1, 128), (2, 128), (1, 256), (2, 512), (4, 512)] {
@@ -859,7 +905,12 @@ mod resource_template_tests {
                     small.unlisted,
                     small.listed
                 );
-                assert_eq!(small.family, small.largest, "{heads:?} at {context}: the family's workspace is its largest class's");
+                assert!(
+                    small.largest <= small.family,
+                    "{heads:?} at {context}: the attention block's largest 512-row class ({}) exceeds the family's prefill floor ({})",
+                    small.largest,
+                    small.family
+                );
                 for &listed in small
                     .listed
                     .iter()
@@ -869,13 +920,13 @@ mod resource_template_tests {
                     assert!(listed >= small.unlisted, "{heads:?} at {context}: a listing class {listed} below the unlisted {}", small.unlisted);
                 }
                 assert_eq!(
-                    (small.family, small.unlisted),
-                    (large.family, large.unlisted),
+                    (small.decode_floor, small.family, small.largest, small.unlisted),
+                    (large.decode_floor, large.family, large.largest, large.unlisted),
                     "{heads:?} at {context}: graph scratch follows the history reservation"
                 );
                 assert_eq!(
-                    (plain.family, plain.unlisted),
-                    (small.family, small.unlisted)
+                    (plain.decode_floor, plain.family, plain.largest, plain.unlisted),
+                    (small.decode_floor, small.family, small.largest, small.unlisted)
                 );
                 assert_eq!(
                     charged(heads, context, 256 << 30, false).family,
@@ -2655,5 +2706,500 @@ mod sinkhorn_graph_tests {
                 "{backend:?}: sited fused decode must emit expected site Publish/Park sequence"
             );
         }
+    }
+
+    /// Regression test for BUG-T3-4: a `LowRankGated` `HyperConnections` MoE
+    /// model (`Qwen3.8-Flash-Next` / `Qwen4-35B-A3B` shape) on streamed `P >= 2`
+    /// drops `routed.shared` on non-shared-owner ranks, turning their FFN into
+    /// `FeedForward::GeneralRouted` with `plain_input = true` over
+    /// `SublayerSource::Mix(_)`. Both assessment/target graph construction
+    /// (`operators/block.rs`) and streamed bank decode (`routed_route_streamed`
+    /// with `S = 0, PT = 1, NM = 0`, both unified and non-unified) must certify
+    /// cleanly across CUDA, Vulkan, and Metal.
+    #[test]
+    fn low_rank_general_routed_streamed_rank1_certifies_and_routes_on_all_backends() {
+        use super::super::{GraphPark, GraphTimeline};
+        use crate::planning::{HostTier, fixtures};
+        use crate::programs::graph::sizing::SizingOutline;
+        use crate::FeedForwardProgramSlot;
+
+        let mut definition = fixtures::qwen4exp_fixture_definition_of(1, 64);
+        // Simulate rank 1 (`owns_shared = false`): drop the sigmoid-gated shared
+        // expert so every MoE sublayer lowers to `FeedForward::GeneralRouted`
+        // with `plain_input = true` over `LowRankGated` `HyperConnections`.
+        for block in &mut definition.decoder.blocks {
+            for sublayer in &mut block.sublayers {
+                if let magnitude_family_contracts::Operator::RoutedFfn(routed) = &mut sublayer.op {
+                    routed.shared = None;
+                }
+            }
+        }
+        let manifest = fixtures::streamed_experts_manifest(&definition);
+        let codec = KvCodec::Dense;
+        let limits = fixtures::LIMITS;
+        let selection = ComponentSelection { head: false, vision: false };
+        let capacity = ResourceCapacity {
+            domain_bytes: 1 << 30,
+            tensor_operations: crate::TensorOperations::Absent,
+            allocations: seismic::NativeAllocations::EXACT,
+        };
+
+        for (backend, expected_stage_host, expected_land, unified) in [
+            (BackendName::Cuda, 1usize, 0usize, true),
+            (BackendName::Vulkan, 1, 0, true),
+            (BackendName::Metal, 0, 1, false),
+        ] {
+            let layout = resident_layout(ExecutionPath::Native, backend);
+            let resident = ModelLoadPlan::derive(
+                &manifest,
+                &definition,
+                selection,
+                layout,
+                PlannedMethod::Plain,
+                limits,
+            )
+            .unwrap_or_else(|e| panic!("{backend:?}: derive rank-1 general routed load failed: {e}"));
+            let substrate = crate::planning::bank_substrate(
+                backend,
+                seismic::NativeAllocations::EXACT,
+                Some(HostTier::Linked),
+                backend.fills_beside_compute(),
+                false,
+                &definition,
+            )
+            .unwrap_or_else(|e| panic!("{backend:?}: linked bank substrate failed: {e}"));
+            let load = resident
+                .with_expert_bank_at_floor(&definition, substrate)
+                .unwrap_or_else(|e| panic!("{backend:?}: partial bank failed: {e}"));
+            let state = ResourcePlanner::state_plan(
+                &definition,
+                &load,
+                PlannedMethod::Plain,
+                codec,
+                limits,
+                capacity,
+            )
+            .unwrap_or_else(|e| panic!("{backend:?}: state plan failed: {e}"));
+            let plan = load
+                .program_plan(&definition, codec)
+                .unwrap_or_else(|e| panic!("{backend:?}: program plan failed: {e}"));
+            match plan.target().blocks()[0].feed_forward() {
+                Some(FeedForwardProgramSlot::GeneralRouted(binding)) => {
+                    assert!(
+                        binding.plain_input,
+                        "{backend:?}: low-rank general routed binding must have plain_input = true"
+                    );
+                }
+                other => panic!("{backend:?}: expected GeneralRouted slot, got {other:?}"),
+            }
+
+            let meta_certified = certify_target_family::<NativeGraphLayout>(
+                backend,
+                &load,
+                &definition.decoder,
+                &state,
+                plan.target(),
+                limits,
+                crate::PassLaunches::whole_chain(limits),
+            )
+            .unwrap_or_else(|e| panic!("{backend:?}: NativeGraphLayout certification failed: {e}"));
+            let sizing_certified = certify_target_family::<SizingOutline>(
+                backend,
+                &load,
+                &definition.decoder,
+                &state,
+                plan.target(),
+                limits,
+                crate::PassLaunches::whole_chain(limits),
+            )
+            .unwrap_or_else(|e| panic!("{backend:?}: SizingOutline certification failed: {e}"));
+
+            let whole_key = meta_certified.blocks[0]
+                .keys()
+                .copied()
+                .find(|&(_, _, _, stage, _)| stage == Stage::Run(RunStage::Whole))
+                .expect("decode Whole stage must be certified");
+            assert_eq!(
+                sizing_certified.blocks[0][&whole_key].layout.plan_heap(),
+                meta_certified.blocks[0][&whole_key].layout.plan_heap(),
+                "{backend:?}: SizingOutline and NativeGraphLayout must agree on plan_heap"
+            );
+            assert_eq!(
+                sizing_certified.blocks[0][&whole_key].layout.topology_heap(),
+                meta_certified.blocks[0][&whole_key].layout.topology_heap(),
+                "{backend:?}: SizingOutline and NativeGraphLayout must agree on topology_heap"
+            );
+
+            let inputs = BlockGraphInputs::of_class(
+                &load,
+                &definition.decoder,
+                &state,
+                0,
+                ((1, 1, 1, 0, 0), Stage::Run(RunStage::Whole)),
+                1,
+                BlockCarries::default(),
+                meta_certified.outline.served(0),
+            );
+            let (draft, parks) = super::super::block::checked_block_graph_audit_ports_and_parks(
+                backend,
+                plan.target().blocks()[0],
+                None,
+                inputs,
+            )
+            .unwrap_or_else(|e| {
+                panic!("{backend:?}: low-rank general routed streamed decode audit failed: {e}")
+            });
+            assert_eq!(draft.entry_count("routed_route_streamed"), 1, "{backend:?}");
+            assert_eq!(draft.entry_count("routed_select_streamed"), 0, "{backend:?}");
+            assert_eq!(draft.entry_count("routed_stage_host"), expected_stage_host, "{backend:?}");
+            assert_eq!(draft.entry_count("routed_land"), expected_land, "{backend:?}");
+            assert_eq!(draft.entry_count("routed_down_sited"), 1, "{backend:?}");
+            assert!(
+                draft.entry_count("stream_join") >= 1,
+                "{backend:?}: low-rank general routed block must join via stream_join"
+            );
+            let scope = load.expert_bank().expect("bank").layers()[0].scope;
+            let expected_parks = if unified {
+                vec![
+                    GraphTimeline::Publish(scope),
+                    GraphTimeline::Park(GraphPark {
+                        scope,
+                        kind: crate::experts::ParkKind::Site,
+                    }),
+                ]
+            } else {
+                vec![
+                    GraphTimeline::Publish(scope),
+                    GraphTimeline::Park(GraphPark {
+                        scope,
+                        kind: crate::experts::ParkKind::Land,
+                    }),
+                    GraphTimeline::Publish(scope),
+                    GraphTimeline::Park(GraphPark {
+                        scope,
+                        kind: crate::experts::ParkKind::Site,
+                    }),
+                ]
+            };
+            assert_eq!(
+                parks,
+                expected_parks,
+                "{backend:?}: low-rank general routed streamed decode must emit expected Publish/Park sequence"
+            );
+        }
+    }
+}
+
+/// Regression tests for Issue #385: chunking oversized `GroupBuffers` and pool
+/// allocations by `device.limits().max_allocation` (e.g. 4 GiB - 4 on Linux
+/// RADV Vulkan or 2 GiB on Windows AMD Vulkan) while keeping every individual
+/// place slice contiguous within a single allocation and 256B-aligned
+/// (`BUFFER_ALIGNMENT`).
+#[cfg(test)]
+mod chunked_group_allocation_tests {
+    use super::super::bound::{ChunkedRowBuffer, chunk_places_for_limit};
+    use super::super::classes::Passes;
+    use super::*;
+    use crate::planning::fixtures::{LIMITS, qwen4exp_fixture_definition_of, streamed_experts_manifest};
+    use crate::{ComponentSelection, ExecutionPath, PlannedMethod, ResourceCapacity, ResourcePlanner, resident_layout};
+    use magnitude_state::KvCodec;
+
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+    const RADV_MAX: u64 = 4 * GIB - 4;
+    const WIN_AMD_MAX: u64 = 2 * GIB;
+
+    #[test]
+    fn chunk_places_for_limit_splits_5_9_gib_group_on_radv_and_win_amd_and_rejects_oversized_single_place() {
+        // 5.9 GiB prompt group: 64 places * 94.4 MiB ≈ 6,041 MiB (~5.90 GiB).
+        let places = 64usize;
+        let place_bytes = 94 * MIB + 512 * 1024; // 94.5 MiB/place -> 6,048 MiB (~5.91 GiB) total
+        let total_bytes = (places as u64) * place_bytes;
+        assert!(total_bytes > RADV_MAX);
+
+        // Linux RADV (4 GiB - 4): aligned to pass_launches=16 -> 32 places/chunk (3.02 GiB <= RADV_MAX).
+        let radv_chunk = chunk_places_for_limit(places, place_bytes, RADV_MAX, Some(16))
+            .expect("5.9 GiB group chunks cleanly under 4 GiB - 4 RADV limit");
+        assert_eq!(radv_chunk, 32);
+        assert!((radv_chunk as u64) * place_bytes <= RADV_MAX);
+        assert_eq!(places.div_ceil(radv_chunk), 2);
+
+        // Windows AMD (2 GiB): aligned to pass_launches=16 -> 16 places/chunk (1.51 GiB <= 2 GiB).
+        let win_chunk = chunk_places_for_limit(places, place_bytes, WIN_AMD_MAX, Some(16))
+            .expect("5.9 GiB group chunks cleanly under 2 GiB Windows AMD limit");
+        assert_eq!(win_chunk, 16);
+        assert!((win_chunk as u64) * place_bytes <= WIN_AMD_MAX);
+        assert_eq!(places.div_ceil(win_chunk), 4);
+
+        // Single-chunk zero-overhead fast path when total fits.
+        let unchunked = chunk_places_for_limit(places, place_bytes, 16 * GIB, Some(16))
+            .expect("group fitting under 16 GiB stays unchunked");
+        assert_eq!(unchunked, places);
+
+        // Single unchunkable place > max_allocation_bytes is cleanly rejected
+        // with accurate required & available bytes (never 0 available).
+        let oversized_place = WIN_AMD_MAX + 64 * MIB;
+        let err = chunk_places_for_limit(places, oversized_place, WIN_AMD_MAX, Some(16)).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                crate::AllocationError::Tensor(seismic::TensorError::Execution(
+                    seismic::ExecutionError::AllocationCapacity { ref required, available }
+                )) if *required == oversized_place.into() && available == WIN_AMD_MAX
+            ),
+            "oversized single place must fail with AllocationCapacity(required, available), got {err:?}"
+        );
+    }
+
+    #[test]
+    fn chunked_row_buffer_guarantees_contiguous_256b_aligned_place_slices_and_exact_total_bytes() {
+        let catalog = seismic::Devices::discover(&[]).expect("discover devices");
+        let device = crate::test_support::open_backend(&catalog, BackendName::Cpu)
+            .expect("open CPU device");
+        let charges = seismic::Charges::tally(&device);
+
+        // 12 places * (64 rows * 256 cols * 4B f32 = 64 KiB/place) = 768 KiB total.
+        let places = 12usize;
+        let region_rows = 64u64;
+        let width = 256u64;
+        let place_bytes = region_rows * width * 4;
+        assert_eq!(place_bytes % seismic::sizing::BUFFER_ALIGNMENT, 0);
+
+        // Cap at 200 KiB -> 3 places/chunk (192 KiB <= 200 KiB) -> 4 chunks.
+        let cap = 200 * 1024;
+        let buf = ChunkedRowBuffer::zeros(
+            &charges,
+            &(seismic::Element::f32(), vec![places as u64 * region_rows, width]),
+            places,
+            region_rows,
+            cap,
+        )
+        .expect("chunked row buffer allocates cleanly");
+        assert_eq!(buf.places_per_chunk(), 3);
+        assert_eq!(buf.chunks().len(), 4);
+        let total_backing: u64 = buf.chunks().iter().map(seismic::Tensor::byte_len).sum();
+        assert_eq!(total_backing, (places as u64) * place_bytes);
+        for chunk in buf.chunks() {
+            assert!(
+                chunk.byte_len() <= cap,
+                "chunk byte_len {} exceeds cap {cap}",
+                chunk.byte_len()
+            );
+        }
+
+        // Verify every place slice lies contiguously inside its single backing
+        // chunk allocation and starts at a 256B-aligned device address.
+        for place in 0..places {
+            let slice = buf.place_rows(place, region_rows).expect("place slice");
+            let (_, _, chunk) = buf.chunk_for_place(place).expect("chunk lookup");
+            let slice_addr = slice.device_address();
+            let chunk_addr = chunk.device_address();
+            let local_place = (place % buf.places_per_chunk()) as u64;
+            assert_eq!(
+                slice_addr,
+                chunk_addr + local_place * place_bytes,
+                "place {place} must live contiguously inside its backing chunk"
+            );
+            assert_eq!(
+                slice_addr % seismic::sizing::BUFFER_ALIGNMENT,
+                0,
+                "place {place} address {slice_addr:#x} must be 256B-aligned"
+            );
+            assert_eq!(slice.byte_len(), place_bytes);
+        }
+
+        // Unchunked fast path: cap >= total_bytes -> exactly 1 backing chunk.
+        let unchunked = ChunkedRowBuffer::zeros(
+            &charges,
+            &(seismic::Element::f32(), vec![places as u64 * region_rows, width]),
+            places,
+            region_rows,
+            total_backing,
+        )
+        .expect("unchunked fast path allocates 1 chunk");
+        assert_eq!(unchunked.chunks().len(), 1);
+        assert_eq!(unchunked.places_per_chunk(), places);
+
+        // Single-place oversized rejection: cap < place_bytes -> AllocationCapacity.
+        let too_small = place_bytes - 1;
+        let err = ChunkedRowBuffer::zeros(
+            &charges,
+            &(seismic::Element::f32(), vec![places as u64 * region_rows, width]),
+            places,
+            region_rows,
+            too_small,
+        )
+        .err()
+        .expect("single place exceeding cap must fail");
+        assert!(matches!(
+            err,
+            crate::AllocationError::Tensor(seismic::TensorError::Execution(
+                seismic::ExecutionError::AllocationCapacity { ref required, available }
+            )) if *required == place_bytes.into() && available == too_small
+        ));
+    }
+
+    #[test]
+    fn passes_sets_within_never_crosses_chunk_boundaries_and_matches_unchunked_sets() {
+        for launches in [1usize, 2, 4, 8, 16] {
+            let passes = Passes::with_launches(launches);
+            for runs in 1..=20usize {
+                for merged in 1..=runs {
+                    // Unchunked (`max_chunk_places >= runs`) matches `sets()` identically.
+                    let expected: Vec<_> = passes.sets(runs, merged).collect();
+                    assert_eq!(passes.sets_within(runs, merged, runs), expected);
+                    assert_eq!(passes.sets_within(runs, merged, runs + 5), expected);
+
+                    // Chunked (`max_chunk_places < runs`): exact partition of `0..runs`,
+                    // every range fits in one chunk and <= `launches`.
+                    for chunk in [1usize, 2, 3, 4, 6, 8] {
+                        let sets = passes.sets_within(runs, merged, chunk);
+                        let mut cursor = 0usize;
+                        for range in &sets {
+                            assert!(!range.is_empty());
+                            assert_eq!(range.start, cursor);
+                            assert!(range.len() <= launches.min(chunk));
+                            assert_eq!(
+                                range.start / chunk,
+                                (range.end - 1) / chunk,
+                                "range {range:?} crossed chunk boundary {chunk} (launches={launches}, runs={runs}, merged={merged})"
+                            );
+                            cursor = range.end;
+                        }
+                        assert_eq!(cursor, runs);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn planning_group_largest_allocation_tracks_single_place_and_unchunkable_pass_buffers() {
+        let backend = BackendName::Vulkan;
+        let chain = 64usize;
+        let limits = ResourceLimits {
+            chain_capacity: std::num::NonZeroUsize::new(chain).unwrap(),
+            ..LIMITS
+        };
+        let definition = qwen4exp_fixture_definition_of(4, 32);
+        let manifest = streamed_experts_manifest(&definition);
+        let selection = ComponentSelection { head: false, vision: false };
+        let derived = ModelLoadPlan::derive(
+            &manifest,
+            &definition,
+            selection,
+            resident_layout(ExecutionPath::Native, backend),
+            PlannedMethod::Plain,
+            limits,
+        )
+        .unwrap();
+        let capacity = ResourceCapacity {
+            domain_bytes: 64 << 30,
+            tensor_operations: crate::TensorOperations::Absent,
+            allocations: seismic::NativeAllocations::EXACT,
+        };
+        let state = ResourcePlanner::state_plan(
+            &definition,
+            &derived,
+            PlannedMethod::Plain,
+            KvCodec::Dense,
+            limits,
+            capacity,
+        )
+        .unwrap();
+        let plan = derived.program_plan(&definition, KvCodec::Dense).unwrap();
+        let budget = derived.pass(limits);
+        let checked = super::super::certify::checked_target_family(
+            backend,
+            &derived,
+            &definition.decoder,
+            &state,
+            plan.target(),
+            limits,
+            budget,
+        )
+        .unwrap();
+
+        let total_group_device = checked.group_demand.at(budget).device;
+        let largest_single = *checked.group_largest_allocation.at(budget);
+        assert!(largest_single > 0, "routed target must report non-zero group_largest_allocation");
+        assert!(
+            largest_single < total_group_device,
+            "chunkable 64-place group largest single allocation ({largest_single}) must be strictly smaller than total group demand ({total_group_device})"
+        );
+    }
+
+    #[test]
+    fn vulkan_live_max_allocation_bounds_pool_blocks_and_chunked_group_buffers() {
+        let catalog = seismic::Devices::discover(&[]).expect("discover devices");
+        let Ok(device) = crate::test_support::open_backend(&catalog, BackendName::Vulkan) else {
+            return;
+        };
+        let max_alloc = device.info().limits().max_allocation.bytes();
+        assert!(max_alloc > 0, "live Vulkan device reports positive maxMemoryAllocationSize");
+        let native_allocs = device.native_allocations();
+        assert!(
+            native_allocs.max_allocation <= max_alloc,
+            "native_allocations.max_allocation ({}) must be bounded by maxMemoryAllocationSize ({max_alloc})",
+            native_allocs.max_allocation
+        );
+
+        // Pool block sizing under live Vulkan NativeAllocations stays <= max_alloc.
+        let pool_block = seismic::block_bytes(seismic::BlockSizing {
+            granule: 64 * MIB,
+            allocations: native_allocs,
+        })
+        .expect("64 MiB pool granule sizes cleanly on live Vulkan");
+        assert!(
+            pool_block.held <= max_alloc,
+            "live Vulkan pool block held {} exceeds max_alloc {max_alloc}",
+            pool_block.held
+        );
+
+        // Real Vulkan ChunkedRowBuffer split across chunks, verifying contiguous
+        // backing and 256B alignment on live GPU memory.
+        let charges = seismic::Charges::tally(&device);
+        let places = 8usize;
+        let region_rows = 64u64;
+        let width = 256u64;
+        let place_bytes = region_rows * width * 4; // 64 KiB/place -> 512 KiB total
+        let synthetic_cap = 150 * 1024; // forces 2 places/chunk -> 4 real Vulkan buffers
+        let buf = ChunkedRowBuffer::zeros(
+            &charges,
+            &(seismic::Element::f32(), vec![places as u64 * region_rows, width]),
+            places,
+            region_rows,
+            synthetic_cap,
+        )
+        .expect("chunked Vulkan row buffer allocates cleanly");
+        assert_eq!(buf.places_per_chunk(), 2);
+        assert_eq!(buf.chunks().len(), 4);
+        for place in 0..places {
+            let slice = buf.place_rows(place, region_rows).expect("Vulkan place slice");
+            let (_, _, chunk) = buf.chunk_for_place(place).expect("Vulkan chunk");
+            let local_place = (place % buf.places_per_chunk()) as u64;
+            assert_eq!(slice.device_address(), chunk.device_address() + local_place * place_bytes);
+            assert_eq!(slice.device_address() % seismic::sizing::BUFFER_ALIGNMENT, 0);
+            assert_eq!(slice.byte_len(), place_bytes);
+            assert!(chunk.byte_len() <= synthetic_cap);
+        }
+
+        // Single-place request exceeding real Vulkan max_allocation fails cleanly.
+        let oversized_rows = (max_alloc / (width * 4)) + 1;
+        let err = ChunkedRowBuffer::zeros(
+            &charges,
+            &(seismic::Element::f32(), vec![oversized_rows, width]),
+            1,
+            oversized_rows,
+            max_alloc,
+        )
+        .err()
+        .expect("single place > live Vulkan max_allocation must fail cleanly");
+        assert!(matches!(
+            err,
+            crate::AllocationError::Tensor(seismic::TensorError::Execution(
+                seismic::ExecutionError::AllocationCapacity { available, .. }
+            )) if available == max_alloc
+        ));
     }
 }

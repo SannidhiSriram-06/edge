@@ -1258,11 +1258,14 @@ __host__ __device__ constexpr GemvStageMode gemv_stage_mode() {
                  Same<typename Stage::SuperB, typename WB::Super>::value)) &&
         can_kblock_pipe<WA> && can_kblock_pipe<WB>;
     constexpr bool WIDE_KBLOCK = CAN_KBLOCK && sizeof(Stage) > GEMV_DOUBLE_STAGE_LIMIT;
-    constexpr bool NARROW_PAIRED_KBLOCK = (NB == 1) && PAIR && CAN_KBLOCK &&
-                                          sizeof(Stage) > GEMV_PAIRED_KBLOCK_LIMIT &&
-                                          sizeof(Stage) <= GEMV_DOUBLE_STAGE_LIMIT &&
-                                          sizeof(KStage) <= GEMV_PAIRED_KBLOCK_LIMIT;
-    if constexpr (WIDE_KBLOCK || NARROW_PAIRED_KBLOCK)
+    constexpr bool NARROW_KBLOCK = (NB == 1) && CAN_KBLOCK &&
+                                   sizeof(KStage) <= GEMV_PAIRED_KBLOCK_LIMIT &&
+                                   (PAIR ? (sizeof(Stage) > GEMV_PAIRED_KBLOCK_LIMIT &&
+                                            sizeof(Stage) <= GEMV_DOUBLE_STAGE_LIMIT)
+                                         : (sizeof(Stage) > 48ull && sizeof(Stage) <= GEMV_DOUBLE_STAGE_LIMIT));
+    constexpr bool NVFP4_KBLOCK = packets::nvfp4_operands<WA>::value && !PAIR && CAN_KBLOCK &&
+                                  sizeof(KStage) <= GEMV_PAIRED_KBLOCK_LIMIT;
+    if constexpr (WIDE_KBLOCK || NARROW_KBLOCK || NVFP4_KBLOCK)
         return GemvStageMode::KBlockPipe;
     else if constexpr (sizeof(Stage) <= GEMV_DOUBLE_STAGE_LIMIT)
         return GemvStageMode::DoubleSuper;
@@ -1422,12 +1425,21 @@ __device__ __forceinline__ void gemv_mma_group(const Ready &ready, u32 M, u64 kb
     };
     // The next superblock's (or k-block's) loads are in flight while the
     // current one decodes; the first loads are issued before the source is
-    // ready. Under KBLOCK_PIPE each k-block is independent, so KSPLIT warps
-    // divide `kblocks` directly instead of whole 4-kblock superblocks.
-    const u64 kblock_begin = KBLOCK_PIPE ? kblocks * part / KSPLIT : 4 * begin;
-    const u64 kblock_end = KBLOCK_PIPE
+    // ready. Only dense weights (which have no 256-value superblock and always
+    // take KBLOCK_PIPE regardless of NB or Gathered<W>) divide `kblocks`
+    // directly across KSPLIT warps; packed weights always divide whole
+    // superblocks so register-staging choices (KBlockPipe vs DoubleSuper) never
+    // perturb reduction order between full/gathered or M=1..8/M=9..16 GEMVs.
+    constexpr bool SPLIT_KBLOCKS =
+        !S8 && (KSPLIT > 1) &&
+        ((NVFP4 && (KBLOCK_PIPE || DOUBLE_SUPER)) ||
+         (KBLOCK_PIPE && WA::DENSE && (Same<WB, NoWeight>::value || WB::DENSE)));
+    const u64 kblock_begin = SPLIT_KBLOCKS ? kblocks * part / KSPLIT : 4 * begin;
+    const u64 kblock_end = SPLIT_KBLOCKS
                                ? (tile0 < tiles ? kblocks * (part + 1) / KSPLIT : kblock_begin)
                                : (begin < end ? (4 * end < kblocks ? 4 * end : kblocks) : kblock_begin);
+    const u64 sb_begin = SPLIT_KBLOCKS ? (kblock_begin / 4) : begin;
+    const u64 sb_end = SPLIT_KBLOCKS ? (kblock_begin < kblock_end ? (kblock_end + 3) / 4 : sb_begin) : end;
     typename element::Select<KBLOCK_PIPE, KStage, Stage>::type current;
     typename element::Select<KBLOCK_PIPE, BlockStage, EmptyStage>::type blocks;
     if constexpr (KBLOCK_PIPE) {
@@ -1436,8 +1448,8 @@ __device__ __forceinline__ void gemv_mma_group(const Ready &ready, u32 M, u64 kb
             load_blocks(blocks, kblock_begin / 4);
         }
     } else {
-        if (begin < end)
-            load(current, begin);
+        if (sb_begin < sb_end)
+            load(current, sb_begin);
     }
     const auto pro = ready();
     static_assert(decltype(ready())::FACTORS == 0, "a GEMV reads its operands in place");
@@ -1636,28 +1648,38 @@ __device__ __forceinline__ void gemv_mma_group(const Ready &ready, u32 M, u64 kb
         typename WB::Block ubb[TPW];
         if (kblock_begin < kblock_end) {
             unpack_gemv_blocks<TPW, PAIR>(wa, wb, blocks, uba, ubb, kblock_begin / 4, tile0, tiles, lane);
-            for (u64 kblock = kblock_begin; kblock < kblock_end; ++kblock) {
-                const u64 superblock = kblock / 4;
-                const int q = (int)(kblock % 4);
-                const bool has_next = kblock + 1 < kblock_end;
-                if constexpr (DOUBLE_KBLOCK) {
-                    KStage next;
-                    if (has_next) {
-                        load_kblock(next, kblock + 1);
-                        if (q == 3)
-                            load_blocks(blocks, superblock + 1);
+            const u64 sb_first = kblock_begin / 4;
+            const u64 sb_last = (kblock_end - 1) / 4;
+            for (u64 superblock = sb_first; superblock <= sb_last; ++superblock) {
+#pragma unroll
+                for (int q = 0; q < 4; ++q) {
+                    const u64 kblock = 4 * superblock + (u64)q;
+                    if constexpr (KSPLIT > 1) {
+                        if (kblock < kblock_begin)
+                            continue;
                     }
-                    compute_kblock(current.ra, current.rb, uba, ubb, kblock, q);
-                    current = next;
-                    if (has_next && q == 3)
-                        unpack_gemv_blocks<TPW, PAIR>(wa, wb, blocks, uba, ubb, superblock + 1, tile0, tiles, lane);
-                } else {
-                    compute_kblock(current.ra, current.rb, uba, ubb, kblock, q);
-                    if (has_next) {
-                        load_kblock(current, kblock + 1);
-                        if (q == 3) {
-                            load_blocks(blocks, superblock + 1);
+                    if (kblock >= kblock_end)
+                        break;
+                    const bool has_next = kblock + 1 < kblock_end;
+                    if constexpr (DOUBLE_KBLOCK) {
+                        KStage next;
+                        if (has_next) {
+                            load_kblock(next, kblock + 1);
+                            if (q == 3)
+                                load_blocks(blocks, superblock + 1);
+                        }
+                        compute_kblock(current.ra, current.rb, uba, ubb, kblock, q);
+                        current = next;
+                        if (has_next && q == 3)
                             unpack_gemv_blocks<TPW, PAIR>(wa, wb, blocks, uba, ubb, superblock + 1, tile0, tiles, lane);
+                    } else {
+                        compute_kblock(current.ra, current.rb, uba, ubb, kblock, q);
+                        if (has_next) {
+                            load_kblock(current, kblock + 1);
+                            if (q == 3) {
+                                load_blocks(blocks, superblock + 1);
+                                unpack_gemv_blocks<TPW, PAIR>(wa, wb, blocks, uba, ubb, superblock + 1, tile0, tiles, lane);
+                            }
                         }
                     }
                 }
@@ -1671,6 +1693,12 @@ __device__ __forceinline__ void gemv_mma_group(const Ready &ready, u32 M, u64 kb
 #pragma unroll
             for (int q = 0; q < 4; ++q) {
                 const u64 kblock = 4 * sb + q;
+                if constexpr (SPLIT_KBLOCKS) {
+                    if (kblock < kblock_begin)
+                        continue;
+                    if (kblock >= kblock_end)
+                        break;
+                }
                 if (kblock >= kblocks)
                     break;
                 RawA ra_tile[TPW];
@@ -1692,16 +1720,16 @@ __device__ __forceinline__ void gemv_mma_group(const Ready &ready, u32 M, u64 kb
                 compute_kblock(ra_tile, rb_tile, uba, ubb, kblock, q);
             }
         };
-        for (u64 sb = begin; sb < end; ++sb) {
+        for (u64 sb = sb_begin; sb < sb_end; ++sb) {
             if constexpr (DOUBLE_SUPER) {
                 Stage next;
-                if (sb + 1 < end)
+                if (sb + 1 < sb_end)
                     load(next, sb + 1);
                 compute(current, sb);
                 current = next;
             } else {
                 compute(current, sb);
-                if (sb + 1 < end)
+                if (sb + 1 < sb_end)
                     load(current, sb + 1);
             }
         }
@@ -3899,7 +3927,7 @@ template <class Shape, class WA, class WB, bool S8, bool FP4 = false, bool MXFP8
 // One warp's multiply of a single-stream 16-bit dense staged k-block `stage`:
 // loads and converts B fragments once per k16 step, streams each live A tile
 // one `mi` at a time to eliminate fragment spills, and (for OpF16) accumulates
-// into caller-held FP16 registers widened every 4 k-blocks (256 products) into
+// into caller-held FP16 registers widened each k-block (64 products) into
 // FP32 `acc`.
 template <class Shape, class Operands = SemanticGemmOperands, class Weights, class HAcc>
 __device__ __forceinline__ void gemm_multiply_dense_step(
@@ -4848,10 +4876,8 @@ __device__ __forceinline__ void gemm_segment(u8 *shared, const Rows &source, u32
             gemm_multiply_mxfp8<Shape>(acc, weights, stage, index, warp, lane, live_tiles);
         else if constexpr (Weights::STAGE_DENSE) {
             gemm_multiply_dense_step<Shape, Operands>(acc, dense_hacc, weights, stage, warp, lane, live_tiles);
-            if constexpr (DENSE_F16_ACC) {
-                if ((index & 3ull) == 3ull || index + 1ull == kblocks)
-                    gemm_widen_dense_f16_acc<Shape>(acc, dense_hacc, live_tiles);
-            }
+            if constexpr (DENSE_F16_ACC)
+                gemm_widen_dense_f16_acc<Shape>(acc, dense_hacc, live_tiles);
         } else
             gemm_multiply<Shape, Operands>(acc, weights, stage, index, warp, lane, live_tiles);
     };
@@ -5660,6 +5686,54 @@ template <class Pro> __device__ __forceinline__ auto shared_row_after_dependency
     return [=] {
         seismic_dependency_start();
         return shared_row(pro, K);
+    };
+}
+// Per-weight upper bound on static shared memory for GEMV decode tables
+// (matches `SHARED_ROW_TABLE_RESERVE` in `dense.seismic` and `routed.seismic`):
+// 8192 B for `GEMV_RECORDS` (`gemv_records_group` per-group/shared tables),
+// 16384 B for non-records grid weights (`stage_points` / `block_points<GRID>`),
+// 0 B for all other dense and packed weights.
+template <class W> __host__ __device__ constexpr u64 shared_row_weight_table_reserve() {
+    if constexpr (Same<W, NoWeight>::value)
+        return 0ull;
+    else if constexpr (GemvRecords<W>::value)
+        return 8192ull;
+    else if constexpr (S8OrderOf<W>::value == 1)
+        return 16384ull;
+    else
+        return 0ull;
+}
+template <class... Ws> __host__ __device__ constexpr u64 shared_row_table_reserve() {
+    return (0ull + ... + shared_row_weight_table_reserve<Ws>());
+}
+// Whether a one-row GEMV block's `shared_row` (`K * SHARED_ROW_PAIR_BYTES / 2`
+// bytes of dynamic shared memory) plus the block's static shared memory
+// (`8192` B `GemvShared` + `1024` B staging/alignment reserve + weight decode
+// tables) fits inside `SEISMIC_DEVICE_SHARED_BYTES_PER_GROUP`. Matches
+// `SHARED_ROW_FITS` in `dense.seismic` and `routed.seismic`.
+template <u64 K, u64 TABLE_RESERVE, u64 BASE_RESERVE = 8192ull + 1024ull>
+__host__ __device__ constexpr bool shared_row_fits_bytes() {
+    return K * (u64)SEISMIC_CONST_SHARED_ROW_PAIR_BYTES / 2ull + BASE_RESERVE + TABLE_RESERVE <=
+           (u64)SEISMIC_DEVICE_SHARED_BYTES_PER_GROUP;
+}
+template <u64 K, class... Ws> __host__ __device__ constexpr bool shared_row_fits() {
+    return shared_row_fits_bytes<K, shared_row_table_reserve<Ws...>()>();
+}
+// A one-row GEMV block's source: `shared_row` in dynamic shared memory when
+// `FITS` is true, otherwise the staged or in-place `GemvSource<Pro>` directly
+// (zero dynamic shared memory).
+template <bool FITS, class Pro>
+__device__ __forceinline__ auto one_row_source(const Pro &pro, u64 K, const u8 *staged) {
+    if constexpr (FITS)
+        return shared_row(pro, K);
+    else
+        return GemvSource<Pro>::make(pro, K, staged);
+}
+template <bool FITS, class Pro>
+__device__ __forceinline__ auto one_row_source_after_dependency(const Pro &pro, u64 K, const u8 *staged) {
+    return [=] {
+        seismic_dependency_start();
+        return one_row_source<FITS>(pro, K, staged);
     };
 }
 // `packed_shared_row` once the previous launch is done.

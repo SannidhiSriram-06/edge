@@ -118,17 +118,23 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
             request.0
         );
         let needs_vision = !entry.images.is_empty();
-        // If an earlier relief pass took the idle drafter head on a discrete
-        // GPU, park it to host RAM before opening the new request so later
+        // If an earlier in-flight relief pass logically took the idle drafter
+        // head, park or unload it before opening the new request so later
         // restoration needs zero `head_upload_peak_bytes` staging.
-        let _ = self.try_park_idle_drafter();
+        if self.head_component.idle_taken() {
+            self.reclaim_taken_optional(OptionalComponent::Drafter);
+        }
         let reserved = crate::memory::ledger::RequestRows::of(&self.execution).opening(rows);
         let changes = self.resources.ledgers().changes().clone();
         let mut reservation = changes
             .change(|keeping| {
                 self.keep_components(&keeping, needs_vision);
-                match self.resources.ledgers().device().reserve(&keeping.claims(), &self.request_slot, request, reserved) {
-                    Ok(reservation) => Ok(reservation),
+                let claiming = keeping.claims();
+                match self.resources.ledgers().device().reserve(&claiming, &self.request_slot, request, reserved) {
+                    Ok(reservation) => {
+                        self.restore_kept_reserves(&claiming);
+                        Ok(reservation)
+                    }
                     Err(short) => {
                         self.idle_kept();
                         Err(short)
@@ -364,6 +370,7 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
         self.change_state(|this, _| {
             this.requests.remove(&request);
         });
+        self.idle_vision_slots();
         if self.requests.is_empty() {
             let _ = self.close_group();
         }
@@ -408,6 +415,7 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
                     .residency = RequestResidency::Dormant;
             }
         });
+        self.idle_vision_slots();
         if self.resident_requests().next().is_none() {
             let _ = self.close_group();
         }

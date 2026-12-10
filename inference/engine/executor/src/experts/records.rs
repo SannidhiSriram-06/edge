@@ -335,6 +335,13 @@ impl BankRecords {
         self.tier.as_ref().map(|(maps, _)| maps.as_slice())
     }
 
+    /// Whether any layer's bank map is backed by a step-boundary-synced
+    /// device-VRAM mirror (`map_dev`), so mid-step unmaps are invisible to
+    /// already-begun steps until the next `DeviceTableMirror::sync()`.
+    pub fn has_device_mirror(&self) -> bool {
+        self.maps().is_some_and(|maps| maps.iter().any(StampedMap::has_device_mirror))
+    }
+
     /// The lender's bank group and its lent records, beside a host tier.
     pub(super) fn lent(&self) -> Option<(usize, usize)> {
         self.tier.as_ref().map(|&(_, lent)| lent)
@@ -449,6 +456,15 @@ impl BankRecords {
     /// slots are claimed dynamically from unified `Record::Free` slots.
     pub fn stage_ring_half(&self, group: usize) -> usize {
         self.stage_limit.get(group).copied().unwrap_or(0) / 2
+    }
+
+    /// Update the dynamic opportunistic staging concurrency cap for `group`
+    /// as the bank grows or shrinks past its initial floor.
+    pub(in crate::experts) fn set_stage_limit(&mut self, group: usize, slots: usize) {
+        assert!(slots.is_multiple_of(2), "group {group} staging cap {slots} must be even");
+        if let Some(limit) = self.stage_limit.get_mut(group) {
+            *limit = slots;
+        }
     }
 
     /// The record step `step`'s pass reads `layer`'s `expert` in, as the

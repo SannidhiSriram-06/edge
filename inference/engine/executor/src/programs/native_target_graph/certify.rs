@@ -376,12 +376,18 @@ fn checked_block_attn_res_family(
         block_map.push(idx);
     }
     let prefill_arena = crate::planning::ByPass::of(pass, |_| Ok::<_, GraphError>(0u64))?;
+    let group_largest_allocation = crate::planning::ByPass::of(pass, |places| {
+        group_rows
+            .group_largest_allocation(&[], places.get())
+            .map_err(GraphError::from)
+    })?;
     Ok(CheckedTargetFamily {
         resources,
         sealed: PlannedSealedGraphs::default(),
         upload_regions: vec![upload_bytes.max(1)],
         graphs: LaunchGraphs::default(),
         group_demand,
+        group_largest_allocation,
         prefill_arena,
         census: TargetFamilySizingCensus {
             entry_calls,
@@ -501,6 +507,12 @@ pub(crate) struct CheckedTargetFamily {
     /// granted when a group opens: at the places each pass size merges, up to
     /// the plan's chain places.
     pub group_demand: crate::planning::ByPass<crate::memory::ClaimDemand>,
+    /// Largest single contiguous buffer allocation required by `GroupBuffers`
+    /// at `pass` after chunking multi-place row buffers by `max_allocation`
+    /// (maximum of any 1-place slice of a chunkable row buffer, per-place
+    /// operand carries, and unchunkable pass buffers `merged.experts` /
+    /// `merged.table`).
+    pub group_largest_allocation: crate::planning::ByPass<u64>,
     /// Elastic prefill workspace arena bytes (`prefill_arena_bytes`) allocated
     /// as a single `NativeExecutionArena` when a prompt group of `pass` places
     /// opens (`BoundTargetGraphs::prefill_arena`).
@@ -529,6 +541,7 @@ impl CheckedTargetFamily {
             upload_regions: self.upload_regions.clone(),
             graphs: self.graphs.clone(),
             group_demand: self.group_demand.clone(),
+            group_largest_allocation: self.group_largest_allocation.clone(),
             prefill_arena: self.prefill_arena.clone(),
             census: self.census.clone(),
             cache: Arc::clone(&self.cache),
@@ -672,10 +685,57 @@ pub(super) fn prefill_arena_bytes(
     pass_workspaces: &BTreeMap<u64, u64>,
     places: usize,
 ) -> u64 {
+    prefill_arena_bytes_for(
+        floor_workspace,
+        prefill_floor_workspace,
+        &BTreeMap::new(),
+        passes,
+        pass_workspaces,
+        places,
+        None,
+    )
+}
+
+/// Row-bucketed variant of [`prefill_arena_bytes`]: when `places == 1` and
+/// `max_rows` is `Some(rows)` with a populated `prefill_workspaces` table
+/// (keyed by sealed prefill row bucket, with key `0` holding row-independent
+/// 1-place `OnceStage::Fill` / `OnceStage::Pass` workspaces), sizes the
+/// elastic prefill arena to the smallest sealed prefill row bucket `>= rows`
+/// (covering every smaller bucket and key `0`) instead of allocating the
+/// worst-case `max_launch_rows` workspace for a short 20–62 token turn.
+///
+/// For `places >= 2`, `max_rows == None`, or rows beyond the largest sealed
+/// bucket, preserves exact worst-case `prefill_floor_workspace` /
+/// `pass_workspaces` sizing.
+pub(super) fn prefill_arena_bytes_for(
+    floor_workspace: u64,
+    prefill_floor_workspace: u64,
+    prefill_workspaces: &BTreeMap<u64, u64>,
+    passes: Passes,
+    pass_workspaces: &BTreeMap<u64, u64>,
+    places: usize,
+    max_rows: Option<u64>,
+) -> u64 {
     if places == 0 {
         return 0;
     }
-    let mut needed = prefill_floor_workspace;
+    let mut needed = if places == 1 {
+        match max_rows {
+            Some(rows) if !prefill_workspaces.is_empty() => {
+                match prefill_workspaces.range(rows..).next().map(|(&bucket, _)| bucket) {
+                    Some(bucket) => prefill_workspaces
+                        .range(..=bucket)
+                        .map(|(_, &ws)| ws)
+                        .max()
+                        .unwrap_or(0),
+                    None => prefill_floor_workspace,
+                }
+            }
+            _ => prefill_floor_workspace,
+        }
+    } else {
+        prefill_floor_workspace
+    };
     if places >= 2 {
         let max_rows = passes.of_chain(places);
         let max_pass_ws = pass_workspaces
@@ -689,6 +749,64 @@ pub(super) fn prefill_arena_bytes(
         needed
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod prefill_arena_bucket_tests {
+    use super::*;
+
+    /// Issue #413 (Bug B2): 1-place short prompts (e.g. 20 or 62 tokens) must
+    /// size the elastic `prefill_arena` to their ceiling sealed row bucket
+    /// (plus key `0` row-independent `OnceStage` workspace) rather than
+    /// allocating the worst-case 2048-row `prefill_floor_workspace` (554 MB),
+    /// while `places >= 2` and `max_rows == None` preserve worst-case sizing.
+    #[test]
+    fn prefill_arena_bytes_for_buckets_short_single_place_prompts_and_preserves_worst_case() {
+        const MIB: u64 = 1 << 20;
+        let floor_ws = 24 * MIB;
+        let prefill_floor_ws = 554 * MIB;
+        let mut prefill_ws = BTreeMap::new();
+        prefill_ws.insert(0, 16 * MIB); // 1-place Fill / Pass fits in floor_ws
+        prefill_ws.insert(32, 20 * MIB); // <= floor_ws -> 0 extra arena!
+        prefill_ws.insert(64, 48 * MIB); // 48 MiB instead of 554 MiB
+        prefill_ws.insert(512, 180 * MIB);
+        prefill_ws.insert(2048, 554 * MIB);
+        let mut pass_ws = BTreeMap::new();
+        pass_ws.insert(4096, 700 * MIB);
+        let passes = Passes { region: 2048, launches: 2 };
+
+        // 20-token prompt -> bucket 32 (20 MiB <= 24 MiB floor) -> 0 bytes!
+        assert_eq!(
+            prefill_arena_bytes_for(floor_ws, prefill_floor_ws, &prefill_ws, passes, &pass_ws, 1, Some(20)),
+            0
+        );
+        // 62-token prompt -> bucket 64 -> 48 MiB (not 554 MiB!).
+        assert_eq!(
+            prefill_arena_bytes_for(floor_ws, prefill_floor_ws, &prefill_ws, passes, &pass_ws, 1, Some(62)),
+            48 * MIB
+        );
+        // 715-token prompt -> bucket 2048 -> 554 MiB (transparent upgrade).
+        assert_eq!(
+            prefill_arena_bytes_for(floor_ws, prefill_floor_ws, &prefill_ws, passes, &pass_ws, 1, Some(715)),
+            554 * MIB
+        );
+        // `max_rows = None` (worst-case certification) -> 554 MiB unchanged.
+        assert_eq!(
+            prefill_arena_bytes_for(floor_ws, prefill_floor_ws, &prefill_ws, passes, &pass_ws, 1, None),
+            554 * MIB
+        );
+        // `places >= 2` -> full worst-case `prefill_floor_ws.max(pass_ws)` unchanged.
+        assert_eq!(
+            prefill_arena_bytes_for(floor_ws, prefill_floor_ws, &prefill_ws, passes, &pass_ws, 2, Some(20)),
+            700 * MIB
+        );
+        // Row-independent key `0` (e.g. large 1-place `OnceStage::Pass`) is always covered.
+        prefill_ws.insert(0, 64 * MIB);
+        assert_eq!(
+            prefill_arena_bytes_for(floor_ws, prefill_floor_ws, &prefill_ws, passes, &pass_ws, 1, Some(20)),
+            64 * MIB
+        );
     }
 }
 
@@ -1403,6 +1521,9 @@ impl<L: Certified + Send + Sync> FamilyLayouts<L> {
                 .checked_plus(crate::memory::ClaimDemand { device: arena, ..Default::default() })
                 .ok_or_else(|| "group bytes overflow".to_owned())
         })?;
+        let group_largest_allocation = crate::planning::ByPass::of(held_pass, |pass| {
+            core.group.group_largest_allocation(&core.served, pass.get())
+        })?;
         let mut census = TargetFamilySizingCensus::default();
         let mut launch_ids: Vec<usize> = Vec::with_capacity(core.distinct_blocks.len());
         let mut group_ids: Vec<usize> = Vec::with_capacity(core.distinct_blocks.len());
@@ -1505,6 +1626,7 @@ impl<L: Certified + Send + Sync> FamilyLayouts<L> {
             upload_regions: core.upload_regions,
             graphs: core.graphs,
             group_demand,
+            group_largest_allocation,
             prefill_arena,
             census,
             cache,
@@ -2255,17 +2377,19 @@ impl TargetFamilyComposition {
             })
         };
 
-        // Intern table for `LaunchGraphs` layouts.
+        // Intern table for `LaunchGraphs` layouts (`u32` fits in the exact same
+        // 16-byte tuple padding as `u16` while eliminating any 65,535-layout
+        // overflow cliff for large 1M-context multi-shape models).
         let mut graphed_table: Vec<Graphed> = Vec::new();
-        let mut graphed_ids: FxHashMap<Graphed, u16> = fx_map();
-        let mut intern = |graphed: Graphed| -> u16 {
+        let mut graphed_ids: FxHashMap<Graphed, u32> = fx_map();
+        let mut intern = |graphed: Graphed| -> u32 {
             *graphed_ids.entry(graphed).or_insert_with(|| {
-                let id = u16::try_from(graphed_table.len()).expect("distinct graphed layouts exceed u16");
+                let id = u32::try_from(graphed_table.len()).expect("distinct graphed layouts exceed u32");
                 graphed_table.push(graphed);
                 id
             })
         };
-        let mut entry_ids: Vec<u16> = Vec::with_capacity(entries.len() + usize::from(per_layer.is_some()));
+        let mut entry_ids: Vec<u32> = Vec::with_capacity(entries.len() + usize::from(per_layer.is_some()));
         for &source in entries.keys() {
             entry_ids.push(intern(Graphed::Entry(source)));
         }
@@ -2293,7 +2417,7 @@ impl TargetFamilyComposition {
         let mut sealed_least = GraphCounts::default();
         let mut block_classes = vec![GraphCounts::default(); block_count];
         let mut block_bindings = vec![GraphCounts::default(); block_count];
-        let mut once_staged: Vec<(u16, OnceStage, u64)> = Vec::new();
+        let mut once_staged: Vec<(u32, OnceStage, u64)> = Vec::new();
 
         let seg_count = segment_classes(max_segments).count() as u64;
         let scores: Vec<bool> = blocks.iter().map(|&slot| slot_scores(slot)).collect();
@@ -2516,7 +2640,7 @@ impl TargetFamilyComposition {
             served: ServedForm,
             listings: &'a BlockListings,
             count: u64,
-            once_runs: Vec<(u16, u64)>,
+            once_runs: Vec<(u32, u64)>,
         }
 
         let mut block_groups: Vec<BlockGroup<'_>> = Vec::new();
@@ -2708,28 +2832,39 @@ impl TargetFamilyComposition {
             };
             Ok(layout.storage_bytes().recorded)
         };
-        let chain = |launches: usize| {
-            let further = chained_once_runs(passes, launches, windows);
-            let mut runs = vec![0u64; graphed_table.len()];
-            for &(id, once, rows) in &once_staged {
-                if let Some(&(_, count)) = further.iter().find(|&&(key, _)| key == (once, rows)) {
-                    runs[id as usize] += count;
-                }
-            }
-            runs.iter().enumerate().filter(|&(_, &count)| count > 0).try_fold(
-                GraphCensus::default(),
-                |census, (id, &count)| {
-                    census
-                        .plus(recorded(graphed_table[id])?.times(count).ok_or_else(overflow)?)
-                        .ok_or_else(overflow)
-                },
-            )
-        };
         let chained = match outline.backend.graphs_update_in_flight() {
             true => Vec::new(),
-            false => (2..=limits.chain_capacity.get())
-                .map(chain)
-                .collect::<Result<Vec<_>, _>>()?,
+            false => {
+                // Pre-aggregate per-`(once, rows)` recorded census once outside
+                // the `2..=chain_capacity` loop: `GraphCensus::{plus, times}`
+                // distribute over positive run counts, avoiding O(chain_capacity
+                // * once_staged * passes) work at 1M context.
+                let mut once_census: FxHashMap<(OnceStage, u64), GraphCensus> = fx_map();
+                if !direct_once {
+                    for &(id, once, rows) in &once_staged {
+                        let c = recorded(graphed_table[id as usize])?;
+                        let entry = once_census.entry((once, rows)).or_default();
+                        *entry = entry.plus(c).ok_or_else(overflow)?;
+                    }
+                }
+                (2..=limits.chain_capacity.get())
+                    .map(|launches| {
+                        if once_census.is_empty() {
+                            return Ok(GraphCensus::default());
+                        }
+                        chained_once_runs(passes, launches, windows)
+                            .into_iter()
+                            .try_fold(GraphCensus::default(), |census, (key, count)| {
+                                match once_census.get(&key) {
+                                    Some(&per_run) => census
+                                        .plus(per_run.times(count).ok_or_else(overflow)?)
+                                        .ok_or_else(overflow),
+                                    None => Ok(census),
+                                }
+                            })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            }
         };
         if decode.iter().all(|&count| count == 0) {
             return Err("a target family has no decode launch class".into());
@@ -2934,10 +3069,10 @@ fn verify_composition_against_enumeration<L: Certified>(
     );
 
     let mut graphed_table: Vec<Graphed> = Vec::new();
-    let mut graphed_ids: HashMap<Graphed, u16> = HashMap::new();
-    let mut intern = |graphed: Graphed| -> u16 {
+    let mut graphed_ids: HashMap<Graphed, u32> = HashMap::new();
+    let mut intern = |graphed: Graphed| -> u32 {
         *graphed_ids.entry(graphed).or_insert_with(|| {
-            let id = u16::try_from(graphed_table.len()).expect("distinct graphed layouts exceed u16");
+            let id = u32::try_from(graphed_table.len()).expect("distinct graphed layouts exceed u32");
             graphed_table.push(graphed);
             id
         })
@@ -2949,8 +3084,8 @@ fn verify_composition_against_enumeration<L: Certified>(
     if per_layer.is_some() {
         entry_ids.push(intern(Graphed::PerLayer));
     }
-    let mut once_staged: Vec<(u16, OnceStage, u64)> = Vec::new();
-    let mut run_entries: Vec<(usize, StagedClass, u16)> = Vec::new();
+    let mut once_staged: Vec<(u32, OnceStage, u64)> = Vec::new();
+    let mut run_entries: Vec<(usize, StagedClass, u32)> = Vec::new();
     for (index, staged) in enumeration
         .sealing
         .iter()
@@ -3037,10 +3172,14 @@ fn verify_composition_against_enumeration<L: Certified>(
         Ok(layout.storage_bytes().recorded)
     };
     let chain = |launches: usize| {
-        let further = chained_once_runs(passes, launches, windows);
+        if direct_once {
+            return Ok(GraphCensus::default());
+        }
+        let further: HashMap<(OnceStage, u64), u64> =
+            chained_once_runs(passes, launches, windows).into_iter().collect();
         let mut runs = vec![0u64; graphed_table.len()];
         for &(id, once, rows) in &once_staged {
-            if let Some(&(_, count)) = further.iter().find(|&&(key, _)| key == (once, rows)) {
+            if let Some(&count) = further.get(&(once, rows)) {
                 runs[id as usize] += count;
             }
         }
@@ -3185,5 +3324,132 @@ mod cache_scope_tests {
         assert_eq!(base, base.clone());
         assert_ne!(base, different_binding);
         assert_ne!(base, different_weight);
+    }
+
+    #[test]
+    fn chained_once_runs_closed_form_matches_exhaustive_merge_sets() {
+        use super::super::classes::{Passes, chained_once_runs};
+        use crate::operators::routed::split::OnceStage;
+
+        for max_launches in 1..=16usize {
+            let passes = Passes { region: 512, launches: max_launches };
+            for launches in 0..=40usize {
+                for windows in 1..=3u64 {
+                    let mut most = vec![0u64; max_launches + 1];
+                    for merged in 1..=launches {
+                        let singles = launches - merged;
+                        let full = merged / max_launches;
+                        let rest = merged % max_launches;
+                        let of_length = |length: usize| {
+                            usize::from(length == 1) * singles
+                                + usize::from(length == max_launches) * full
+                                + usize::from(length == rest)
+                        };
+                        for length in [1, max_launches, rest].into_iter().filter(|&l| l > 0) {
+                            most[length] = most[length].max(of_length(length) as u64);
+                        }
+                    }
+                    let expected: Vec<((OnceStage, u64), u64)> = most
+                        .into_iter()
+                        .enumerate()
+                        .skip(1)
+                        .map(|(length, count)| {
+                            let base = if length == 1 { windows } else { 1 };
+                            ((OnceStage::Pass, passes.of_chain(length)), (count * windows).saturating_sub(base))
+                        })
+                        .chain([(
+                            (OnceStage::Fill, passes.rows()),
+                            (launches as u64 * windows).saturating_sub(windows),
+                        )])
+                        .filter(|&(_, further)| further > 0)
+                        .collect();
+                    assert_eq!(
+                        chained_once_runs(passes, launches, windows),
+                        expected,
+                        "mismatch at max_launches={max_launches}, launches={launches}, windows={windows}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Structural regression for BUG-019: even when a target family legitimately
+    /// exceeds 65,535 distinct `Graphed` layouts (`36` distinct block shapes ×
+    /// `2048` `OnceStage::Pass` lengths = `73,728+`), `checked_target_family`
+    /// and its debug `verify_composition_against_enumeration` check must both
+    /// succeed without overflowing `u16`.
+    #[test]
+    fn checked_target_family_exceeds_u16_distinct_graphed_layouts() {
+        use crate::planning::fixtures::{
+            LIMITS, RoutedShape, gemma_moe_fixture_manifest, routed_fixture_definition,
+        };
+        use crate::{
+            ComponentSelection, ExecutionPath, ModelLoadPlan, PassLaunches, PlannedMethod,
+            ResourceCapacity, ResourceLimits, ResourcePlanner, resident_layout,
+        };
+        use magnitude_family_contracts::Operator;
+        use magnitude_state::KvCodec;
+        use std::num::NonZeroUsize;
+
+        let mut definition = routed_fixture_definition(RoutedShape {
+            layers: 36,
+            experts: 16,
+            selected: 2,
+            hidden: 256,
+            intermediate: 128,
+        });
+        definition.decoder.context_limit = 1_048_576;
+        // Distinct attention scale per block gives 36 distinct `BlockGraphShape`s
+        // while keeping a single shared `OnceGraphShape` (feed-forward only).
+        for (i, block) in definition.decoder.blocks.iter_mut().enumerate() {
+            if let Operator::Attention(attn) = &mut block.sublayers[0].op {
+                attn.scale *= 1.0 + (i as f64) * 1e-4;
+            }
+        }
+        let manifest = gemma_moe_fixture_manifest(&definition);
+        let backend = BackendName::Metal;
+        let places = 2048usize;
+        let limits = ResourceLimits {
+            max_launch_rows: 512,
+            max_prefill_rows: 512,
+            chain_capacity: NonZeroUsize::new(places).unwrap(),
+            ..LIMITS
+        };
+        let load = ModelLoadPlan::derive(
+            &manifest,
+            &definition,
+            ComponentSelection { head: false, vision: false },
+            resident_layout(ExecutionPath::Native, backend),
+            PlannedMethod::Plain,
+            limits,
+        )
+        .unwrap();
+        let capacity = ResourceCapacity {
+            domain_bytes: 32u64 << 30,
+            tensor_operations: crate::TensorOperations::Absent,
+            allocations: seismic::NativeAllocations::EXACT,
+        };
+        let state = ResourcePlanner::state_plan(
+            &definition,
+            &load,
+            PlannedMethod::Plain,
+            KvCodec::Dense,
+            limits,
+            capacity,
+        )
+        .unwrap();
+        let plan = load.program_plan(&definition, KvCodec::Dense).unwrap();
+        let pass = PassLaunches::new(NonZeroUsize::new(places).unwrap());
+        let checked = super::checked_target_family(
+            backend,
+            &load,
+            &definition.decoder,
+            &state,
+            plan.target(),
+            limits,
+            pass,
+        )
+        .expect("certifying >65,535 distinct graphed layouts must not overflow u16");
+        assert_eq!(checked.group_demand.most(), pass);
     }
 }

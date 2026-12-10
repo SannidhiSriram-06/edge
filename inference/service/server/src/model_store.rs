@@ -13,6 +13,7 @@ use magnitude_service_models::{InventoryConfig, ManagedModelStore, ModelCache};
 use seismic::{Devices, VolumeId};
 
 /// An open model store and the devices discovered with the paths it serves.
+#[derive(Clone)]
 pub struct ServedStore {
     pub store: Arc<ManagedModelStore>,
     pub devices: Arc<Devices>,
@@ -21,6 +22,7 @@ pub struct ServedStore {
 
 /// The volumes the service keeps its paths on: the reserve of each, which downloads' space and
 /// the hardware report read, and what the service keeps on each.
+#[derive(Clone)]
 pub struct ServedVolumes {
     pub reserves: Arc<VolumeReserves>,
     roles: BTreeMap<VolumeId, Vec<HardwareVolumeRole>>,
@@ -66,9 +68,11 @@ pub async fn open_served_store(config: InventoryConfig) -> anyhow::Result<Served
             .context("failed to initialize model inventory")?,
     );
     let served = store.served_paths();
+    tracing::debug!(served_paths = served.len(), "starting startup device discovery");
     let devices = magnitude_service_utils::blocking::run(move || Devices::discover(&served))
         .await
         .context("device discovery failed")?;
+    tracing::debug!("finished startup device discovery");
     let volumes = magnitude_service_utils::blocking::run(move || {
         let mut volumes = ServedVolumes::new(reserves);
         volumes.tag(&model_store, HardwareVolumeRole::ModelStore)?;

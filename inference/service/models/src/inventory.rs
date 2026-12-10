@@ -378,11 +378,41 @@ impl InventoryConfig {
     }
 }
 
+/// Connect timeout for Hub/registry metadata and header-range requests so
+/// blackholed endpoints fail promptly instead of stalling ~127 s per OS TCP SYN retry.
+pub(crate) const HUB_HTTP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// Per-request timeout for Hub/registry metadata and small header-range reads
+/// (bulk model weight downloads use their own streaming client with stall detection).
+pub(crate) const HUB_HTTP_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Build the HTTP client used for Hub/registry metadata and header-range requests.
+pub(crate) fn build_metadata_http_client() -> Result<reqwest::Client, InventoryError> {
+    crate::http_tls::with_extra_ca_certificates(reqwest::Client::builder())
+        .connect_timeout(HUB_HTTP_CONNECT_TIMEOUT)
+        .timeout(HUB_HTTP_REQUEST_TIMEOUT)
+        .build()
+        .map_err(|error| InventoryError::Upstream(error.to_string()))
+}
+
 /// A Hub client presenting `token`, or an anonymous one. ICN starts with implicit Hub credentials
 /// disabled (`isolate_hub_credentials` in the service), so an anonymous client never picks up a
 /// token from the environment or the Hugging Face token file.
 fn hub_client(config: &InventoryConfig, token: Option<String>) -> Result<HFClient, InventoryError> {
     let mut builder = HFClient::builder().cache_dir(config.root.join("hub"));
+    let extra_certs = crate::http_tls::extra_ca_certificates_from_env();
+    if !extra_certs.is_empty() {
+        let mut client_builder = reqwest::Client::builder().user_agent(format!(
+            "magnitude-inference/{}",
+            env!("CARGO_PKG_VERSION")
+        ));
+        for cert in extra_certs {
+            client_builder = client_builder.add_root_certificate(cert);
+        }
+        let custom = client_builder
+            .build()
+            .map_err(|error| InventoryError::Upstream(error.to_string()))?;
+        builder = builder.client(custom);
+    }
     if let Some(endpoint) = &config.hub_endpoint {
         builder = builder.endpoint(endpoint.clone());
     }
@@ -678,6 +708,7 @@ impl ManagedModelStore {
         Box::pin(async move {
             config.prepare_roots().await?;
             let client = hub_client(&config, None)?;
+            let http = build_metadata_http_client()?;
             let cache = ModelCache::with_header_capacity_and_seed(
                 &config.cache_root,
                 config.header_cache_capacity,
@@ -692,7 +723,7 @@ impl ManagedModelStore {
                 config,
                 client,
                 hub_credential: Arc::new(RwLock::new(None)),
-                http: reqwest::Client::new(),
+                http,
                 models: Arc::new(RwLock::new(BTreeMap::new())),
                 operations: Arc::new(tokio::sync::Mutex::new(BTreeMap::new())),
                 cache,
@@ -5048,5 +5079,16 @@ mod tests {
                 "remove_published_models must not clobber unrelated entries"
             );
         }
+    }
+
+    /// The Hub metadata HTTP client configures bounded connect and request timeouts
+    /// so unreachable endpoints fail promptly instead of stalling on OS TCP SYN retries.
+    #[test]
+    fn metadata_http_client_builds_with_bounded_timeouts() {
+        assert!(HUB_HTTP_CONNECT_TIMEOUT >= std::time::Duration::from_secs(5));
+        assert!(HUB_HTTP_CONNECT_TIMEOUT <= std::time::Duration::from_secs(30));
+        assert!(HUB_HTTP_REQUEST_TIMEOUT >= HUB_HTTP_CONNECT_TIMEOUT);
+        assert!(HUB_HTTP_REQUEST_TIMEOUT <= std::time::Duration::from_secs(120));
+        let _client = build_metadata_http_client().expect("metadata http client builds");
     }
 }

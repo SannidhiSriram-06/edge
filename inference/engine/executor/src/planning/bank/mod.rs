@@ -257,6 +257,15 @@ pub struct ExpertBankPlan {
     /// so bank slots never consume the RAM that the first wide prefill pass must
     /// claim before slots can be surrendered.
     pub prefill_idle_class_bytes: u64,
+    /// Incremental host-store bytes (`upload + shared + park_host`) claimed
+    /// when opening a `pass`-place prompt group beyond the 1-place startup
+    /// slots (`chosen_idle_host`, settled by `ExecutionPlanDraft::settle_bank`;
+    /// `0` when `pass == PassLaunches::FLOOR`). Reserved on discrete linked
+    /// host tiers (`with_host_tier`, `clamped_host_slots`, `begin_host_backing`,
+    /// `host_guard`, and runtime `derive`) so host expert backing never
+    /// exhausts the shared/GTT heap or host RAM headroom that prompt-group
+    /// opening requires.
+    pub prefill_idle_host_bytes: u64,
     /// The in-flight depth its steps fly at: the routed kernels' `FLIGHT`
     /// ([`FlightDepth::steps`]) and every exchange table's slots follow it.
     pub flights: FlightDepth,
@@ -282,6 +291,9 @@ pub struct ExpertBankPlan {
     /// routing records (`BankPart::Keys`) whatever it traces, since
     /// placement ranks by them.
     pub recording: bool,
+    /// Whether unified `bank_stores` is host-addressable (`Contract::Upload`)
+    /// rather than unmapped (`Contract::DeviceOnly`).
+    pub mapped_bank: bool,
     /// Precomputed 1D marginal-value VRAM residency schedule across all bank
     /// groups (`0..=max_slots`), frozen into `BankCounts` when the bank opens.
     residency: ResidencyOrder,
@@ -689,9 +701,9 @@ impl ExpertBankPlan {
     /// this bank (`experts::decode_dma_enabled`): only a non-WDDM tier-placed
     /// bank with an async side queue (`self.tier_copy_dma()`) whose load-time
     /// import is streamed (`!self.resident`), invariant across post-upload slot
-    /// growth (`with_load_slots`). Disabled on Windows WDDM (`self.wddm`)
-    /// because WDDM VidSch starves `copy_stream` behind a
-    /// `BatchMemOp(WAIT_VALUE_32)`-parked `compute_stream` CUDA graph. Single
+    /// growth (`with_load_slots`). Disabled on Windows WDDM (`self.wddm`, both
+    /// CUDA and Vulkan) because WDDM VidSch starves `copy_stream` / async side
+    /// transfers behind a parked compute stream/queue. Single
     /// owner shared by graph sealing, tail-stage backing, `DecodeDmaState`, and
     /// `DecodeReactor`.
     ///
@@ -737,6 +749,47 @@ impl ExpertBankPlan {
         self.backend
     }
 
+    /// Whether unified `FusedInline` decode layers in `group` should read
+    /// host-RAM misses directly via in-place zero-copy (`direct_tier = true`,
+    /// skipping `DecodeReactor` CE DMA and `DecodeBack` once resolved) rather
+    /// than routing them through `routed_stage_host` + `DecodeReactor` CE DMA
+    /// (with zero-recopy O(1) VRAM admission).
+    ///
+    /// Uses the single-owner `TierServicePrices` crossover over measured `h2d`,
+    /// `sm_pull`, and round-trip latency: when CE DMA beats on-device reads
+    /// within a single decode pass (`ce_min <= selected`), `direct_tier` is
+    /// `false` so misses use faster CE DMA and admit directly into VRAM cache;
+    /// otherwise (small records like 2-bit quants, WDDM, or links where
+    /// on-device reads beat CE DMA), `direct_tier` stays `true`.
+    pub fn direct_tier_for_group(&self, group: usize) -> bool {
+        if !self.decode_dma(self.backend) {
+            return true;
+        }
+        let Some(rates) = self.prefill_stage else {
+            return true;
+        };
+        let record_bytes = self.group_granule(group);
+        let selected = self
+            .member_layers(group)
+            .map(|layer| layer.selected)
+            .max()
+            .unwrap_or(self.selected()) as u32;
+        if record_bytes == 0 || selected == 0 {
+            return true;
+        }
+        let step_rt_s = rates.step_round_trip.map_or(0.0, |ns| ns.get() * 1e-9);
+        let ce_rt = magnitude_cost_model::CeLatency::estimated(rates.h2d.latency_seconds() + step_rt_s);
+        let sm_spb = rates.sm_stage.unwrap_or(rates.sm_pull).seconds_per_byte();
+        let prices = magnitude_cost_model::TierServicePrices::from_measured(
+            rates.h2d.seconds_per_byte(),
+            sm_spb,
+            ce_rt,
+            record_bytes,
+            magnitude_cost_model::DECODE_STAGE_SLOTS_MAX,
+        );
+        prices.ce_min_experts() > selected
+    }
+
     /// Whether this bank can ever hold every expert at its home record
     /// (`self.resident || self.whole_at(self.ceiling)`): invariant across
     /// post-upload slot growth (`with_load_slots`). Single owner shared by
@@ -778,6 +831,17 @@ impl ExpertBankPlan {
     /// The plan with an explicit target CPU site worker bound (at least 1).
     pub fn with_site_workers(self, workers: u64) -> Self {
         Self { site_workers: workers.max(1), ..self }
+    }
+
+    /// Contract used to open `bank_stores` (`BankAllocation::Records { tier: BankTier::Bank }`).
+    pub fn bank_contract(&self) -> seismic::Contract {
+        self.substrate().bank_contract()
+    }
+
+    /// Contract used to open `BankAllocation::Lent` (`Conveyor`/`Scratch`) and
+    /// host-tier record pools.
+    pub fn lent_contract(&self, tier: BankTier) -> seismic::Contract {
+        self.host().contract(tier)
     }
 
     /// The binding of streamed layer `layer`'s bank entries.

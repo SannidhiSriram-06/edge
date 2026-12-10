@@ -662,7 +662,7 @@ fn lending_windowed_passes_with_stacks_and_transport_and_mirror(
     let copies = crate::experts::copies::Copies::with_transport(
         seismic::Transfer::new(&device).unwrap(),
         steps.events().clone(),
-        transport.clone(),
+        Arc::downgrade(&transport),
     );
     let copier = (placer == Placer::Tier && promotes).then(|| super::Copier { copies: copies.clone() });
     let tier_tensors = host
@@ -771,6 +771,7 @@ fn lending_windowed_passes_with_stacks_and_transport_and_mirror(
                 stack: index % stacks,
                 next_visit: (index + stacks < layers).then_some(index + stacks),
                 draft: false,
+                direct_tier: false,
                 experts: EXPERTS,
                 layer_window,
                 map: layer.0.clone(),
@@ -856,18 +857,11 @@ fn lending_windowed_passes_with_stacks_and_transport_and_mirror(
             let policy_dirty = (0..policy_host.len())
                 .map(|_| std::sync::atomic::AtomicBool::new(true))
                 .collect();
-            let tier_none: Vec<Option<seismic::Tensor>> = vec![None; policy_host.len()];
-            let tier_dirty = (0..policy_host.len())
-                .map(|_| std::sync::atomic::AtomicBool::new(false))
-                .collect();
             crate::experts::mirror::DeviceTableMirror::from_parts(
                 &charges,
                 policy_host,
                 policy_dev,
                 policy_dirty,
-                tier_none.clone(),
-                tier_none,
-                tier_dirty,
                 Vec::new(),
                 Vec::new(),
                 Vec::new(),

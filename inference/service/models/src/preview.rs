@@ -26,7 +26,9 @@ use crate::cache::{ModelCacheWorkspace, ModelIndexKind};
 use crate::candidate_files::RecognizedArchitectures;
 use crate::catalog::write_header_file;
 use crate::developers::DeveloperEvidence;
-use crate::hugging_face::{require_requested_revision, revision_metadata_url};
+use crate::hugging_face::{
+    error_chain, is_proxy_auth_reqwest_error, require_requested_revision, revision_metadata_url,
+};
 use crate::identity::content_id;
 use crate::inventory::{ManagedModelStore, build_model, now};
 use crate::lineage::CatalogLineage;
@@ -36,7 +38,7 @@ const MAX_HUB_METADATA_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HUB_SIBLINGS: usize = 100_000;
 const MAX_HUB_SEARCH_RESULTS: u32 = 50;
 const MAX_HUB_SEARCH_QUERY_BYTES: usize = 200;
-const HUB_SEARCH_TTL: Duration = Duration::from_secs(60);
+const HUB_SEARCH_TTL: Duration = Duration::from_secs(300);
 const MAX_HUB_SEARCH_CACHE_ENTRIES: usize = 256;
 const MAX_MODEL_COMPONENTS: u32 = 256;
 const MAX_COMPONENT_LOGICAL_BYTES: u64 = 1024 * 1024 * 1024 * 1024;
@@ -90,6 +92,7 @@ impl HuggingFaceDiscovery {
     async fn search_uncached(
         &self,
         query: &str,
+        include_catalog: bool,
         request: &HuggingFaceModelSearchRequest,
     ) -> Result<HuggingFaceModelSearchResults, InventoryError> {
         let mut url = reqwest::Url::parse(self.models.client.endpoint())
@@ -99,12 +102,17 @@ impl HuggingFaceDiscovery {
             .pop_if_empty()
             .push("api")
             .push("models");
-        url.query_pairs_mut()
-            .append_pair("search", query)
-            .append_pair("filter", "gguf")
-            .append_pair("sort", "downloads")
-            .append_pair("direction", "-1")
-            .append_pair("limit", &request.limit.to_string());
+        {
+            let mut pairs = url.query_pairs_mut();
+            if !query.is_empty() {
+                pairs.append_pair("search", query);
+            }
+            pairs
+                .append_pair("filter", "gguf")
+                .append_pair("sort", if query.is_empty() { "trendingScore" } else { "downloads" })
+                .append_pair("direction", "-1")
+                .append_pair("limit", &request.limit.to_string());
+        }
         if let Some(cursor) = &request.cursor {
             url.query_pairs_mut().append_pair("cursor", cursor);
         }
@@ -161,7 +169,7 @@ impl HuggingFaceDiscovery {
                 .filter(|architecture| architecture != magnitude_artifacts::gguf::PROJECTOR_ARCHITECTURE);
             // A repository of drafters alone is told by its files' headers when it is checked,
             // never by its Hub tags: a model built with a prediction head is tagged as a drafter.
-            if catalog_repositories.contains(&result.repository.to_lowercase()) {
+            if !include_catalog && catalog_repositories.contains(&result.repository.to_lowercase()) {
                 continue;
             }
             kept.push(result);
@@ -351,18 +359,22 @@ impl HuggingFaceModelCatalog for HuggingFaceDiscovery {
         Box::pin(async move {
             let repository = pasted_repository(&request.query);
             let query = repository.as_deref().unwrap_or(request.query.trim());
-            if query.is_empty()
-                || query.len() > MAX_HUB_SEARCH_QUERY_BYTES
+            let include_catalog = repository.is_some()
+                || query
+                    .split_once('/')
+                    .is_some_and(|(owner, name)| !name.contains('/') && valid_repository_part(owner) && valid_repository_part(name));
+            if query.len() > MAX_HUB_SEARCH_QUERY_BYTES
                 || request.limit == 0
                 || request.limit > MAX_HUB_SEARCH_RESULTS
             {
                 return Err(InventoryError::InvalidRequest(format!(
-                    "Hugging Face search requires a non-empty query of at most {MAX_HUB_SEARCH_QUERY_BYTES} bytes and a limit between 1 and {MAX_HUB_SEARCH_RESULTS}"
+                    "Hugging Face search requires a query of at most {MAX_HUB_SEARCH_QUERY_BYTES} bytes and a limit between 1 and {MAX_HUB_SEARCH_RESULTS}"
                 )));
             }
             let cache_key = format!(
-                "{}:{}:{}",
+                "{}:{}:{}:{}",
                 query.to_lowercase(),
+                include_catalog,
                 request.limit,
                 request.cursor.as_deref().unwrap_or_default()
             );
@@ -373,7 +385,7 @@ impl HuggingFaceModelCatalog for HuggingFaceDiscovery {
                     return Ok(result.clone());
                 }
             }
-            let result = self.search_uncached(query, &request).await?;
+            let result = self.search_uncached(query, include_catalog, &request).await?;
             let mut searches = self.searches.lock().await;
             searches.insert(cache_key, (Instant::now(), result.clone()));
             if searches.len() > MAX_HUB_SEARCH_CACHE_ENTRIES
@@ -853,9 +865,18 @@ pub(crate) fn hub_rate_limited(left: Duration) -> InventoryError {
     }
 }
 
+pub(crate) fn hub_proxy_auth_required() -> InventoryError {
+    InventoryError::ModelOperation {
+        code: "proxy_authentication_required".to_owned(),
+        message: "Proxy authentication required. Check your system proxy credentials or HTTP_PROXY / HTTPS_PROXY settings, then try again.".to_owned(),
+        retryable: false,
+    }
+}
+
 /// One Hub request, retried on server failures. A rate limit (HTTP 429) is never retried: it
 /// pauses every request to that host for its `Retry-After` (at most a minute), and a request
-/// during a pause fails at once without being sent.
+/// during a pause fails at once without being sent. Proxy authentication failures (HTTP 407) also
+/// fail immediately without retrying.
 pub(crate) async fn send_hub_request(
     mut request: impl FnMut() -> reqwest::RequestBuilder,
 ) -> Result<reqwest::Response, InventoryError> {
@@ -873,16 +894,24 @@ pub(crate) async fn send_hub_request(
                 return Ok(response);
             }
             Ok(response)
+                if response.status() == reqwest::StatusCode::PROXY_AUTHENTICATION_REQUIRED =>
+            {
+                return Err(hub_proxy_auth_required());
+            }
+            Ok(response)
                 if retryable_hub_status(response.status())
                     && attempt + 1 < HUB_REQUEST_ATTEMPTS =>
             {
                 last_failure = Some(format!("HTTP {}", response.status()));
             }
             Ok(response) => return Ok(response),
-            Err(error) if attempt + 1 < HUB_REQUEST_ATTEMPTS => {
-                last_failure = Some(error.to_string());
+            Err(error) if is_proxy_auth_reqwest_error(&error) => {
+                return Err(hub_proxy_auth_required());
             }
-            Err(error) => return Err(InventoryError::Upstream(error.to_string())),
+            Err(error) if attempt + 1 < HUB_REQUEST_ATTEMPTS => {
+                last_failure = Some(error_chain(&error));
+            }
+            Err(error) => return Err(InventoryError::Upstream(error_chain(&error))),
         }
         let multiplier = u32::try_from(attempt + 1).unwrap_or(u32::MAX);
         tokio::time::sleep(HUB_RETRY_BASE_DELAY.saturating_mul(multiplier)).await;
@@ -4297,6 +4326,90 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn empty_search_queries_trending_ggufs_and_pasted_catalog_link_is_not_excluded() {
+        let seen_queries = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen_for_hub = Arc::clone(&seen_queries);
+        let (endpoint, _) = serve_hub(move |path, query| {
+            if path == "/api/models" {
+                seen_for_hub.lock().unwrap().push(query.to_owned());
+                return Some(serde_json::json!([
+                    {
+                        "id": "catalog/Llama-GGUF",
+                        "sha": "a".repeat(40),
+                        "downloads": 50_000,
+                        "tags": ["gguf"],
+                        "gguf": { "architecture": "llama", "total": 8_030_000_000_u64 },
+                        "siblings": [{ "rfilename": "model-Q4_K_M.gguf" }],
+                    },
+                    {
+                        "id": "community/Hot-Finetune-GGUF",
+                        "sha": "b".repeat(40),
+                        "downloads": 25_000,
+                        "tags": ["gguf"],
+                        "gguf": { "architecture": "llama", "total": 8_030_000_000_u64 },
+                        "siblings": [{ "rfilename": "model-Q4_K_M.gguf" }],
+                    },
+                ]));
+            }
+            None
+        });
+        let (_temporary, store) = stub_store(endpoint).await;
+        let catalog = catalog_with_target("catalog/Llama-GGUF", &"a".repeat(40));
+        let discovery = HuggingFaceDiscovery::new(
+            Arc::clone(&store),
+            RecognizedArchitectures::new(["llama"], []),
+            NoRefusals::new(),
+            CatalogLineage::new(Arc::clone(&store), catalog),
+            StubCatalog::empty(),
+            Arc::new(StubRecommendations(crate::search_shape::SearchRecommendation::Unknown)),
+        );
+
+        let trending = discovery
+            .search(HuggingFaceModelSearchRequest {
+                query: "   ".to_owned(),
+                limit: 10,
+                cursor: None,
+            })
+            .await
+            .expect("empty query trending search");
+        assert_eq!(
+            trending
+                .results
+                .iter()
+                .map(|result| result.repository.as_str())
+                .collect::<Vec<_>>(),
+            ["community/Hot-Finetune-GGUF"],
+            "trending feed omits catalog repositories already featured in Magnitude Picks"
+        );
+
+        let direct = discovery
+            .search(HuggingFaceModelSearchRequest {
+                query: "https://huggingface.co/catalog/Llama-GGUF".to_owned(),
+                limit: 10,
+                cursor: None,
+            })
+            .await
+            .expect("pasted catalog URL search");
+        assert!(
+            direct.results.iter().any(|result| result.repository == "catalog/Llama-GGUF"),
+            "explicitly pasted Hugging Face link is never hidden by catalog exclusion"
+        );
+
+        let recorded = seen_queries.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 2);
+        assert!(
+            !recorded[0].contains("search=") && recorded[0].contains("sort=trendingScore"),
+            "empty query requests trendingScore without search=: {}",
+            recorded[0]
+        );
+        assert!(
+            recorded[1].contains("search=catalog%2Fllama-gguf") && recorded[1].contains("sort=downloads"),
+            "pasted link searches for the repository sorted by downloads: {}",
+            recorded[1]
+        );
+    }
+
     /// A listed result with its check, as clients show it: a repository of drafters or projectors
     /// alone is dropped, and the check's architecture and base stand in for what the Hub left out.
     struct Checked {
@@ -5480,5 +5593,49 @@ mod tests {
                 .read_model_assessment("fits without a drafter verdict")
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn send_hub_request_fails_fast_on_proxy_407_without_retrying() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind proxy");
+        let addr = listener.local_addr().expect("proxy addr");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let server_hits = Arc::clone(&hits);
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                server_hits.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0_u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let _ = socket
+                    .write_all(
+                        b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await;
+            }
+        });
+
+        let http = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(format!("http://{addr}")).expect("proxy"))
+            .build()
+            .expect("client");
+        let err = send_hub_request(|| http.get("https://huggingface.co/api/models"))
+            .await
+            .expect_err("expected proxy auth failure");
+        match err {
+            InventoryError::ModelOperation {
+                code, retryable, ..
+            } => {
+                assert_eq!(code, "proxy_authentication_required");
+                assert!(!retryable);
+            }
+            other => panic!("expected ModelOperation proxy_authentication_required, got {other:?}"),
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        server.abort();
     }
 }

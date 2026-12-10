@@ -16,6 +16,7 @@ use seismic_ir::schedule::{AnyScalarSlot, FillValue};
 use seismic_lang::expr::compiled::InvocationValues;
 use seismic_memory::entry::{Entry, Store};
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Per-device pool of completed CUDA [`Event`] handles, eliminating per-submission
@@ -63,11 +64,33 @@ const PREWARM_SYNC_EVENTS: usize = 256;
 /// `TransferQueue` / `TransferSync` batches and host-gated flight tracking.
 const PREWARM_STREAM_SYNC_EVENTS: usize = 256;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PooledEventKind {
+    Timed,
+    Sync,
+    StreamSync,
+}
+
 /// A pooled CUDA [`Event`] returned automatically to its owning [`EventPool`]
 /// on drop without invoking `cuEventDestroy_v2` on hot or host-gated paths.
+///
+/// Wrapped in `Arc<PooledEvent>` whenever shared across streams via
+/// `cuStreamWaitEvent`, so the underlying `CUevent` handle cannot return to
+/// [`EventPool`] (and be re-recorded by another stream) until BOTH its
+/// producer submission AND every waiting stream submission have completed.
 pub struct PooledEvent {
     event: Option<Event>,
     pool: Arc<EventPool>,
+    kind: PooledEventKind,
+    recycle: AtomicBool,
+}
+
+impl PooledEvent {
+    /// Prevent this event from being returned to the pool on drop (e.g. when
+    /// its producing submission failed to synchronize on drop or faulted).
+    pub(crate) fn disable_recycle(&self) {
+        self.recycle.store(false, Ordering::Relaxed);
+    }
 }
 
 impl std::ops::Deref for PooledEvent {
@@ -83,7 +106,15 @@ impl std::ops::Deref for PooledEvent {
 impl Drop for PooledEvent {
     fn drop(&mut self) {
         if let Some(event) = self.event.take() {
-            self.pool.release_stream_sync(event);
+            if !self.recycle.load(Ordering::Relaxed) {
+                self.pool.defer_or_drop(event);
+                return;
+            }
+            match self.kind {
+                PooledEventKind::Timed => self.pool.release_timed(event),
+                PooledEventKind::Sync => self.pool.release_sync(event),
+                PooledEventKind::StreamSync => self.pool.release_stream_sync(event),
+            }
         }
     }
 }
@@ -163,6 +194,32 @@ impl EventPool {
         Event::blocking_sync_only(context)
     }
 
+    pub(crate) fn acquire_timed_pooled(
+        self: &Arc<Self>,
+        context: &Arc<Context>,
+    ) -> Result<PooledEvent, DriverError> {
+        let event = self.acquire_timed(context)?;
+        Ok(PooledEvent {
+            event: Some(event),
+            pool: Arc::clone(self),
+            kind: PooledEventKind::Timed,
+            recycle: AtomicBool::new(true),
+        })
+    }
+
+    pub(crate) fn acquire_sync_pooled(
+        self: &Arc<Self>,
+        context: &Arc<Context>,
+    ) -> Result<PooledEvent, DriverError> {
+        let event = self.acquire_sync(context)?;
+        Ok(PooledEvent {
+            event: Some(event),
+            pool: Arc::clone(self),
+            kind: PooledEventKind::Sync,
+            recycle: AtomicBool::new(true),
+        })
+    }
+
     pub(crate) fn acquire_stream_sync(
         self: &Arc<Self>,
         context: &Arc<Context>,
@@ -204,10 +261,16 @@ impl EventPool {
         Ok(PooledEvent {
             event: Some(event),
             pool: Arc::clone(self),
+            kind: PooledEventKind::StreamSync,
+            recycle: AtomicBool::new(true),
         })
     }
 
     pub(crate) fn release_timed(&self, event: Event) {
+        if !event.query().unwrap_or(false) {
+            self.defer_or_drop(event);
+            return;
+        }
         let overflow = {
             let mut pool = self.timed.lock().expect("CUDA timed event pool lock");
             if pool.len() < MAX_POOLED_EVENTS {
@@ -223,6 +286,10 @@ impl EventPool {
     }
 
     pub(crate) fn release_sync(&self, event: Event) {
+        if !event.query().unwrap_or(false) {
+            self.defer_or_drop(event);
+            return;
+        }
         let overflow = {
             let mut pool = self.sync.lock().expect("CUDA sync event pool lock");
             if pool.len() < MAX_POOLED_EVENTS {
@@ -307,6 +374,12 @@ pub struct Device {
     /// OS adapter LUID reported by `cuDeviceGetLuid` under Windows WDDM;
     /// `None` on Linux and Windows TCC.
     luid: Option<[u8; 8]>,
+    /// Live NVML handle for discrete Windows WDDM devices (`luid.is_some() &&
+    /// !memory_is_host`) so [`Self::memory_info`] sees external processes'
+    /// VRAM allocations immediately while this process is idle (WDDM VidMm
+    /// lazily defers lowering an idle process's DXGI budget / `cuMemGetInfo`
+    /// free figure until it next submits GPU work).
+    nvml: Option<crate::nvml::NvmlDevice>,
 }
 
 /// One `cuMemGetInfo` sample.
@@ -361,13 +434,20 @@ impl Device {
             );
         }
         let placeholder = Arc::new(crate::direct::HostWord::on(&context, &stores.host.own()).map_err(unavailable)?);
-        let graphs = Arc::new(crate::graph_cost::GraphPool::new(stores.device.own(), context.clone()));
+        let graphs = Arc::new(crate::graph_cost::GraphPool::new(
+            context.ordinal() as u32,
+            stores.device.own(),
+            context.clone(),
+        ));
         let events = Arc::new(EventPool::new(&context).map_err(opening_error)?);
         let launch_limits = crate::profile::DeviceLaunchLimits::query(&context.driver, context.ordinal())?;
         let descriptor = crate::profile::describe(context.ordinal() as u32)?;
         let memory_is_host = descriptor.memory_is_host();
         let prefers_direct_prefill = descriptor.prefers_direct_prefill();
         let luid = descriptor.luid;
+        let nvml = (luid.is_some() && !memory_is_host)
+            .then(|| crate::nvml::NvmlDevice::open(descriptor.uuid))
+            .flatten();
         context.charge_own_to(stores.device.own());
         Ok(Self {
             context,
@@ -382,6 +462,7 @@ impl Device {
             memory_is_host,
             prefers_direct_prefill,
             luid,
+            nvml,
         })
     }
 
@@ -446,8 +527,19 @@ impl Device {
     /// `cuMemGetInfo` on this opened context: device-wide free memory (other
     /// processes' and this process's allocations already excluded) and the
     /// total memory of the exposed device.
+    ///
+    /// Under Windows WDDM, VidMm lazily defers updating an idle process's
+    /// per-process DXGI budget (and `cuMemGetInfo().free`, which wraps it)
+    /// until the process next submits GPU work. Bounding `free_bytes` by live
+    /// device-wide NVML free VRAM (`nvmlDeviceGetMemoryInfo_v2`) surfaces
+    /// external VRAM contention immediately while idle without lowering
+    /// uncontended WDDM headroom (where `cuMemGetInfo().free < nvml.free`).
     pub fn memory_info(&self) -> Result<MemoryInfo, ExecutionError> {
-        memory_info(&self.context)
+        let mut info = memory_info(&self.context)?;
+        if let Some(sample) = self.nvml.as_ref().and_then(crate::nvml::NvmlDevice::sample) {
+            info.free_bytes = info.free_bytes.min(sample.free);
+        }
+        Ok(info)
     }
 
     /// Device storage of `bytes` as a range of a block, its bytes carved
@@ -470,6 +562,25 @@ impl Device {
     /// ([`crate::graph_cost::GraphPool`]).
     pub(crate) fn graphs(&self) -> &Arc<crate::graph_cost::GraphPool> {
         &self.graphs
+    }
+
+    /// Install the device's resolved [`seismic_compiler::graph_cost::GraphCost`]
+    /// on its retained graph pool so graph instantiation charges at the exact
+    /// same cost as `Device::graph_cost()` even when a cached cost skips
+    /// per-process probing.
+    pub fn set_graph_cost(&self, cost: seismic_compiler::graph_cost::GraphCost) {
+        self.graphs.set_cost(cost);
+    }
+
+    /// The resolved [`seismic_compiler::graph_cost::GraphCost`] recorded on this
+    /// opened device's graph pool, if any.
+    pub(crate) fn resolved_graph_cost(&self) -> Option<seismic_compiler::graph_cost::GraphCost> {
+        self.graphs.resolved_cost()
+    }
+
+    /// Device bytes currently charged to the driver's retained graph pool.
+    pub fn recorded_graph_bytes(&self) -> u64 {
+        self.graphs.peak_bytes()
     }
 
     pub(crate) fn context(&self) -> &Arc<Context> {
@@ -518,16 +629,30 @@ impl Device {
     }
 
     /// Wait until every launch queued so far on the device's native streams
-    /// has completed, sleeping ([`crate::driver::Stream::synchronize`]).
+    /// has completed, sleeping ([`crate::driver::Stream::synchronize`]) and
+    /// then retiring stream-level state via `cuStreamSynchronize` so
+    /// [`Self::idle`] (`cuStreamQuery`) observes an idle stream on WDDM.
     pub fn drain(&self) -> Result<(), ExecutionError> {
         self.stream.synchronize().map_err(submission_error)?;
-        self.fill.synchronize().map_err(submission_error)
+        self.stream.synchronize_direct().map_err(submission_error)?;
+        self.fill.synchronize().map_err(submission_error)?;
+        self.fill.synchronize_direct().map_err(submission_error)
+    }
+
+    /// Whether every launch queued on `(compute, fill)` streams has completed,
+    /// as of now: it waits for nothing.
+    pub fn idle_streams(&self) -> Result<(bool, bool), ExecutionError> {
+        Ok((
+            self.stream.query().map_err(submission_error)?,
+            self.fill.query().map_err(submission_error)?,
+        ))
     }
 
     /// Whether every launch queued on the device's native streams has
     /// completed, as of now: it waits for nothing.
     pub fn idle(&self) -> Result<bool, ExecutionError> {
-        Ok(self.stream.query().map_err(submission_error)? && self.fill.query().map_err(submission_error)?)
+        let (compute, fill) = self.idle_streams()?;
+        Ok(compute && fill)
     }
 
     /// Pinned host memory mapped into the device address space, for inputs
@@ -1329,22 +1454,34 @@ fn opening_error(error: DriverError) -> TargetError {
 /// `CurrentUsage` counter lag right after `cuMemHostRegister`.
 ///
 /// Returns `None` when `budget == 0` (no non-local cap reported).
-pub fn wddm_non_local_headroom(
+/// Live `(available, excess)` headroom on a Windows WDDM non-local shared GPU
+/// memory segment (`DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL`), keeping a bounded
+/// submission reserve free and guarding against lagging `CurrentUsage` via
+/// `tracked_registered`.
+pub fn wddm_non_local_room(
     budget: u64,
     current_usage: u64,
     tracked_registered: u64,
-) -> Option<u64> {
+) -> Option<(u64, u64)> {
     if budget == 0 {
         return None;
     }
     const MIB: u64 = 1 << 20;
     let reserve = (budget / 16).clamp(256 * MIB, 1024 * MIB).min(budget);
     let effective_usage = current_usage.max(tracked_registered);
-    Some(
-        budget
-            .saturating_sub(reserve)
-            .saturating_sub(effective_usage),
-    )
+    let limit = budget.saturating_sub(reserve);
+    Some((
+        limit.saturating_sub(effective_usage),
+        effective_usage.saturating_sub(limit),
+    ))
+}
+
+pub fn wddm_non_local_headroom(
+    budget: u64,
+    current_usage: u64,
+    tracked_registered: u64,
+) -> Option<u64> {
+    wddm_non_local_room(budget, current_usage, tracked_registered).map(|(available, _)| available)
 }
 
 fn transfer_error(
@@ -1572,12 +1709,14 @@ mod tests {
     }
 
     #[test]
-    fn small_sync_upload_threshold_covers_grid_and_window_writes() {
-        use crate::driver::{use_sync_small_upload, SMALL_SYNC_UPLOAD_BYTES};
-        assert!(!use_sync_small_upload(0));
-        assert!(use_sync_small_upload(4)); // window index
-        assert!(use_sync_small_upload(12)); // write_blocks [blocks, 0, 1]
-        assert!(use_sync_small_upload(SMALL_SYNC_UPLOAD_BYTES));
-        assert!(!use_sync_small_upload(SMALL_SYNC_UPLOAD_BYTES + 1));
+    fn small_transfer_staging_threshold_covers_record_tables_and_control_writes() {
+        use crate::driver::{use_pinned_transfer_staging, SMALL_TRANSFER_STAGING_BYTES};
+        assert!(!use_pinned_transfer_staging(0));
+        assert!(use_pinned_transfer_staging(4)); // window index
+        assert!(use_pinned_transfer_staging(8)); // single-matrix record table
+        assert!(use_pinned_transfer_staging(12)); // write_blocks [blocks, 0, 1]
+        assert!(use_pinned_transfer_staging(64)); // 8-matrix record table
+        assert!(use_pinned_transfer_staging(SMALL_TRANSFER_STAGING_BYTES));
+        assert!(!use_pinned_transfer_staging(SMALL_TRANSFER_STAGING_BYTES + 1));
     }
 }

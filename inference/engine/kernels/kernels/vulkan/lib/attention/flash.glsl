@@ -32,12 +32,14 @@ REQUIRE_DIVISOR_BELOW_2_16(flash_keys_below_2_16, FLASH_KEYS);
 #define FLASH_SCRATCH_FLOATS 512u
 #define FLASH_FACTORS 256u
 #define FLASH_INF uintBitsToFloat(0x7f800000u)
-// The widest output window a device takes in one pass: the whole head, or 4
-// accumulator fragments where the device's `wide_accumulators` probe has not
-// shown wider cooperative-matrix accumulator arrays correct
-// (`SEISMIC_HAS_WIDE_ACCUMULATORS` 0). The FMA
-// path's accumulators are plain floats, so it always takes the whole head.
-#if SEISMIC_HAS_WIDE_ACCUMULATORS || !SEISMIC_HAS_MATRIX
+// The widest output window a device takes in one pass: the whole head (256
+// columns) where cooperative matrices support wide accumulator arrays
+// (`SEISMIC_HAS_MATRIX && SEISMIC_HAS_WIDE_ACCUMULATORS`) or on 32-lane
+// non-matrix devices (`!SEISMIC_HAS_MATRIX && SEISMIC_SUBGROUP_LANES == 32`,
+// where `float c[128]` fits in 256 VGPRs/lane without spilling on Wave32
+// RDNA2/Pascal and halves wide-head K/V passes), or 64 columns on 64-lane
+// (Wave64 / GCN) and narrow-accumulator devices (`float c[32]`).
+#if (SEISMIC_HAS_MATRIX && SEISMIC_HAS_WIDE_ACCUMULATORS) || (!SEISMIC_HAS_MATRIX && SEISMIC_SUBGROUP_LANES == 32)
 #define FLASH_WINDOW FLASH_MAX_W
 #else
 #define FLASH_WINDOW 64u
@@ -112,18 +114,28 @@ void flash_scores_add(uint64_t q, uint64_t q_stride, const uint w, uint k_base, 
         }
     }
 #else
+    // 4 x 4 outer-product register tile: lane owns query rows rq + 4i and
+    // keys kq + 8j (rq = lane % 4, kq = lane / 4), cutting LDS loads and
+    // unpacks 4x with zero LDS bank conflicts and exact ascending-d order.
     const uint lane = SEISMIC_LANE;
-    const uint r = lane % 16u, h = lane / 16u;
-    const uint64_t q_row = q + uint64_t(r) * q_stride * 2ul;
+    const uint rq = lane % 4u, kq = lane / 4u;
     for (uint d = 0u; d < w; d += 8u) {
-        const uvec4 qv = element_uvec4_at(q_row + uint64_t(d) * 2ul);
+        uvec4 qv[4];
+        [[unroll]] for (uint i = 0u; i < 4u; ++i)
+            qv[i] = element_uvec4_at(q + (uint64_t(rq + 4u * i) * q_stride + uint64_t(d)) * 2ul);
         [[unroll]] for (uint p = 0u; p < 4u; ++p) {
-            const vec2 x = seismic_unpack_f16x2(qv[p]);
             const uint col = d + 2u * p;
-            [[unroll]] for (uint j = 0u; j < 16u; ++j) {
-                const vec2 k = seismic_unpack_f16x2(seismic_shared_u32[(k_base + (16u * h + j) * pitch + col) / 2u]);
-                state.s[j] = seismic_fma_rn(x.x, k.x, state.s[j]);
-                state.s[j] = seismic_fma_rn(x.y, k.y, state.s[j]);
+            vec2 x[4], k[4];
+            [[unroll]] for (uint i = 0u; i < 4u; ++i)
+                x[i] = seismic_unpack_f16x2(qv[i][p]);
+            [[unroll]] for (uint j = 0u; j < 4u; ++j)
+                k[j] = seismic_unpack_f16x2(seismic_shared_u32[(k_base + (kq + 8u * j) * pitch + col) / 2u]);
+            [[unroll]] for (uint i = 0u; i < 4u; ++i) {
+                [[unroll]] for (uint j = 0u; j < 4u; ++j) {
+                    const uint at = 4u * i + j;
+                    state.s[at] = seismic_fma_rn(x[i].x, k[j].x, state.s[at]);
+                    state.s[at] = seismic_fma_rn(x[i].y, k[j].y, state.s[at]);
+                }
             }
         }
     }
@@ -137,9 +149,10 @@ void flash_scores_publish(flash_scores_state state, uint scratch) {
     coopMatStore(state.s[1], seismic_shared_f32, scratch + 16u, 32u, gl_CooperativeMatrixLayoutRowMajor);
 #else
     const uint lane = SEISMIC_LANE;
-    const uint r = lane % 16u, h = lane / 16u;
-    [[unroll]] for (uint j = 0u; j < 16u; ++j)
-        seismic_shared_f32[scratch + r * 32u + 16u * h + j] = state.s[j];
+    const uint rq = lane % 4u, kq = lane / 4u;
+    [[unroll]] for (uint i = 0u; i < 4u; ++i)
+        [[unroll]] for (uint j = 0u; j < 4u; ++j)
+            seismic_shared_f32[scratch + (rq + 4u * i) * 32u + kq + 8u * j] = state.s[4u * i + j];
 #endif
     subgroupMemoryBarrierShared();
     subgroupBarrier();
@@ -164,13 +177,19 @@ void flash_scores_add_shared(uint q_half, uint q_pitch, const uint w, uint k_bas
     }
 #else
     const uint lane = SEISMIC_LANE;
-    const uint r = lane % 16u, h = lane / 16u;
+    const uint rq = lane % 4u, kq = lane / 4u;
     for (uint d = 0u; d < w; d += 2u) {
-        const vec2 x = seismic_unpack_f16x2(seismic_shared_u32[(q_half + r * q_pitch + d) / 2u]);
-        [[unroll]] for (uint j = 0u; j < 16u; ++j) {
-            const vec2 k = seismic_unpack_f16x2(seismic_shared_u32[(k_base + (16u * h + j) * pitch + d) / 2u]);
-            state.s[j] = seismic_fma_rn(x.x, k.x, state.s[j]);
-            state.s[j] = seismic_fma_rn(x.y, k.y, state.s[j]);
+        vec2 x[4], k[4];
+        [[unroll]] for (uint i = 0u; i < 4u; ++i)
+            x[i] = seismic_unpack_f16x2(seismic_shared_u32[(q_half + (rq + 4u * i) * q_pitch + d) / 2u]);
+        [[unroll]] for (uint j = 0u; j < 4u; ++j)
+            k[j] = seismic_unpack_f16x2(seismic_shared_u32[(k_base + (kq + 8u * j) * pitch + d) / 2u]);
+        [[unroll]] for (uint i = 0u; i < 4u; ++i) {
+            [[unroll]] for (uint j = 0u; j < 4u; ++j) {
+                const uint at = 4u * i + j;
+                state.s[at] = seismic_fma_rn(x[i].x, k[j].x, state.s[at]);
+                state.s[at] = seismic_fma_rn(x[i].y, k[j].y, state.s[at]);
+            }
         }
     }
 #endif
@@ -259,20 +278,20 @@ uint flash_window(const uint w, const uint window) { return min(window, w); }
 
 struct flash_output {
 #if SEISMIC_HAS_MATRIX
-    MATRIX_FRAGMENT_C c[FLASH_MAX_W / 16u];
+    MATRIX_FRAGMENT_C c[FLASH_WINDOW / 16u];
 #else
-    float c[FLASH_MAX_W / 2u];
+    float c[FLASH_WINDOW / 2u];
 #endif
 };
 
 // Clears the fragments (columns) a window uses; the others stay unused.
 void flash_output_clear(const uint w, const uint window, inout flash_output o) {
 #if SEISMIC_HAS_MATRIX
-    [[unroll]] for (uint d = 0u; d < FLASH_MAX_W / 16u; ++d)
+    [[unroll]] for (uint d = 0u; d < FLASH_WINDOW / 16u; ++d)
         if (d < flash_window(w, window) / 16u)
             o.c[d] = matrix_zero();
 #else
-    [[unroll]] for (uint d = 0u; d < FLASH_MAX_W / 2u; ++d)
+    [[unroll]] for (uint d = 0u; d < FLASH_WINDOW / 2u; ++d)
         if (d < flash_window(w, window) / 2u)
             o.c[d] = 0.0;
 #endif
@@ -299,16 +318,30 @@ void flash_rescale(uint scratch, float alpha, const uint w, const uint window, i
     if (grew) {
         MATRIX_FRAGMENT_C factors;
         coopMatLoad(factors, seismic_shared_f32, scratch + FLASH_FACTORS, 16u, gl_CooperativeMatrixLayoutRowMajor);
-        [[unroll]] for (uint d = 0u; d < FLASH_MAX_W / 16u; ++d)
+        [[unroll]] for (uint d = 0u; d < FLASH_WINDOW / 16u; ++d)
             if (d < flash_window(w, window) / 16u)
                 o.c[d] = o.c[d] * factors;
     }
     subgroupBarrier();
 #else
-    if (grew)
-        [[unroll]] for (uint d = 0u; d < FLASH_MAX_W / 2u; ++d)
-            if (d < flash_window(w, window) / 2u)
-                o.c[d] *= alpha;
+    // Shuffles stay outside `if (grew)` so both logical subgroups of a 64-lane
+    // hardware wave always participate uniformly.
+    const uint rq = SEISMIC_LANE % 4u;
+    float a[4];
+    [[unroll]] for (uint i = 0u; i < 4u; ++i)
+        a[i] = seismic_shuffle(alpha, rq + 4u * i);
+    if (grew) {
+        const uint groups = flash_window(w, window) / 16u;
+        [[unroll]] for (uint g = 0u; g < FLASH_WINDOW / 16u; ++g) {
+            if (g < groups) {
+                [[unroll]] for (uint i = 0u; i < 4u; ++i) {
+                    const uint at = 8u * g + 2u * i;
+                    o.c[at] *= a[i];
+                    o.c[at + 1u] *= a[i];
+                }
+            }
+        }
+    }
 #endif
 }
 
@@ -321,7 +354,7 @@ void flash_accumulate(uint p_half, uint v_base, const uint w, const uint window,
     MATRIX_FRAGMENT_A p[2];
     coopMatLoad(p[0], seismic_shared_f16, p_half, 32u, gl_CooperativeMatrixLayoutRowMajor);
     coopMatLoad(p[1], seismic_shared_f16, p_half + 16u, 32u, gl_CooperativeMatrixLayoutRowMajor);
-    [[unroll]] for (uint d = 0u; d < FLASH_MAX_W / 16u; ++d) {
+    [[unroll]] for (uint d = 0u; d < FLASH_WINDOW / 16u; ++d) {
         if (d < width / 16u) {
             [[unroll]] for (uint j = 0u; j < 2u; ++j) {
                 MATRIX_FRAGMENT_B v;
@@ -332,16 +365,29 @@ void flash_accumulate(uint p_half, uint v_base, const uint w, const uint window,
         }
     }
 #else
+    // 4-row x (width / 8)-column outer-product register tile: lane owns rows
+    // rq + 4i and column pairs 16g + 2cq .. +1 (rq = lane % 4, cq = lane / 4),
+    // stored at `o.c[8g + 2i + p]`, cutting V LDS loads 4x with zero bank
+    // conflicts and exact ascending-j FMA order.
     const uint lane = SEISMIC_LANE;
-    const uint r = lane % 16u, h = lane / 16u;
-    const uint columns = width / 2u;
-    for (uint j = 0u; j < FLASH_KEYS; ++j) {
-        const float p = seismic_f16_to_f32(seismic_shared_u16[p_half + r * 32u + j]);
-        [[unroll]] for (uint c = 0u; c < FLASH_MAX_W / 2u; c += 2u) {
-            if (c < columns) {
-                const vec2 v = seismic_unpack_f16x2(seismic_shared_u32[(v_base + j * pitch + column0 + h * columns + c) / 2u]);
-                o.c[c] = seismic_fma_rn(p, v.x, o.c[c]);
-                o.c[c + 1u] = seismic_fma_rn(p, v.y, o.c[c + 1u]);
+    const uint rq = lane % 4u, cq = lane / 4u;
+    const uint groups = width / 16u;
+    for (uint j = 0u; j < FLASH_KEYS; j += 2u) {
+        vec2 p[4];
+        [[unroll]] for (uint i = 0u; i < 4u; ++i)
+            p[i] = seismic_unpack_f16x2(seismic_shared_u32[(p_half + (rq + 4u * i) * 32u + j) / 2u]);
+        [[unroll]] for (uint g = 0u; g < FLASH_WINDOW / 16u; ++g) {
+            if (g < groups) {
+                const uint col = column0 + 16u * g + 2u * cq;
+                const vec2 v0 = seismic_unpack_f16x2(seismic_shared_u32[(v_base + j * pitch + col) / 2u]);
+                const vec2 v1 = seismic_unpack_f16x2(seismic_shared_u32[(v_base + (j + 1u) * pitch + col) / 2u]);
+                [[unroll]] for (uint i = 0u; i < 4u; ++i) {
+                    const uint at = 8u * g + 2u * i;
+                    o.c[at] = seismic_fma_rn(p[i].x, v0.x, o.c[at]);
+                    o.c[at + 1u] = seismic_fma_rn(p[i].x, v0.y, o.c[at + 1u]);
+                    o.c[at] = seismic_fma_rn(p[i].y, v1.x, o.c[at]);
+                    o.c[at + 1u] = seismic_fma_rn(p[i].y, v1.y, o.c[at + 1u]);
+                }
             }
         }
     }
@@ -357,7 +403,7 @@ uint flash_output_row(uint q) {
 #if SEISMIC_HAS_MATRIX
     return (8u * SEISMIC_LANE + q % 8u) / 16u;
 #else
-    return SEISMIC_LANE % 16u;
+    return (SEISMIC_LANE % 4u) + 4u * ((q % 8u) / 2u);
 #endif
 }
 
@@ -365,7 +411,7 @@ uint flash_output_column(const uint w, const uint window, uint column0, uint q) 
 #if SEISMIC_HAS_MATRIX
     return column0 + 16u * (q / 8u) + (8u * SEISMIC_LANE + q % 8u) % 16u;
 #else
-    return column0 + (SEISMIC_LANE / 16u) * (flash_window(w, window) / 2u) + q;
+    return column0 + 16u * (q / 8u) + 2u * (SEISMIC_LANE / 4u) + (q % 2u);
 #endif
 }
 
@@ -384,9 +430,11 @@ float flash_output_value(inout flash_output o, uint scratch, uint q) {
             coopMatStore(o.c[f], seismic_shared_f32, scratch, 16u, gl_CooperativeMatrixLayoutRowMajor); \
             break;
         FLASH_STORE_FRAGMENT(0u) FLASH_STORE_FRAGMENT(1u) FLASH_STORE_FRAGMENT(2u) FLASH_STORE_FRAGMENT(3u)
+#if SEISMIC_HAS_WIDE_ACCUMULATORS
         FLASH_STORE_FRAGMENT(4u) FLASH_STORE_FRAGMENT(5u) FLASH_STORE_FRAGMENT(6u) FLASH_STORE_FRAGMENT(7u)
         FLASH_STORE_FRAGMENT(8u) FLASH_STORE_FRAGMENT(9u) FLASH_STORE_FRAGMENT(10u) FLASH_STORE_FRAGMENT(11u)
         FLASH_STORE_FRAGMENT(12u) FLASH_STORE_FRAGMENT(13u) FLASH_STORE_FRAGMENT(14u) FLASH_STORE_FRAGMENT(15u)
+#endif
 #undef FLASH_STORE_FRAGMENT
         }
         subgroupMemoryBarrierShared();

@@ -538,6 +538,11 @@ struct Inner {
     /// executor stopping. Changed under `rest`'s lock, so no wake is lost.
     rest: Mutex<()>,
     wake: Condvar,
+    /// Lock-free wake-pending latch & parked indicator so `wake_noticer()`
+    /// never loses a wakeup into `NOTICER_PARK_INTERVAL` while incurring zero
+    /// mutex lock overhead when the noticer is already spinning.
+    noticer_woken: AtomicBool,
+    noticer_parked: AtomicBool,
     stop: AtomicBool,
 }
 
@@ -588,6 +593,8 @@ impl HostCompute {
             flights: AtomicUsize::new(0),
             rest: Mutex::new(()),
             wake: Condvar::new(),
+            noticer_woken: AtomicBool::new(false),
+            noticer_parked: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         });
         let mut compute = Self { inner, workers: Vec::with_capacity(count), placed: None };
@@ -708,7 +715,11 @@ impl Compute {
     /// published at least one CPU-site choice (`SOURCE_SITE >= 0`), eliminating
     /// the `NOTICER_PARK_INTERVAL` wakeup latency while `DecodeDma` is issued.
     pub(crate) fn wake_noticer(&self) {
-        self.inner.wake.notify_one();
+        self.inner.noticer_woken.store(true, Ordering::Release);
+        if self.inner.noticer_parked.load(Ordering::Acquire) {
+            let _rest = self.inner.rest.lock().expect("compute rest");
+            self.inner.wake.notify_one();
+        }
     }
 
     /// Run `job`'s pieces on the workers, then its end. A job submitted once
@@ -896,11 +907,18 @@ fn work(inner: &Inner, worker: usize) {
             }
             #[cfg(not(target_os = "macos"))]
             {
+                const WORKER_YIELD_LIMIT: u32 = 64;
                 idle_spins = idle_spins.saturating_add(1);
                 if idle_spins <= WORKER_SPIN_LIMIT {
                     std::hint::spin_loop();
-                } else {
+                } else if idle_spins <= WORKER_SPIN_LIMIT + WORKER_YIELD_LIMIT {
                     std::thread::yield_now();
+                } else {
+                    let rest = inner.rest.lock().expect("compute rest");
+                    let _ = inner
+                        .wake
+                        .wait_timeout(rest, std::time::Duration::from_micros(50))
+                        .expect("compute rest");
                 }
             }
             continue;
@@ -937,13 +955,16 @@ fn work(inner: &Inner, worker: usize) {
                     }
                 }
                 let rest = inner.rest.lock().expect("compute rest");
-                if !inner.stop.load(Ordering::Acquire)
+                inner.noticer_parked.store(true, Ordering::Release);
+                if !inner.noticer_woken.swap(false, Ordering::AcqRel)
+                    && !inner.stop.load(Ordering::Acquire)
                     && inner.queued.load(Ordering::Acquire) == 0
                     && !inner.site.busy()
                     && inner.flights.load(Ordering::Acquire) > 0
                 {
                     let _ = inner.wake.wait_timeout(rest, NOTICER_PARK_INTERVAL).expect("compute rest");
                 }
+                inner.noticer_parked.store(false, Ordering::Release);
                 continue;
             }
             #[cfg(not(target_os = "macos"))]

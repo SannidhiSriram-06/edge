@@ -505,6 +505,19 @@ impl WeightPlan {
             .ok_or_else(overflow)
     }
 
+    /// Total stored weight bytes of this weight's extent on disk/artifact,
+    /// including the full routed expert stack for `Holding::Banked` weights
+    /// whose `resident_bytes` are owned by `ExpertBank` rather than `WeightPlan`.
+    pub fn stored_extent_bytes(&self) -> Result<u64, String> {
+        match self.holding {
+            Holding::Whole => representation_bytes(self.source, &self.shape),
+            Holding::Streamed(streamed) => {
+                representation_bytes(self.source, &[streamed.table_rows, self.table_width()])
+            }
+            Holding::Banked { .. } => representation_bytes(self.source, &self.descriptor.shape),
+        }
+    }
+
     /// The entries of the record table the weight's storage holds where its
     /// import entry writes it through a record port
     /// (`ModelLoadPlan::with_record_ports`): a weight imported whole binds
@@ -2168,6 +2181,12 @@ pub struct ModelLoadPlan {
     /// prefill (discrete GPU where `idle_class > pass_room` and host RAM
     /// holds the parked copy).
     pub(super) parks_drafter_for_prefill: bool,
+    /// Rank-local target readout vocabulary width when target readout is
+    /// compute- or row-sharded across ranks (`P >= 2`). Overrides
+    /// `definition.decoder.active_vocabulary()` for target readout and target
+    /// selection kernels only; rank-0 drafter kernels continue to use the full
+    /// `definition.decoder.active_vocabulary()`.
+    pub(super) target_readout_vocabulary: Option<u64>,
     /// O(1) role lookup over `target`, `head`, and `vision` in `weights()`
     /// order; rebuilt whenever those vectors change shape or roles.
     role_index: FxHashMap<WeightRole, WeightSlot>,
@@ -2202,6 +2221,7 @@ impl ModelLoadPlan {
             head_steps: 1,
             prefill_submission: crate::programs::graph::PrefillSubmission::Graphed,
             parks_drafter_for_prefill: false,
+            target_readout_vocabulary: None,
             role_index: FxHashMap::default(),
             bank_table_index: FxHashMap::default(),
         };
@@ -2212,6 +2232,25 @@ impl ModelLoadPlan {
 
     pub(crate) fn residual_conditioning(&self) -> Option<u64> {
         self.head.as_ref().and_then(|head| head.residual_conditioning)
+    }
+
+    /// Record the rank-local target readout vocabulary width (`RankReadoutVocab::vocab_len`)
+    /// for a sharded rank (`P >= 2`). Drafter preparation and graph sealing continue
+    /// to use `definition.decoder.active_vocabulary()`.
+    pub fn with_target_readout_vocabulary(mut self, vocab_len: u64) -> Self {
+        self.target_readout_vocabulary = (vocab_len > 0).then_some(vocab_len);
+        self
+    }
+
+    /// The vocabulary width of the target's readout and token selection:
+    /// this rank's sharded readout slice when set, otherwise the model's
+    /// full active vocabulary.
+    pub fn target_readout_vocabulary(
+        &self,
+        decoder: &magnitude_family_contracts::Decoder,
+    ) -> u64 {
+        self.target_readout_vocabulary
+            .unwrap_or_else(|| decoder.active_vocabulary())
     }
 
     /// Derive rank `rank`'s sharded [`ModelLoadPlan`] from `shard_plan` by
@@ -2235,6 +2274,15 @@ impl ModelLoadPlan {
             .iter()
             .find(|w| w.role.kind == WeightKind::Embedding)
             .map(|w| w.descriptor.name.as_str());
+        // A rank-0 drafter without its own `Output` weight (separate draft
+        // sharing `Target::Output` or embedded MTP) runs unsharded over the
+        // full active vocabulary on rank 0, so rank 0 keeps full
+        // `Target::Output` (and progressive planes if any) while rank 0's
+        // target readout takes a zero-copy leading slice via `RankReadoutVocab`.
+        let rank_drafter_shares_target_output = rank == 0
+            && self.head.as_ref().is_some_and(|head| {
+                !head.weights.iter().any(|w| w.role.kind == WeightKind::Output)
+            });
 
         let mut sliced_target = Vec::with_capacity(self.target.len());
         for weight in &self.target {
@@ -2254,8 +2302,13 @@ impl ModelLoadPlan {
             }
             // Tied embedding / LM-head shares the full TokenEmbedding tensor
             // on every rank so ResidencyStore lookup by descriptor never collides.
-            if weight.role.kind == WeightKind::Output
-                && emb_name.is_some_and(|name| name == weight.descriptor.name)
+            // Rank-0 drafters sharing `Target::Output` likewise need the full
+            // vocabulary rows on rank 0 while ranks 1..P stay row-sliced.
+            if (weight.role.kind == WeightKind::Output
+                && (rank_drafter_shares_target_output
+                    || emb_name.is_some_and(|name| name == weight.descriptor.name)))
+                || (matches!(weight.role.kind, WeightKind::OutputPlane(_))
+                    && rank_drafter_shares_target_output)
             {
                 slice = crate::mesh::AxisSlice::Full;
             }
@@ -2268,6 +2321,9 @@ impl ModelLoadPlan {
         }
         let mut plan = self.clone();
         plan.target = sliced_target;
+        // Sharded mesh readout uses packed output weights (`finalize_readout`
+        // is never invoked on `P >= 2`), so drop progressive readout candidates.
+        plan.readout_candidates.clear();
         if rank > 0 {
             plan.head = None;
             plan.vision = None;
@@ -2428,11 +2484,7 @@ impl ModelLoadPlan {
         let weights = [self.target.as_slice(), self.head().unwrap_or_default(), self.vision.as_deref().unwrap_or_default()];
         for weight in weights.into_iter().flatten() {
             if record_stored_extent(&mut counted, weight.component, &weight.descriptor) {
-                let bytes = match weight.holding {
-                    Holding::Whole => representation_bytes(weight.source, &weight.shape)?,
-                    Holding::Streamed(streamed) => representation_bytes(weight.source, &[streamed.table_rows, weight.table_width()])?,
-                    Holding::Banked { .. } => representation_bytes(weight.source, &weight.descriptor.shape)?,
-                };
+                let bytes = weight.stored_extent_bytes()?;
                 stored = stored.checked_add(bytes).ok_or_else(overflow)?;
             }
         }
@@ -2857,6 +2909,7 @@ impl ModelLoadPlan {
             head_steps: 1,
             prefill_submission: crate::programs::graph::PrefillSubmission::Graphed,
             parks_drafter_for_prefill: false,
+            target_readout_vocabulary: None,
             role_index: fx_map(),
             bank_table_index: fx_map(),
         };
@@ -3328,6 +3381,7 @@ impl ModelLoadPlan {
             head_steps: method.head_steps(),
             prefill_submission: crate::programs::graph::PrefillSubmission::Graphed,
             parks_drafter_for_prefill: false,
+            target_readout_vocabulary: None,
             role_index,
             bank_table_index: fx_map(),
         };
@@ -7338,6 +7392,7 @@ mod draft_path_floor_tests {
             head_steps: 1,
             prefill_submission: crate::programs::graph::PrefillSubmission::Graphed,
             parks_drafter_for_prefill: false,
+            target_readout_vocabulary: None,
             role_index: FxHashMap::default(),
             bank_table_index: FxHashMap::default(),
         };

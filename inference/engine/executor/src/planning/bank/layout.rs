@@ -298,6 +298,14 @@ pub struct PrefillStageRates {
     /// Measured concurrent-DMA compute stall share (`TierCopyCosts::stall_share`,
     /// `1 - alone / beside` in `[0, 1)`), or `None` when unmeasured.
     pub stall_share: Option<StallShare>,
+    /// Measured routed zero-copy / SM-stage read line (`TierCopyCosts::sm_stage_byte_seconds`),
+    /// used alongside `h2d` and `step_round_trip` to match `TierServicePrices::from_lines`
+    /// in `ExpertBankPlan::direct_tier_for_group`.
+    pub sm_stage: Option<magnitude_cost_model::ReadLine>,
+    /// Measured host-synchronized GPU step round-trip latency
+    /// (`ExecutorCosts::step_round_trip_seconds`), used alongside `h2d` and
+    /// `sm_stage` to decide `ExpertBankPlan::direct_tier_for_group`.
+    pub step_round_trip: Option<magnitude_cost_model::Nanoseconds>,
 }
 
 /// One allocation of a bank (`ExpertBankPlan::layout`): how it is held, and
@@ -409,7 +417,13 @@ impl BankTier {
     /// The contract of the tier on `executor`, from the rule
     /// (`DeviceTopology::shared_ranges_lie_in_device_memory`).
     pub fn contract(self, topology: &seismic::DeviceTopology, executor: &seismic::Executor) -> seismic::Contract {
-        self.contract_where(topology.shared_ranges_lie_in_device_memory(executor))
+        let unified = topology.shared_ranges_lie_in_device_memory(executor);
+        match self {
+            Self::Bank if unified && !topology.upload_covers_device_memory(executor) => {
+                seismic::Contract::DeviceOnly
+            }
+            _ => self.contract_where(unified),
+        }
     }
 
     /// [`Self::contract`] on `device`.
@@ -435,6 +449,11 @@ pub struct BankSubstrate {
     /// Upper bound on CPU site worker threads on the target machine, derived
     /// from the target's `Machine::site_worker_bound` / `StoredCpuSite::workers`.
     pub(in crate::planning) site_workers: u64,
+    /// Whether unified `BankTier::Bank` record pools are host-visible
+    /// (`Contract::Upload`: true on ReBAR/UMA devices whose `Upload` reaches
+    /// device memory; false on non-ReBAR iGPUs whose carve-out is unmapped,
+    /// falling back to `Contract::DeviceOnly` without host `Group::tier` views).
+    pub mapped_bank: bool,
 }
 
 impl BankSubstrate {
@@ -450,12 +469,26 @@ impl BankSubstrate {
             has_side_queue: backend.fills_beside_compute(),
             wddm: false,
             site_workers: 1,
+            mapped_bank: matches!(host, HostTier::Unified(_)),
         }
     }
 
     pub fn with_site_workers(mut self, site_workers: u64) -> Self {
         self.site_workers = site_workers.max(1);
         self
+    }
+
+    pub fn with_mapped_bank(mut self, mapped_bank: bool) -> Self {
+        self.mapped_bank = matches!(self.host, HostTier::Unified(_)) && mapped_bank;
+        self
+    }
+
+    /// Contract used for `bank_stores` (`BankAllocation::Records { tier: BankTier::Bank }`).
+    pub const fn bank_contract(&self) -> seismic::Contract {
+        match (self.host, self.mapped_bank) {
+            (HostTier::Unified(_), true) => seismic::Contract::Upload,
+            (HostTier::Linked, _) | (HostTier::Unified(_), false) => seismic::Contract::DeviceOnly,
+        }
     }
 }
 
@@ -1112,7 +1145,7 @@ impl ExpertBankPlan {
         if !self.tier_copy_dma()
             || self.backend != seismic::BackendName::Cuda
             || self.whole()
-            || self.slots < 32
+            || self.ceiling < 32
         {
             return Ok(None);
         }

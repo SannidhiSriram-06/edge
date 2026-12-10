@@ -1696,7 +1696,7 @@ fn async_dma_scratch_ring_deepseek_stress() {
     let copies = Copies::with_transport(
         seismic::Transfer::new(&device).unwrap(),
         steps.events().clone(),
-        transport.clone(),
+        Arc::downgrade(&transport),
     );
 
     let lent = STRESS_CONVEYOR as usize;
@@ -1780,6 +1780,7 @@ fn async_dma_scratch_ring_deepseek_stress() {
                 stack: index,
                 next_visit: None,
                 draft: false,
+                direct_tier: false,
                 experts: STRESS_EXPERTS,
                 layer_window: STRESS_EXPERTS,
                 map: maps[index].view().clone(),
@@ -2080,7 +2081,7 @@ fn async_dma_delayed_layer_reader_preserves_window_table_and_held_bank_payload_a
     let copies = Copies::with_transport(
         seismic::Transfer::new(&device).unwrap(),
         steps.events().clone(),
-        transport.clone(),
+        Arc::downgrade(&transport),
     );
 
     let lent = CONVEYOR_RECS as usize;
@@ -2165,6 +2166,7 @@ fn async_dma_delayed_layer_reader_preserves_window_table_and_held_bank_payload_a
                 stack: index,
                 next_visit: None,
                 draft: false,
+                direct_tier: false,
                 experts: EXP,
                 layer_window: EXP,
                 map: maps[index].view().clone(),
@@ -2531,7 +2533,7 @@ fn gpu_prefill_convert_forced_wrap_d2h_warming_and_cancel_restart() {
     let copies = crate::experts::copies::Copies::with_transport(
         seismic::Transfer::new(&device).unwrap(),
         steps.events().clone(),
-        transport.clone(),
+        Arc::downgrade(&transport),
     );
     let lent = CONV_RECS as usize;
     let tier_total = HOST_RECS + lent as u32;
@@ -2581,6 +2583,7 @@ fn gpu_prefill_convert_forced_wrap_d2h_warming_and_cancel_restart() {
         stack: 0,
         next_visit: None,
         draft: false,
+                direct_tier: false,
         experts: EXP,
         layer_window: EXP,
         map: map.view().clone(),

@@ -176,6 +176,43 @@ fn launches_reach_the_points_at_their_rows_sequences_and_histories() {
     );
 }
 
+#[test]
+fn apply_invocation_counts_retains_65536_without_timing_262144_witness() {
+    use crate::programs::invocation_demand::{InvocationCounts, Launch};
+    let limits = TuningLimits {
+        context_tokens: 262144,
+        ..LIMITS
+    };
+    let mut objective = Objective::new(workload::terms(limits, &[], false));
+    objective.measured = vec![1.; objective.terms.len()];
+    let mut counts = InvocationCounts::default();
+    counts.launch(
+        Launch {
+            term: 0,
+            rows: 512,
+            sequences: 1,
+            history: 65536,
+            projected: 512,
+        },
+        1.,
+    );
+    let mut points = with_contexts(limits, None, vec![row_point(512, 1.)]);
+    apply_invocation_counts(&mut points, &counts, &objective);
+    let weight_of = |label: &str| {
+        points
+            .iter()
+            .find(|point| point.label == label)
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .weight
+    };
+    assert!(weight_of("m512-c65536") > 0., "workload max history 65536 must be timed directly");
+    assert_eq!(
+        weight_of("m512-c262144"),
+        0.,
+        "262144 context witness must not receive timing weight from <= 65536 workload launches"
+    );
+}
+
 /// The requirement of the test units: `margin_bits` over `bf16` weights and
 /// `bf16` activations.
 fn steps(margin_bits: f64) -> seismic::NumericalRequirement {
@@ -3624,6 +3661,262 @@ fn stored_attention_choice_must_admit_every_served_span_class() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// Regression test for #417's write-side cache-poisoning invariant:
+/// `Tuner::publish` enforces the exact same terminal-choice contract as
+/// `Tuner::stored`, so a mismatched `ReferenceFallback`, mismatched
+/// `CanonicalFallback`, served-contract violation, or unqualified demanded
+/// `QualifiedCandidate` fails at publication time without persisting an
+/// unloadable record to the kernel cache or populating `tuner.chosen`.
+#[test]
+fn publish_refuses_invalid_terminal_choices_without_poisoning_cache() {
+    let device = crate::test_support::open_backend(
+        &seismic::Devices::discover(&[]).unwrap(),
+        BackendName::Cpu,
+    )
+    .unwrap();
+    let charges = seismic::Charges::tally(&device);
+    let (definition, load) = fixture_load();
+    let import = ImportKernels {
+        import_dense: HashMap::new(),
+        repack_weight: HashMap::new(),
+        packing_bound: HashMap::new(),
+    };
+    let case = DenseOutputTuning {
+        hidden: 64,
+        features: 64,
+        down: Element::named("q4k@rows8").expect("CPU q4k@rows8 storage"),
+        activation: Element::bf16(),
+        down_kind: WeightKind::DenseDown,
+        scopes: vec![WeightScope::TargetSublayer(
+            magnitude_family_contracts::SublayerIndex {
+                block: 0,
+                sublayer: 1,
+            },
+        )],
+    };
+    let implementation = offered(&case, &device).unwrap();
+    let statics = implementation
+        .statics
+        .iter()
+        .fold(NativeSpecialization::new(), |spec, name| {
+            spec.with_static(name.clone(), if name == "DS" || name == "DB" { 0 } else { 64 })
+        });
+    let defaults = implementation.default_specialization(&statics).unwrap();
+    let reference = implementation.reference_specialization(&statics).unwrap();
+    let mismatched = defaults.clone().with_param("ROWS", 999);
+    assert!(!case.stored_valid(&device, &mismatched));
+    // Construct a distinct valid specialization to exercise fallback mismatch
+    // separately from served-contract failure.
+    let mut other_valid = None;
+    implementation
+        .walk_admissible(&statics, |spec| {
+            if *spec != reference {
+                other_valid = Some(spec.clone());
+                false
+            } else {
+                true
+            }
+        })
+        .unwrap();
+    let other_valid =
+        other_valid.expect("CPU dense_output offers at least two admissible configurations");
+    assert!(
+        case.stored_valid(&device, &other_valid),
+        "other_valid must satisfy stored_valid"
+    );
+    assert_ne!(other_valid, reference);
+
+    let root = std::env::temp_dir().join(format!(
+        "magnitude-publish-guard-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    let cache = KernelCache::open(root.clone(), crate::DEFAULT_KERNEL_CACHE_BYTES).unwrap();
+    let recorder = Recorder::default();
+    let limits = TuningLimits {
+        max_rows: 64,
+        max_pass_rows: 64,
+        max_projected_rows: 8,
+        context_tokens: 4096,
+        image_cells: 0,
+    };
+    let context = TuningContext {
+        definition: &definition,
+        weights: &ZeroTuningWeights,
+        observer: &recorder,
+        cache: Some(&cache),
+        numerical_profile: super::precision::ResolvedNumericalProfile::standard(),
+        settings: TuningSettings::STANDARD,
+    };
+    let mut tuner = Tuner::count(
+        &charges,
+        context,
+        limits,
+        TuningWeights::new(&charges, &load, &ZeroTuningWeights, &import),
+        fixture_invocations(&case, &statics, limits),
+    );
+    let points = case.points(limits);
+    let (_, slot, hit) = tuner
+        .stored(&case, &statics, &points, &defaults, &reference)
+        .unwrap()
+        .unwrap();
+    assert!(hit.is_none());
+    let key = unit_key("dense_output", case.bindings(), &statics);
+    tuner.slots.insert(key.clone(), slot.clone());
+
+    let configuration = |spec: &NativeSpecialization| Configuration {
+        statics: spec.statics().clone(),
+        params: spec.params().clone(),
+        launches: Vec::new(),
+    };
+    let make_record = |overall: &NativeSpecialization, disposition: seismic::TuningDisposition| {
+        TuningResult {
+            disposition,
+            tuning_identity: device.tuning_identity(),
+            entry: "dense_output".into(),
+            backend: "cpu".into(),
+            points: points
+                .iter()
+                .map(|point| seismic::PointRecord {
+                    label: point.label.clone(),
+                    weight: point.weight,
+                    class: point.class.clone(),
+                })
+                .collect(),
+            requirement: context.numerical_profile.requirement(&case.entry()),
+            observations: Vec::new(),
+            served: vec![configuration(&defaults)],
+            reselection: None,
+            implementation_identity: String::new(),
+            parameters: Vec::new(),
+            configurations: Vec::new(),
+            overall: configuration(overall),
+            method: TuningMethod::Census,
+            time: TuningTime::default(),
+            coverage: None,
+            default_launches: Vec::new(),
+        }
+    };
+
+    // 1. Mismatched ReferenceFallback (#417 class): must fail and leave disk cache clean.
+    let bad_ref = make_record(
+        &other_valid,
+        seismic::TuningDisposition::ReferenceFallback {
+            artifact: "reference".into(),
+        },
+    );
+    let err = tuner
+        .publish(
+            &key,
+            true,
+            |dev, choice| validate_choice(&case, dev, choice, &points, &defaults, &reference),
+            || Ok(bad_ref),
+        )
+        .unwrap_err();
+    assert!(
+        err.contains("not the declared validation reference"),
+        "unexpected error: {err}"
+    );
+    assert!(
+        cache.tuning::<StoredChoice>(&slot, |_| false).unwrap().is_none(),
+        "rejected ReferenceFallback must not be persisted to disk"
+    );
+    assert!(!tuner.chosen.contains_key(&key));
+
+    // 2. Mismatched CanonicalFallback: must fail and leave disk cache clean.
+    let bad_canon_spec = if other_valid != defaults {
+        &other_valid
+    } else {
+        &reference
+    };
+    let bad_canon = make_record(
+        bad_canon_spec,
+        seismic::TuningDisposition::CanonicalFallback {
+            artifact: "canonical".into(),
+        },
+    );
+    let err = tuner
+        .publish(
+            &key,
+            true,
+            |dev, choice| validate_choice(&case, dev, choice, &points, &defaults, &reference),
+            || Ok(bad_canon),
+        )
+        .unwrap_err();
+    assert!(
+        err.contains("not the declared canonical default"),
+        "unexpected error: {err}"
+    );
+    assert!(cache.tuning::<StoredChoice>(&slot, |_| false).unwrap().is_none());
+
+    // 3. Served-contract violation (`!stored_valid`): must fail and leave disk cache clean.
+    let bad_contract = make_record(
+        &mismatched,
+        seismic::TuningDisposition::ReferenceFallback {
+            artifact: "reference".into(),
+        },
+    );
+    let err = tuner
+        .publish(
+            &key,
+            true,
+            |dev, choice| validate_choice(&case, dev, choice, &points, &defaults, &reference),
+            || Ok(bad_contract),
+        )
+        .unwrap_err();
+    assert!(
+        err.contains("fails its served contract"),
+        "unexpected error: {err}"
+    );
+    assert!(cache.tuning::<StoredChoice>(&slot, |_| false).unwrap().is_none());
+
+    // 4. Unqualified demanded QualifiedCandidate: must fail and leave disk cache clean.
+    let bad_qual = make_record(&defaults, seismic::TuningDisposition::QualifiedCandidate);
+    let err = tuner
+        .publish(
+            &key,
+            true,
+            |dev, choice| validate_choice(&case, dev, choice, &points, &defaults, &reference),
+            || Ok(bad_qual),
+        )
+        .unwrap_err();
+    assert!(
+        err.contains("lacks matching numerical evidence"),
+        "unexpected error: {err}"
+    );
+    assert!(cache.tuning::<StoredChoice>(&slot, |_| false).unwrap().is_none());
+
+    // 5. Valid ReferenceFallback: publishes cleanly, persists to disk, and reloads via `stored`.
+    let good_ref = make_record(
+        &reference,
+        seismic::TuningDisposition::ReferenceFallback {
+            artifact: "reference".into(),
+        },
+    );
+    tuner
+        .publish(
+            &key,
+            true,
+            |dev, choice| validate_choice(&case, dev, choice, &points, &defaults, &reference),
+            || Ok(good_ref),
+        )
+        .expect("matching ReferenceFallback must publish cleanly");
+    assert_eq!(tuner.chosen.get(&key), Some(&reference));
+    let (_, _, reloaded) = tuner
+        .stored(&case, &statics, &points, &defaults, &reference)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        reloaded
+            .expect("published ReferenceFallback must reload as a cache hit")
+            .0
+            .overall
+            .specialization(),
+        reference
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn full_context_demand_is_nonnegative_and_covers_the_actual_longest_history() {
     let limits = TuningLimits {
@@ -3966,9 +4259,11 @@ fn cpu_projection_default_form_follows_the_tier_integer_dots() {
         assert_eq!(int8(case), u64::from(vector), "{}", case.down.name());
     }
     let dense = case(Element::bf16());
-    // `dense.seismic` derives CPU `INT8` via `default greatest ... reference 0`,
-    // keeping F32 (`INT8 == 0`) as the reference oracle while letting
-    // `device_defaults` pin packed weights to `INT8 == 1` on vector-dot CPUs.
+    assert_eq!(int8(&dense), 0, "dense BF16 weights must default to INT8=0 on CPU");
+    // `dense.seismic` derives CPU `INT8` via `default greatest ... and dense_bytes(W) == 0 reference 0`,
+    // keeping F32 (`INT8 == 0`) as the default for dense weights and as the
+    // reference oracle, while `device_defaults` pins packed weights to `INT8 == 1`
+    // on vector-dot CPUs.
     assert_eq!(
         implementation
             .reference_specialization(&statics)
@@ -5524,6 +5819,7 @@ fn expert_owned_routed_kernels_separate_global_and_local_experts() {
             input_basis: false,
         },
         norm: bf16,
+        plain_input: false,
         router_norm: bf16,
         router: bf16,
         expert_gate: Some(bf16),

@@ -405,6 +405,16 @@ impl CheckedBankEntries {
                     ("A", binding.activation),
                 ],
             },
+            BankedFeedForward::GeneralRouted(binding) if binding.plain_input => CheckedRoute::Fused {
+                route: [
+                    ("NW", Element::f32()),
+                    ("RW", binding.router),
+                    ("SRW", Element::f32()),
+                    ("SGW", binding.activation),
+                    ("SUW", binding.activation),
+                    ("A", binding.activation),
+                ],
+            },
             BankedFeedForward::GeneralRouted(binding) => general(binding),
             BankedFeedForward::Parallel(binding) => general(binding.routed),
         };
@@ -709,6 +719,10 @@ pub(crate) struct BankTopology {
     /// enqueued hardware DMA (`ExpertBankPlan::tier_copy_dma`) rather than SM
     /// `routed_copy`.
     pub tier_copy_dma: bool,
+    /// Whether `FusedInline` unified decode reads host-RAM misses directly
+    /// via zero-copy (`ExpertBankPlan::direct_tier_for_group`) instead of
+    /// routing through `DecodeReactor` CE DMA + zero-recopy VRAM admission.
+    pub direct_tier: bool,
     pub record: RecordTensors<Element>,
     pub stored: RecordTensors<Element>,
 }
@@ -818,6 +832,7 @@ pub(crate) fn split<G: GraphDraft>(
         fronts: load.fronts_target() && !layer.is_draft(),
         placer: binding.placer,
         tier_copy_dma: plan.tier_copy_dma(),
+        direct_tier: plan.direct_tier_for_group(layer.group),
         record: binding.record.map(|_, tensor| tensor.resident),
         stored: binding.record.map(|_, tensor| tensor.source),
     };
@@ -2307,6 +2322,10 @@ impl<'p, 'a, G: GraphDraft + 'a, W: PlannedWeights + ?Sized> StreamedLayer<'p, '
     /// site table (`FLIGHT`, `SW`), where the layer has a site: its
     /// projections, then its sum, which waits for the answer when a choice
     /// of the step is the CPU's.
+    pub(crate) fn direct_tier(&self) -> bool {
+        self.topology.direct_tier
+    }
+
     pub(crate) fn site_combine(&self) -> Option<(BankCombineEntry<'a, G>, [(&'static str, Dim); 2])> {
         self.entries.site?;
         let combine = self.entries.combine?;

@@ -15,7 +15,7 @@ use seismic_native_target::GateOpening;
 use std::ffi::CStr;
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Map a Vulkan call's failure: device loss is its own error.
 pub(crate) fn call<T>(result: Result<T, vk::Result>, what: &str) -> Result<T, ExecutionError> {
@@ -35,6 +35,51 @@ pub(crate) fn memory_call<T>(
     memory: &Memory,
     fallback: fn(String) -> ExecutionError,
 ) -> Result<T, ExecutionError> {
+    memory_call_with_reading(
+        result,
+        what,
+        required,
+        memory,
+        || {
+            let budget = memory.memory_budget();
+            seismic_compiler::errors::RefusalReading::HeapBudget {
+                budget: budget.heap_budget_bytes,
+                usage: budget.heap_usage_bytes,
+            }
+        },
+        fallback,
+    )
+}
+
+/// Map a Vulkan memory call targeting a specific Vulkan `heap`: preserves
+/// non-device-local heap identity (`RefusalReading::HeapReserve`) on
+/// `VK_ERROR_OUT_OF_DEVICE_MEMORY` instead of misreporting `device_heaps` VRAM.
+pub(crate) fn memory_call_on_heap<T>(
+    result: Result<T, vk::Result>,
+    what: &str,
+    required: u64,
+    heap: u32,
+    memory: &Memory,
+    fallback: fn(String) -> ExecutionError,
+) -> Result<T, ExecutionError> {
+    memory_call_with_reading(
+        result,
+        what,
+        required,
+        memory,
+        || memory.heap_refusal_reading(heap),
+        fallback,
+    )
+}
+
+fn memory_call_with_reading<T>(
+    result: Result<T, vk::Result>,
+    what: &str,
+    required: u64,
+    memory: &Memory,
+    device_oom_reading: impl FnOnce() -> seismic_compiler::errors::RefusalReading,
+    fallback: fn(String) -> ExecutionError,
+) -> Result<T, ExecutionError> {
     result.map_err(|error| {
         tracing::debug!(
             call = what,
@@ -48,7 +93,7 @@ pub(crate) fn memory_call<T>(
             error,
             what,
             required,
-            || memory.memory_budget(),
+            device_oom_reading,
             || (memory.object_limit(), memory.objects()),
             fallback,
         )
@@ -59,22 +104,16 @@ fn classify_vk_error(
     error: vk::Result,
     what: &str,
     required: u64,
-    budget: impl FnOnce() -> crate::MemoryBudget,
+    device_oom_reading: impl FnOnce() -> seismic_compiler::errors::RefusalReading,
     objects: impl FnOnce() -> (u64, u64),
     fallback: fn(String) -> ExecutionError,
 ) -> ExecutionError {
     match error {
         vk::Result::ERROR_DEVICE_LOST => ExecutionError::DeviceLost(format!("{what}: {error}")),
-        vk::Result::ERROR_OUT_OF_DEVICE_MEMORY => {
-            let budget = budget();
-            ExecutionError::DeviceRefused {
-                required,
-                reading: seismic_compiler::errors::RefusalReading::HeapBudget {
-                    budget: budget.heap_budget_bytes,
-                    usage: budget.heap_usage_bytes,
-                },
-            }
-        }
+        vk::Result::ERROR_OUT_OF_DEVICE_MEMORY => ExecutionError::DeviceRefused {
+            required,
+            reading: device_oom_reading(),
+        },
         vk::Result::ERROR_OUT_OF_HOST_MEMORY | vk::Result::ERROR_MEMORY_MAP_FAILED => {
             ExecutionError::DeviceRefused {
                 required,
@@ -148,6 +187,10 @@ pub enum OpenError {
     Floor(String),
     /// Creating the device or one of its objects failed.
     Creation(String),
+    /// Creating the device or initializing its queue failed with
+    /// `VK_ERROR_DEVICE_LOST` (for example during or after a GPU driver
+    /// timeout / Windows WDDM TDR reset).
+    DeviceLost(String),
     /// Creating the device or one of its objects failed for want of memory
     /// (`VK_ERROR_OUT_OF_DEVICE_MEMORY`, `VK_ERROR_OUT_OF_HOST_MEMORY`), or
     /// as another holds what it needs (`VK_ERROR_TOO_MANY_OBJECTS`): opening
@@ -156,12 +199,13 @@ pub enum OpenError {
 }
 
 impl OpenError {
-    /// An open's own allocation or submission that failed: for want of
-    /// memory, [`Self::Busy`].
+    /// An open's own allocation or submission that failed: device loss stays
+    /// [`Self::DeviceLost`]; for want of memory, [`Self::Busy`].
     fn of(error: ExecutionError) -> Self {
-        match error.capacity_refusal() {
-            Some(_) => Self::Busy(error.to_string()),
-            None => Self::Creation(error.to_string()),
+        match error {
+            ExecutionError::DeviceLost(_) => Self::DeviceLost(error.to_string()),
+            other if other.capacity_refusal().is_some() => Self::Busy(other.to_string()),
+            other => Self::Creation(other.to_string()),
         }
     }
 
@@ -170,7 +214,11 @@ impl OpenError {
     pub fn floor_reason(&self) -> Option<String> {
         match self {
             Self::Floor(reason) => Some(reason.clone()),
-            Self::Loader(_) | Self::Missing | Self::Creation(_) | Self::Busy(_) => None,
+            Self::Loader(_)
+            | Self::Missing
+            | Self::Creation(_)
+            | Self::DeviceLost(_)
+            | Self::Busy(_) => None,
         }
     }
 }
@@ -180,7 +228,9 @@ impl fmt::Display for OpenError {
         match self {
             Self::Loader(error) => write!(f, "{error}"),
             Self::Missing => f.write_str("the Vulkan device is no longer present"),
-            Self::Creation(reason) | Self::Busy(reason) => write!(f, "opening the Vulkan device failed: {reason}"),
+            Self::Creation(reason) | Self::DeviceLost(reason) | Self::Busy(reason) => {
+                write!(f, "opening the Vulkan device failed: {reason}")
+            }
             Self::Floor(reason) => write!(f, "the Vulkan device does not meet the floor: {reason}"),
         }
     }
@@ -486,15 +536,58 @@ pub(crate) struct Queue {
     /// The queue refused the submission of this value: it and every later
     /// one fail with its refusal's error.
     refused: Option<(u64, Refusal)>,
+    /// Ranges `(from, through, error)` that failed with a transient capacity
+    /// refusal (`ExecutionError::DeviceRefused`, e.g. `vkQueueSubmit2` OOM)
+    /// and were never handed to Vulkan. Waiters for values in `from..=through`
+    /// observe `error` once `from - 1` completes, without poisoning subsequent
+    /// submissions `> through` after VRAM relief.
+    transient_refusals: Vec<(u64, u64, ExecutionError)>,
 }
 
 impl Queue {
     /// The queue's refusal of `value`, where it refused it or one before
     /// it held ([`Inner::refuse`]).
     fn refused(&self, value: u64) -> Result<(), ExecutionError> {
-        match &self.refused {
-            Some((from, refusal)) if *from <= value => Err(refusal.error().clone()),
-            _ => Ok(()),
+        if let Some((from, refusal)) = &self.refused {
+            if *from <= value {
+                return Err(refusal.error().clone());
+            }
+        }
+        if let Some((_, _, error)) = self
+            .transient_refusals
+            .iter()
+            .find(|(from, through, _)| *from <= value && value <= *through)
+        {
+            return Err(error.clone());
+        }
+        Ok(())
+    }
+
+    /// The highest timeline value `<= value` actually handed to Vulkan (not
+    /// part of any transient capacity-refused range). Waiting for this value
+    /// guarantees every prior submission has completed without requiring a
+    /// dummy `vkQueueSubmit2` under OOM.
+    fn wait_target(&self, value: u64) -> u64 {
+        let mut target = value;
+        while let Some(&(from, _, _)) = self
+            .transient_refusals
+            .iter()
+            .find(|&&(from, through, _)| from <= target && target <= through)
+        {
+            target = from.saturating_sub(1);
+        }
+        target
+    }
+
+    /// Record a transient capacity refusal covering `value..queue.next` and
+    /// drop any held submissions behind it without permanently poisoning the
+    /// queue for later retries.
+    fn record_transient_refusal(&mut self, value: u64, error: ExecutionError) {
+        self.held.clear();
+        self.waiting = None;
+        let through = self.next.saturating_sub(1);
+        if value <= through {
+            self.transient_refusals.push((value, through, error));
         }
     }
 
@@ -693,9 +786,12 @@ impl Inner {
     }
 
     /// Record device loss under `queue`, draining held submissions and waking
-    /// every thread waiting on `handover`.
+    /// every thread waiting on `handover`. Also detaches the logical device's
+    /// `VkInstance` from the process cache so subsequent opens recover on a
+    /// fresh instance rather than reusing a pre-TDR poisoned one.
     fn lose_locked(&self, queue: &mut Queue, error: ExecutionError) -> ExecutionError {
         let first = self.lost.get_or_init(|| error).clone();
+        crate::instance::invalidate(&self.instance);
         queue.held.clear();
         queue.waiting = None;
         queue.refused = Some((0, Refusal::Lost(first.clone())));
@@ -709,9 +805,33 @@ impl Inner {
         self.lose_locked(&mut queue, error)
     }
 
+    /// Classify one Vulkan error code with this logical device's memory budget
+    /// and object limits: device loss stays `DeviceLost`, memory/object
+    /// exhaustion (`ERROR_OUT_OF_DEVICE_MEMORY`, `ERROR_OUT_OF_HOST_MEMORY`,
+    /// `ERROR_MEMORY_MAP_FAILED`, `ERROR_TOO_MANY_OBJECTS`) maps to
+    /// `DeviceRefused`, and any other error maps to `SubmissionFailed`.
+    pub(crate) fn classify(&self, error: vk::Result, what: &str) -> ExecutionError {
+        classify_vk_error(
+            error,
+            what,
+            0,
+            || {
+                let budget = self.memory.memory_budget();
+                seismic_compiler::errors::RefusalReading::HeapBudget {
+                    budget: budget.heap_budget_bytes,
+                    usage: budget.heap_usage_bytes,
+                }
+            },
+            || (self.memory.object_limit(), self.memory.objects()),
+            ExecutionError::SubmissionFailed,
+        )
+    }
+
     /// Execute one Vulkan call against this logical device, enforcing the
-    /// single device-wide lost state on entry and transitioning to lost on
-    /// `VK_ERROR_DEVICE_LOST`. Must not be called while holding `self.queue`.
+    /// single device-wide lost state on entry, transitioning to lost on
+    /// `VK_ERROR_DEVICE_LOST`, and classifying memory/object exhaustion as
+    /// `ExecutionError::DeviceRefused`. Must not be called while holding
+    /// `self.queue`.
     pub(crate) fn vk<T>(
         &self,
         what: &str,
@@ -724,7 +844,22 @@ impl Inner {
                 let error = ExecutionError::DeviceLost(format!("{what}: {}", vk::Result::ERROR_DEVICE_LOST));
                 Err(self.lose(error))
             }
-            Err(other) => Err(ExecutionError::SubmissionFailed(format!("{what} failed: {other}"))),
+            Err(other) => Err(self.classify(other, what)),
+        }
+    }
+
+    /// Variant of [`Self::vk`] safe to call while `self.queue` is already held
+    /// (does not re-lock `self.queue`; callers route `DeviceLost` to
+    /// [`Self::lose_locked`] / [`Self::refuse`]).
+    fn vk_locked<T>(
+        &self,
+        what: &str,
+        f: impl FnOnce(&ash::Device) -> Result<T, vk::Result>,
+    ) -> Result<T, ExecutionError> {
+        self.check_lost()?;
+        match f(&self.device) {
+            Ok(value) => Ok(value),
+            Err(error) => Err(self.classify(error, what)),
         }
     }
 
@@ -757,9 +892,7 @@ impl Inner {
                 ));
                 Err(self.lose(error))
             }
-            Err(other) => Err(ExecutionError::SubmissionFailed(format!(
-                "vkWaitSemaphores failed: {other}"
-            ))),
+            Err(other) => Err(self.classify(other, "vkWaitSemaphores")),
         }
     }
 
@@ -778,14 +911,20 @@ impl Inner {
                 let _ = notify.send(());
             }
         }
-        self.handover
+        let queue = self
+            .handover
             .wait_while(queue, |queue| {
                 !self.is_lost() && queue.held.front().is_some_and(|held| held.value <= value)
             })
-            .expect("queue lock is never poisoned")
-            .lost(value)?;
+            .expect("queue lock is never poisoned");
+        queue.lost(value)?;
+        let target = queue.wait_target(value);
+        drop(queue);
+        if target == 0 {
+            return Ok(());
+        }
         let semaphores = [self.timeline];
-        let values = [value];
+        let values = [target];
         let info = vk::SemaphoreWaitInfo::default()
             .semaphores(&semaphores)
             .values(&values);
@@ -819,10 +958,9 @@ impl Inner {
             opening,
             |gates| {
                 for &(semaphore, value) in gates {
-                    let reached = call(
-                        unsafe { self.device.get_semaphore_counter_value(semaphore) },
-                        "vkGetSemaphoreCounterValue",
-                    )?;
+                    let reached = self.vk_locked("vkGetSemaphoreCounterValue", |device| unsafe {
+                        device.get_semaphore_counter_value(semaphore)
+                    })?;
                     if reached < value {
                         return Ok(false);
                     }
@@ -868,10 +1006,9 @@ impl Inner {
             .wait_semaphore_infos(&wait)
             .signal_semaphore_infos(&signal);
         let handing = Instant::now();
-        call(
-            unsafe { self.device.queue_submit2(raw, &[submit], vk::Fence::null()) },
-            "vkQueueSubmit2",
-        )?;
+        self.vk_locked("vkQueueSubmit2", |device| unsafe {
+            device.queue_submit2(raw, &[submit], vk::Fence::null())
+        })?;
         held.handed
             .handed
             .set((handing, Instant::now()))
@@ -893,6 +1030,15 @@ impl Inner {
     fn refuse(&self, queue: &mut Queue, value: u64, refused: ExecutionError) {
         if matches!(refused, ExecutionError::DeviceLost(_)) {
             self.lose_locked(queue, refused);
+            return;
+        }
+        if matches!(refused, ExecutionError::DeviceRefused { .. }) {
+            // Transient capacity refusal (e.g. RADV `vkQueueSubmit2` ENOMEM):
+            // avoid issuing a dummy `vkQueueSubmit2` (which would also OOM and
+            // falsely poison the device as lost) and keep the queue usable for
+            // retries after VRAM reclamation.
+            queue.record_transient_refusal(value, refused);
+            self.handover.notify_all();
             return;
         }
         queue.held.clear();
@@ -1201,20 +1347,43 @@ impl Device {
     }
 
     fn create_device(uuid: [u8; 16], stores: MemoryStores, probed: &Probed) -> Result<Self, OpenError> {
-        let instance = crate::instance::instance().map_err(OpenError::Loader)?;
-        let description = instance
-            .physical_devices()
-            .map_err(OpenError::Loader)?
-            .into_iter()
-            .map(|physical| device_info::describe(&instance, physical))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(OpenError::Loader)?
+        // Delays before each fresh-instance retry after `VK_ERROR_DEVICE_LOST`:
+        // wait briefly before touching the driver again so a Windows WDDM
+        // display-driver TDR reset is not hammered at +0 ms mid-reset (which
+        // can elicit `VK_ERROR_UNKNOWN` from `amdvlk64.dll`), then span the
+        // ~3.25 s WDDM recovery window on a fresh `VkInstance`.
+        const RETRY_DELAYS: [Duration; 4] = [
+            Duration::from_millis(250),
+            Duration::from_millis(500),
+            Duration::from_millis(1000),
+            Duration::from_millis(1500),
+        ];
+        recover_open_on_device_lost(
+            &RETRY_DELAYS,
+            |fresh| Self::create_device_once(uuid, stores.clone(), probed, fresh),
+            std::thread::sleep,
+        )
+    }
+
+    fn create_device_once(
+        uuid: [u8; 16],
+        stores: MemoryStores,
+        probed: &Probed,
+        fresh: bool,
+    ) -> Result<Self, OpenError> {
+        let descriptions = if fresh {
+            crate::discover_fresh()
+        } else {
+            crate::discover()
+        }
+        .map_err(OpenError::Loader)?;
+        let description = descriptions
             .into_iter()
             .find(|description| description.info.uuid == uuid)
             .ok_or(OpenError::Missing)?;
         let properties = description.properties(probed).map_err(OpenError::Floor)?;
         let Description { handle, info, .. } = description;
-        let inner = Arc::new(Inner::create(instance, handle.physical, info, properties)?);
+        let inner = Arc::new(Inner::create(handle.instance, handle.physical, info, properties)?);
         // The logical device's tables are written once, before it is
         // registered: no other open finds it until they are.
         let device = Self::opening(inner, stores)?;
@@ -1286,6 +1455,12 @@ impl Device {
 
     pub fn info(&self) -> &DeviceInfo {
         &self.inner.info
+    }
+
+    /// Whether any Vulkan call on this logical device has observed
+    /// `VK_ERROR_DEVICE_LOST`.
+    pub fn is_lost(&self) -> bool {
+        self.inner.is_lost()
     }
 
     /// The device's properties (`seismic_lang::device::vulkan`).
@@ -1502,8 +1677,8 @@ impl Device {
             barrier(
                 device,
                 command,
-                vk::PipelineStageFlags2::ALL_COMMANDS,
-                vk::AccessFlags2::MEMORY_WRITE,
+                vk::PipelineStageFlags2::ALL_COMMANDS | vk::PipelineStageFlags2::HOST,
+                vk::AccessFlags2::MEMORY_WRITE | vk::AccessFlags2::HOST_WRITE,
                 vk::PipelineStageFlags2::TRANSFER,
                 vk::AccessFlags2::TRANSFER_READ | vk::AccessFlags2::TRANSFER_WRITE,
             );
@@ -1571,6 +1746,7 @@ impl Device {
         handed: Handed,
     ) -> Result<u64, ExecutionError> {
         let mut queue = self.queue();
+        self.inner.check_lost()?;
         if let Some((_, refusal)) = &queue.refused {
             return Err(refusal.error().clone());
         }
@@ -1587,7 +1763,20 @@ impl Device {
         // Taking a submission raises no gate: one found raised here was
         // raised by a signal whose own release saw it first.
         self.inner.release(&mut queue, GateOpening::Signalled);
-        queue.refused(value).map(|()| value)
+        if let Err(err) = queue.refused(value) {
+            if matches!(err, ExecutionError::DeviceRefused { .. })
+                && queue
+                    .transient_refusals
+                    .last()
+                    .is_some_and(|&(from, through, _)| from == value && through == value)
+                && queue.next == value + 1
+            {
+                queue.transient_refusals.pop();
+                queue.next = value;
+            }
+            return Err(err);
+        }
+        Ok(value)
     }
 
     /// Submit the held submissions whose gates the host has raised, in
@@ -1614,8 +1803,12 @@ impl Device {
     /// `Ok(false)` while it runs; its error where the queue refused it or
     /// one before it held ([`Self::submit_with`]), or the device is lost.
     pub(crate) fn reached(&self, value: u64) -> Result<bool, ExecutionError> {
-        self.queue().lost(value)?;
-        if self.completed()? < value {
+        let target = {
+            let queue = self.queue();
+            queue.lost(value)?;
+            queue.wait_target(value)
+        };
+        if target > 0 && self.completed()? < target {
             return Ok(false);
         }
         self.queue().refused(value).map(|()| true)
@@ -1967,12 +2160,63 @@ fn creation<T>(result: Result<T, vk::Result>, what: &str) -> Result<T, OpenError
     result.map_err(|error| {
         let reason = format!("{what} failed: {error}");
         match error {
+            vk::Result::ERROR_DEVICE_LOST => OpenError::DeviceLost(reason),
             vk::Result::ERROR_OUT_OF_DEVICE_MEMORY | vk::Result::ERROR_OUT_OF_HOST_MEMORY | vk::Result::ERROR_TOO_MANY_OBJECTS => {
                 OpenError::Busy(reason)
             }
             _ => OpenError::Creation(reason),
         }
     })
+}
+
+/// Attempt `open(false)`; if it hits [`OpenError::DeviceLost`], retry
+/// `open(true)` (on a fresh `VkInstance`) across `delays` so a stale
+/// pre-TDR `VkInstance` or an in-progress WDDM display-driver reset recovers
+/// transparently. Once a device loss has been observed, transient
+/// [`OpenError::Missing`] during WDDM adapter re-enumeration is also retried
+/// within the same bounded window, preserving the last [`OpenError::DeviceLost`]
+/// if the device never comes back.
+fn recover_open_on_device_lost<T>(
+    delays: &[Duration],
+    mut open: impl FnMut(bool) -> Result<T, OpenError>,
+    mut sleep: impl FnMut(Duration),
+) -> Result<T, OpenError> {
+    let mut last_lost = match open(false) {
+        Ok(device) => return Ok(device),
+        Err(OpenError::DeviceLost(reason)) => {
+            tracing::warn!(
+                reason = %reason,
+                retries = delays.len(),
+                "Vulkan device open hit VK_ERROR_DEVICE_LOST; retrying on a fresh VkInstance"
+            );
+            reason
+        }
+        Err(other) => return Err(other),
+    };
+    for (attempt, &delay) in delays.iter().enumerate() {
+        if !delay.is_zero() {
+            sleep(delay);
+        }
+        match open(true) {
+            Ok(device) => {
+                tracing::info!(
+                    attempt = attempt + 1,
+                    "Vulkan device open recovered on a fresh VkInstance after VK_ERROR_DEVICE_LOST"
+                );
+                return Ok(device);
+            }
+            Err(OpenError::DeviceLost(reason)) => {
+                last_lost = reason;
+            }
+            Err(OpenError::Missing) => {
+                // During a Windows WDDM TDR display-driver reset the adapter
+                // can briefly vanish from `vkEnumeratePhysicalDevices` before
+                // reappearing; keep retrying within the bounded window.
+            }
+            Err(other) => return Err(other),
+        }
+    }
+    Err(OpenError::DeviceLost(last_lost))
 }
 
 impl Inner {
@@ -2157,6 +2401,7 @@ impl Inner {
                 held: std::collections::VecDeque::new(),
                 waiting: None,
                 refused: None,
+                transient_refusals: Vec::new(),
             }),
             handover: Condvar::new(),
             lost: OnceLock::new(),
@@ -2304,20 +2549,16 @@ impl Inner {
 
     fn create_staging(&self, pools: &DevicePools, stores: &MemoryStores) -> Result<Staging, ExecutionError> {
         let device = &self.device;
-        let pool = call(
-            unsafe {
-                device.create_command_pool(&command_pool_info(self.info.queue_family), None)
-            },
-            "vkCreateCommandPool",
-        )?;
+        let pool = self.vk("vkCreateCommandPool", |device| unsafe {
+            device.create_command_pool(&command_pool_info(self.info.queue_family), None)
+        })?;
         let info = vk::CommandBufferAllocateInfo::default()
             .command_pool(pool)
             .level(vk::CommandBufferLevel::PRIMARY)
             .command_buffer_count(1);
-        let command = match call(
-            unsafe { device.allocate_command_buffers(&info) },
-            "vkAllocateCommandBuffers",
-        ) {
+        let command = match self.vk("vkAllocateCommandBuffers", |device| unsafe {
+            device.allocate_command_buffers(&info)
+        }) {
             Ok(commands) => commands[0],
             Err(error) => {
                 unsafe { device.destroy_command_pool(pool, None) };
@@ -2363,12 +2604,12 @@ impl Device {
         self.inner.side.is_some()
     }
 
-    /// Live headroom for additional host-tier pool blocks on a discrete
-    /// device's non-device-local (GTT) heap, keeping command-submission
-    /// headroom free. `None` on unified devices without a separate host-tier
-    /// GTT heap.
-    pub fn host_tier_headroom(&self) -> Option<u64> {
-        self.inner.memory.host_tier_headroom()
+    /// Live headroom `(available, excess)` for host-tier pool blocks on a
+    /// discrete device's non-device-local (GTT / WDDM shared) heap, keeping
+    /// command-submission headroom free. `None` on unified devices without a
+    /// separate host-tier heap.
+    pub fn host_tier_room(&self) -> Option<(u64, u64)> {
+        self.inner.memory.host_tier_room()
     }
 
     /// The device's main compute queue timeline semaphore.
@@ -2416,18 +2657,23 @@ impl Inner {
         // the fence, each kept only once all are formed (`Drop` destroys a
         // formed pool and fence).
         if side.fence == vk::Fence::null() {
-            let pool = call(
-                unsafe { device.create_command_pool(&command_pool_info(self.info.side_family.expect("a second queue has a family")), None) },
-                "vkCreateCommandPool",
-            )?;
+            let side_family = self.info.side_family.expect("a second queue has a family");
+            let pool = self.vk("vkCreateCommandPool", |device| unsafe {
+                device.create_command_pool(&command_pool_info(side_family), None)
+            })?;
             let info = vk::CommandBufferAllocateInfo::default()
                 .command_pool(pool)
                 .level(vk::CommandBufferLevel::PRIMARY)
                 .command_buffer_count(1);
-            let formed = call(unsafe { device.allocate_command_buffers(&info) }, "vkAllocateCommandBuffers")
+            let formed = self
+                .vk("vkAllocateCommandBuffers", |device| unsafe {
+                    device.allocate_command_buffers(&info)
+                })
                 .and_then(|commands| {
-                    call(unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None) }, "vkCreateFence")
-                        .map(|fence| (commands[0], fence))
+                    self.vk("vkCreateFence", |device| unsafe {
+                        device.create_fence(&vk::FenceCreateInfo::default(), None)
+                    })
+                    .map(|fence| (commands[0], fence))
                 });
             match formed {
                 Ok((command, fence)) => (side.pool, side.command, side.fence) = (pool, command, fence),
@@ -2644,9 +2890,9 @@ mod reconcile_tests {
     fn classify_vk_error_maps_all_oom_and_device_loss_codes() {
         use seismic_compiler::errors::RefusalReading;
 
-        let budget = || crate::MemoryBudget {
-            heap_budget_bytes: 1000,
-            heap_usage_bytes: 900,
+        let device_reading = || RefusalReading::HeapBudget {
+            budget: 1000,
+            usage: 900,
         };
         let objects = || (4096, 4096);
 
@@ -2654,7 +2900,7 @@ mod reconcile_tests {
             vk::Result::ERROR_DEVICE_LOST,
             "vkCreateBuffer",
             64,
-            budget,
+            device_reading,
             objects,
             ExecutionError::AllocationFailed,
         );
@@ -2664,7 +2910,7 @@ mod reconcile_tests {
             vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
             "vkAllocateMemory",
             64,
-            budget,
+            device_reading,
             objects,
             ExecutionError::AllocationFailed,
         );
@@ -2677,12 +2923,34 @@ mod reconcile_tests {
             }
         ));
 
+        let shared_heap_oom = classify_vk_error(
+            vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
+            "vkAllocateMemory",
+            64,
+            || RefusalReading::HeapReserve {
+                heap: 1,
+                budget: 16 << 30,
+                usage: (16 << 30) - (512 << 20),
+                reserve: 512 << 20,
+            },
+            objects,
+            ExecutionError::AllocationFailed,
+        );
+        assert_eq!(shared_heap_oom.capacity_refusal(), Some((64, 0)));
+        assert!(matches!(
+            shared_heap_oom,
+            ExecutionError::DeviceRefused {
+                required: 64,
+                reading: RefusalReading::HeapReserve { heap: 1, .. },
+            }
+        ));
+
         for host_code in [vk::Result::ERROR_OUT_OF_HOST_MEMORY, vk::Result::ERROR_MEMORY_MAP_FAILED] {
             let host_oom = classify_vk_error(
                 host_code,
                 "vkMapMemory",
                 64,
-                budget,
+                device_reading,
                 objects,
                 ExecutionError::AllocationFailed,
             );
@@ -2697,7 +2965,7 @@ mod reconcile_tests {
             vk::Result::ERROR_TOO_MANY_OBJECTS,
             "vkAllocateMemory",
             64,
-            budget,
+            device_reading,
             objects,
             ExecutionError::AllocationFailed,
         );
@@ -2714,7 +2982,7 @@ mod reconcile_tests {
             vk::Result::ERROR_INITIALIZATION_FAILED,
             "vkCreateQueryPool",
             0,
-            budget,
+            device_reading,
             objects,
             ExecutionError::SubmissionFailed,
         );
@@ -2863,6 +3131,7 @@ mod reconcile_tests {
             held: held.into(),
             waiting: None,
             refused: None,
+            transient_refusals: Vec::new(),
         }
     }
 
@@ -3051,5 +3320,185 @@ mod reconcile_tests {
             .expect("device loss must unblock wait_for_held_room");
         assert!(matches!(result, Err(ExecutionError::DeviceLost(_))));
         waiter.join().unwrap();
+    }
+
+    #[test]
+    fn vk_submit_oom_classifies_as_device_refused() {
+        let reading = || seismic_compiler::errors::RefusalReading::HeapBudget {
+            budget: 4 << 30,
+            usage: (4 << 30) - (16 << 20),
+        };
+        let dev_oom = classify_vk_error(
+            vk::Result::ERROR_OUT_OF_DEVICE_MEMORY,
+            "vkQueueSubmit2",
+            0,
+            reading,
+            || (4096, 128),
+            ExecutionError::SubmissionFailed,
+        );
+        assert!(matches!(
+            dev_oom,
+            ExecutionError::DeviceRefused {
+                required: 0,
+                reading: seismic_compiler::errors::RefusalReading::HeapBudget { .. }
+            }
+        ));
+        let host_oom = classify_vk_error(
+            vk::Result::ERROR_OUT_OF_HOST_MEMORY,
+            "vkQueueSubmit2",
+            0,
+            reading,
+            || (4096, 128),
+            ExecutionError::SubmissionFailed,
+        );
+        assert!(matches!(
+            host_oom,
+            ExecutionError::DeviceRefused {
+                required: 0,
+                reading: seismic_compiler::errors::RefusalReading::Host
+            }
+        ));
+        let too_many = classify_vk_error(
+            vk::Result::ERROR_TOO_MANY_OBJECTS,
+            "vkCreateCommandPool",
+            0,
+            reading,
+            || (4096, 4096),
+            ExecutionError::SubmissionFailed,
+        );
+        assert!(matches!(
+            too_many,
+            ExecutionError::DeviceRefused {
+                required: 0,
+                reading: seismic_compiler::errors::RefusalReading::MemoryObjects {
+                    limit: 4096,
+                    held: 4096
+                }
+            }
+        ));
+        let lost = classify_vk_error(
+            vk::Result::ERROR_DEVICE_LOST,
+            "vkQueueSubmit2",
+            0,
+            reading,
+            || (4096, 128),
+            ExecutionError::SubmissionFailed,
+        );
+        assert!(matches!(lost, ExecutionError::DeviceLost(_)));
+    }
+
+    #[test]
+    fn transient_capacity_refusal_does_not_poison_later_submissions() {
+        let mut queue = test_queue(vec![test_held(5, Vec::new()), test_held(6, Vec::new())]);
+        queue.next = 7;
+        let err = ExecutionError::DeviceRefused {
+            required: 0,
+            reading: seismic_compiler::errors::RefusalReading::Host,
+        };
+        queue.record_transient_refusal(5, err.clone());
+        assert!(queue.held.is_empty());
+        assert!(queue.waiting.is_none());
+        assert!(queue.refused.is_none(), "transient capacity refusal must not permanently poison Queue::refused");
+        assert!(queue.refused(4).is_ok());
+        assert!(matches!(queue.refused(5), Err(ExecutionError::DeviceRefused { .. })));
+        assert!(matches!(queue.refused(6), Err(ExecutionError::DeviceRefused { .. })));
+        assert!(queue.refused(7).is_ok(), "subsequent retry value must not inherit stale refusal");
+        assert_eq!(queue.wait_target(4), 4);
+        assert_eq!(queue.wait_target(5), 4);
+        assert_eq!(queue.wait_target(6), 4);
+        assert_eq!(queue.wait_target(7), 7);
+
+        // Consecutive transient refusal range collapses wait_target back to the last submitted value.
+        queue.next = 9;
+        queue.record_transient_refusal(7, err);
+        assert_eq!(queue.wait_target(8), 4);
+        assert!(queue.refused(9).is_ok());
+    }
+
+    #[test]
+    fn open_device_lost_classification_and_fresh_instance_recovery() {
+        assert!(matches!(
+            OpenError::of(ExecutionError::DeviceLost("vkQueueSubmit2: lost".into())),
+            OpenError::DeviceLost(_)
+        ));
+        assert!(matches!(
+            creation::<()>(Err(vk::Result::ERROR_DEVICE_LOST), "vkCreateDevice"),
+            Err(OpenError::DeviceLost(_))
+        ));
+
+        // First attempt hits DeviceLost on cached instance; immediate retry
+        // (delay 0) on a fresh instance recovers without sleeping.
+        let delays = [Duration::ZERO, Duration::from_millis(100), Duration::from_millis(250)];
+        let mut calls = Vec::new();
+        let mut slept = Vec::new();
+        let ok = recover_open_on_device_lost(
+            &delays,
+            |fresh| {
+                calls.push(fresh);
+                if !fresh {
+                    Err(OpenError::DeviceLost("stale instance".into()))
+                } else {
+                    Ok(42usize)
+                }
+            },
+            |d| slept.push(d),
+        );
+        assert_eq!(ok.unwrap(), 42);
+        assert_eq!(calls, vec![false, true]);
+        assert!(slept.is_empty());
+
+        // Transient DeviceLost + Missing during WDDM adapter reset keep
+        // retrying across the bounded window and recover once ready.
+        let mut calls = Vec::new();
+        let mut slept = Vec::new();
+        let mut step = 0usize;
+        let ok = recover_open_on_device_lost(
+            &delays,
+            |fresh| {
+                calls.push(fresh);
+                step += 1;
+                match step {
+                    1 => Err(OpenError::DeviceLost("first lost".into())),
+                    2 => Err(OpenError::DeviceLost("mid reset".into())),
+                    3 => Err(OpenError::Missing),
+                    _ => Ok(99usize),
+                }
+            },
+            |d| slept.push(d),
+        );
+        assert_eq!(ok.unwrap(), 99);
+        assert_eq!(calls, vec![false, true, true, true]);
+        assert_eq!(slept, vec![Duration::from_millis(100), Duration::from_millis(250)]);
+
+        // Exhausted retries return the last DeviceLost (never masked as Missing).
+        let mut slept = Vec::new();
+        let mut step = 0usize;
+        let err = recover_open_on_device_lost::<usize>(
+            &delays,
+            |_| {
+                step += 1;
+                match step {
+                    1 => Err(OpenError::DeviceLost("first lost".into())),
+                    2 => Err(OpenError::DeviceLost("second lost".into())),
+                    _ => Err(OpenError::Missing),
+                }
+            },
+            |d| slept.push(d),
+        );
+        assert_eq!(err, Err(OpenError::DeviceLost("second lost".into())));
+        assert_eq!(slept, vec![Duration::from_millis(100), Duration::from_millis(250)]);
+
+        // Non-DeviceLost errors on the initial attempt do not retry.
+        let mut calls = Vec::new();
+        let err = recover_open_on_device_lost::<usize>(
+            &delays,
+            |fresh| {
+                calls.push(fresh);
+                Err(OpenError::Missing)
+            },
+            |_| panic!("must not sleep on initial Missing"),
+        );
+        assert_eq!(err, Err(OpenError::Missing));
+        assert_eq!(calls, vec![false]);
     }
 }

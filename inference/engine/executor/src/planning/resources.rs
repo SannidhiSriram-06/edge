@@ -1124,6 +1124,18 @@ impl StateStorePlan {
         Some((find(false)?, find(true)?))
     }
 
+    /// The `(window_domain, block_domain)` IDs of target block `block`'s
+    /// source-0 indexer (`LayerRef::IndexKeys { block, part: 0 }`).
+    pub fn indexer_domain_ids(
+        &self,
+        block: u32,
+    ) -> Option<(HistoryDomainId, HistoryDomainId)> {
+        let layer = LayerRef::IndexKeys { block, part: 0 };
+        let window = self.produced_domain(layer, false)?.0;
+        let blocks = self.produced_domain(layer, true)?.0;
+        Some((HistoryDomainId(window), HistoryDomainId(blocks)))
+    }
+
     /// The domains of target block `block`'s pooled source `part`
     /// (`LayerRef::Pooled`), as `StateStore::produced_domains` binds them: the
     /// Window of its incomplete group (none at rate 1) and the Block of its
@@ -1876,7 +1888,7 @@ impl StateResourcePlan {
         )
         .opening(1);
         let opening_history = crate::memory::ledger::LoadShape::of_states(target_state, head_state)
-            .state_bytes(opening_rows);
+            .history_state_bytes(opening_rows);
         let history_slabs = opening_history.max(initial_history);
         if target_state.recurrent_granule.is_some() {
             target_state
@@ -1925,6 +1937,59 @@ impl StateResourcePlan {
                 .ok_or_else(|| "recurrent bank allocation byte count overflow".to_owned())?;
             self.recurrent_banks_bytes = self.target_state.startup_bank_slab_bytes()?;
             self.capacity.live_requests = clamped.active;
+        }
+        Ok(())
+    }
+
+    /// Clamp every stored history domain's reserved `logical_rows` (`domains[d].rows`)
+    /// down to `min_domain_rows[d]` so heterogeneous/asymmetric sharded ranks
+    /// construct `MeshStateStore` with matching per-domain logical capacity.
+    ///
+    /// Preserves every `HistoryDomainLayout::Shared` entry at `0` logical rows
+    /// and verifies each clamped stored domain remains at least its row limit
+    /// and aligned to whole pages (`page_rows`).
+    pub fn clamp_history_rows(&mut self, min_domain_rows: &[usize]) -> Result<(), String> {
+        if min_domain_rows.len() != self.target_state.domains.len() {
+            return Err(format!(
+                "clamped history domain count {} disagrees with plan's {} stored domains",
+                min_domain_rows.len(),
+                self.target_state.domains.len(),
+            ));
+        }
+        let context = self.target_state.context_rows;
+        let max_advance = self.target_state.max_advance;
+        let mut domain_index = 0usize;
+        for plan in &mut self.target_state.history {
+            if matches!(plan.layout, HistoryDomainLayout::Shared { .. }) {
+                continue;
+            }
+            let domain = &mut self.target_state.domains[domain_index];
+            let clamped = domain.rows.min(min_domain_rows[domain_index]);
+            let row_limit = domain
+                .kind
+                .row_limit(context, max_advance)
+                .map_err(|error| error.to_string())?;
+            let page_rows = domain.page_rows as usize;
+            if clamped < row_limit || page_rows == 0 || !clamped.is_multiple_of(page_rows) {
+                return Err(format!(
+                    "invalid clamped history rows {clamped} for domain {domain_index} \
+                     (row_limit={row_limit}, page_rows={page_rows})",
+                ));
+            }
+            if clamped != domain.rows {
+                plan.logical_rows = clamped;
+                domain.rows = clamped;
+                if matches!(domain.kind, HistoryDomainKind::Token) {
+                    self.capacity.history_rows = self.capacity.history_rows.min(clamped);
+                }
+            }
+            domain_index += 1;
+        }
+        if domain_index != self.target_state.domains.len() {
+            return Err(format!(
+                "stored history domain count mismatch: walked {domain_index}, expected {}",
+                self.target_state.domains.len(),
+            ));
         }
         Ok(())
     }
@@ -2252,7 +2317,7 @@ impl ResourcePlanner {
         let mut workload_history_slabs = 0u64;
         for store in std::iter::once(&target_state).chain(head_state.as_ref()) {
             let slabs = crate::memory::ledger::StoreShape::of(store)
-                .state_bytes(conversations, fit_depth)
+                .history_state_bytes(conversations, fit_depth)
                 .map_err(|error| error.to_string())?;
             workload_history_slabs = workload_history_slabs.checked_add(slabs).ok_or("state fit charge overflows")?;
         }
@@ -2592,7 +2657,8 @@ impl ResourcePlanner {
     /// Minimal [`ResourcePlan`] for a single rank of a sharded multi-GPU load
     /// whose per-sublayer graphs are managed directly by `ShardedMeshExecutor`.
     pub fn plan_sharded(state: StateResourcePlan) -> Result<ResourcePlan, String> {
-        let target_weights: u64 = state.load.weights().map(|w| w.resident_bytes).sum();
+        let [target_weights, head_weights, vision_weights] =
+            weight_bytes_by_component(&state.load)?;
         let empty = NativeGraphCharge {
             workspace_bytes: 0,
             sync_bytes: 0,
@@ -2606,8 +2672,8 @@ impl ResourcePlanner {
         };
         let bytes = ResourceBytes {
             target_weights,
-            head_weights: 0,
-            vision_weights: 0,
+            head_weights,
+            vision_weights,
             history: state.history_bytes,
             recurrent_banks: state.recurrent_banks_bytes,
             prepared_programs: crate::AttestedPrograms::DEVICE_BYTES,
@@ -2981,19 +3047,22 @@ mod slab_plan_tests {
         assert_eq!(plan.slab_charge(4 * granule).unwrap(), 2 * (3 * GRANULE + (1 << 20)));
 
         let history_depth = u64::from(plan.domains[0].slab_rows) + 1;
-        let slabs = |conversations| {
-            crate::memory::ledger::StoreShape::of(&plan)
-                .state_bytes(conversations, history_depth)
+        let shape = crate::memory::ledger::StoreShape::of(&plan);
+        let history_slabs = |conversations| {
+            shape
+                .history_state_bytes(conversations, history_depth)
                 .unwrap()
         };
-        assert_eq!(slabs(1), 2 * granule);
+        assert_eq!(history_slabs(1), 2 * granule);
+        // `StoreShape::state_bytes` includes recurrent bank slabs alongside history slabs.
+        assert_eq!(shape.recurrent_state_bytes(1, history_depth), granule);
+        assert_eq!(shape.state_bytes(1, history_depth).unwrap(), 3 * granule);
         // Each conversation's rows in pages of its own, slabs over them all.
         let page = u64::from(plan.domains[0].page_rows);
         let slab = u64::from(plan.domains[0].slab_rows);
-        assert_eq!(
-            slabs(3),
-            (3 * history_depth.div_ceil(page) * page).div_ceil(slab) * granule
-        );
+        let expected_3_history = (3 * history_depth.div_ceil(page) * page).div_ceil(slab) * granule;
+        assert_eq!(history_slabs(3), expected_3_history);
+        assert_eq!(shape.state_bytes(3, history_depth).unwrap(), expected_3_history + granule);
         assert_eq!(
             plan.bank_bytes_at_count(5).unwrap(),
             banks.address_table_bytes + 2 * granule
@@ -3295,6 +3364,7 @@ mod slab_plan_tests {
             allocations: seismic::NativeAllocations {
                 least: 0,
                 granularity: 2 << 20,
+                max_allocation: u64::MAX,
             },
         };
         for (label, recurrent) in [
@@ -3333,7 +3403,7 @@ mod slab_plan_tests {
             )
             .opening(1);
             let unrounded_history = shape
-                .state_bytes(warmup_rows)
+                .history_state_bytes(warmup_rows)
                 .max(ts.startup_history_slab_bytes().unwrap());
             let initial_banks = ts.startup_bank_slab_bytes().unwrap();
             let expected_slot = if ts.recurrent_granule.is_some() {

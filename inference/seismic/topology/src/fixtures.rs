@@ -158,6 +158,13 @@ pub mod recorded {
         super::topology(&super::strix_halo_windows())
     }
 
+    /// Windows 11 Radeon 780M iGPU with 12 GiB BIOS UMA carve-out and no ReBAR
+    /// (#458, Adrenalin 26.11.2): 12.64 GB unmapped `DL` heap 0, 6.32 GB
+    /// shared `HV|HC`/`HV|HC|C` heap 1, and 256 MiB `DL|HV|HC` BAR heap 2.
+    pub fn radeon_780m_windows() -> DeviceTopology {
+        super::topology(&super::radeon_780m_windows())
+    }
+
     /// Lunar Lake (#206, ANV heap of report 52450).
     pub fn lunar_lake() -> DeviceTopology {
         super::topology(&super::lunar_lake())
@@ -167,6 +174,13 @@ pub mod recorded {
     /// dedicated compatibility figure and shared unified Vulkan heap).
     pub fn lunar_lake_windows() -> DeviceTopology {
         super::topology(&super::lunar_lake_windows())
+    }
+
+    /// Intel Arrow Lake / Arc 140T on Linux with non-LLC Mesa ANV (#423):
+    /// unified heap with `DL`, `DL|HV|HC` (uncached coherent), and `DL|HV|C`
+    /// (non-coherent cached) — no `HV|HC|C` memory type.
+    pub fn arrow_lake_linux() -> DeviceTopology {
+        super::topology(&super::arrow_lake_linux())
     }
 
     /// A Ryzen iGPU (report 39430) and an RTX 4070 (report 51857).
@@ -317,7 +331,6 @@ pub fn vulkan(
                 .map(|&(bytes, device_local)| VulkanHeap {
                     bytes,
                     device_local,
-                    budget: None,
                 })
                 .collect(),
         },
@@ -346,9 +359,22 @@ pub const STRIX_HALO_WINDOWS_LAYOUT: Layout<'static> = &[
         "DL", "DL|HV|HC", "DL", "DL|HV|HC", "DL", "DL|HV|HC", "DL", "DL|HV|HC",
     ],
 ];
+/// Windows 11 AMD Radeon 780M (Ryzen 7 8845HS, 32 GB RAM, 12 GiB BIOS carve-out,
+/// Adrenalin 26.11.2, #458): unmapped `DL` heap 0, host-visible shared heap 1,
+/// and 256 MiB BAR window heap 2.
+pub const RADEON_780M_WINDOWS_LAYOUT: Layout<'static> = &[
+    &["DL"],
+    &["HV|HC", "HV|HC|C"],
+    &["DL|HV|HC"],
+];
 /// Report 52450's layout (Lunar Lake): one heap.
 pub const LUNAR_LAKE_LAYOUT: Layout<'static> =
     &[&["DL", "DL|HV|HC", "DL|HV|HC|C", "DL|HV|HC", "DL|HV|HC|C"]];
+/// Intel Meteor Lake / Arrow Lake (`has_llc == false`) on Mesa ANV without
+/// cached-coherent PAT (#423): one unified heap splitting `DL|HV|HC`
+/// (uncached coherent) and `DL|HV|C` (non-coherent cached), with zero
+/// `HV|HC|C` types.
+pub const ARROW_LAKE_ANV_LAYOUT: Layout<'static> = &[&["DL", "DL|HV|HC", "DL|HV|C"]];
 /// Report 51857's layout (RTX 4070).
 pub const RTX4070_LAYOUT: Layout<'static> = &[&["DL", "DL|HV|HC"], &["", "HV|HC", "HV|HC|C"]];
 /// The A10-8Q vGPU slice's one heap, as its record gives it.
@@ -651,7 +677,6 @@ pub fn strix_halo_windows() -> Reports {
     reports.adapters.push(AdapterReport {
         luid: STRIX_HALO_WINDOWS_LUID,
         dedicated: STRIX_HALO_WINDOWS_DEDICATED,
-        local_budget: None,
     });
     reports.vulkan.push(vulkan(
         uuid(STRIX_HALO_WINDOWS_UUID),
@@ -663,6 +688,32 @@ pub fn strix_halo_windows() -> Reports {
         STRIX_HALO_WINDOWS_MAX_ALLOCATION,
         Some(STRIX_HALO_WINDOWS_LUID),
     ));
+    reports
+}
+
+pub const RADEON_780M_WINDOWS_OS_RAM: u64 = 20 * GB;
+pub const RADEON_780M_WINDOWS_UUID: &str = "00000000780E00000000000000000000";
+pub const RADEON_780M_WINDOWS_LUID: [u8; 8] = [0x42, 0x10, 0x01, 0, 0, 0, 0, 0];
+pub const RADEON_780M_WINDOWS_HEAPS: [u64; 3] = [12_637_700_096, 6_318_850_048, 268_435_456];
+
+pub fn radeon_780m_windows() -> Reports {
+    let [local, shared, bar] = RADEON_780M_WINDOWS_HEAPS;
+    let mut reports = windows_host(RADEON_780M_WINDOWS_OS_RAM, STRIX_HALO_WINDOWS_OS);
+    reports.adapters.push(AdapterReport {
+        luid: RADEON_780M_WINDOWS_LUID,
+        dedicated: local,
+    });
+    let vk = vulkan(
+        uuid(RADEON_780M_WINDOWS_UUID),
+        "AMD Radeon(TM) 780M Graphics",
+        "AMD proprietary driver 26.11.2",
+        true,
+        &[(local, true), (shared, false), (bar, true)],
+        RADEON_780M_WINDOWS_LAYOUT,
+        STRIX_HALO_WINDOWS_MAX_ALLOCATION,
+        Some(RADEON_780M_WINDOWS_LUID),
+    );
+    reports.vulkan.push(vk);
     reports
 }
 
@@ -704,7 +755,6 @@ pub fn lunar_lake_windows() -> Reports {
     reports.adapters.push(AdapterReport {
         luid: LUNAR_LAKE_WINDOWS_LUID,
         dedicated: LUNAR_LAKE_WINDOWS_DEDICATED,
-        local_budget: None,
     });
     reports.vulkan.push(vulkan(
         uuid(LUNAR_LAKE_UUID),
@@ -715,6 +765,28 @@ pub fn lunar_lake_windows() -> Reports {
         LUNAR_LAKE_LAYOUT,
         LUNAR_LAKE_MAX_ALLOCATION,
         Some(LUNAR_LAKE_WINDOWS_LUID),
+    ));
+    reports
+}
+
+// Intel Arrow Lake / Arc 140T on Ubuntu 24.04 Mesa ANV (#423): `has_llc == false`
+// splits host-visible memory into uncached coherent (`DL|HV|HC`) and cached
+// non-coherent (`DL|HV|C`) on one unified heap.
+pub const ARROW_LAKE_LINUX_HOST: u64 = 32 * GB;
+pub const ARROW_LAKE_LINUX_UUID: &str = "86807D51040000000002000000000000";
+pub const ARROW_LAKE_LINUX_HEAP: u64 = 24 * GB;
+
+pub fn arrow_lake_linux() -> Reports {
+    let mut reports = linux_host(ARROW_LAKE_LINUX_HOST);
+    reports.vulkan.push(vulkan(
+        uuid(ARROW_LAKE_LINUX_UUID),
+        "Intel(R) Graphics (ARL)",
+        "vulkan driver 6 version 25.0.7",
+        true,
+        &[(ARROW_LAKE_LINUX_HEAP, true)],
+        ARROW_LAKE_ANV_LAYOUT,
+        LUNAR_LAKE_MAX_ALLOCATION,
+        None,
     ));
     reports
 }
@@ -944,8 +1016,9 @@ pub fn show(row: &str, topology: &DeviceTopology) {
     eprintln!("{row}\n{}", describe(topology));
 }
 
-/// Every path names nodes of its revision, and every placement names the
-/// executor's own access paths.
+/// Every path names nodes of its revision, every placement names the
+/// executor's own access paths, every available executor places every
+/// contract, and no unavailable executor places any contract.
 pub fn assert_consistent(topology: &DeviceTopology) {
     for path in topology.access_paths() {
         assert!(topology.executor(path.executor()).is_some());
@@ -956,7 +1029,21 @@ pub fn assert_consistent(topology: &DeviceTopology) {
         assert!(topology.executor(path.by()).is_some());
     }
     for executor in topology.executors() {
+        let available = *executor.availability() == Availability::Available;
         for contract in crate::Contract::ALL {
+            if available {
+                assert!(
+                    !executor.paths(contract).is_empty(),
+                    "available executor {} must place {contract:?}",
+                    executor.selector()
+                );
+            } else {
+                assert!(
+                    executor.paths(contract).is_empty(),
+                    "unavailable executor {} must not place {contract:?}",
+                    executor.selector()
+                );
+            }
             for &id in executor.paths(contract) {
                 assert_eq!(topology.access_path(id).unwrap().executor(), executor.id());
             }

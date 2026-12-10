@@ -157,6 +157,12 @@ pub struct ModelInstances {
 impl ModelInstances {
     /// Start the residency actor and the resident-worker supervisor.
     pub fn start(environment: ResidencyEnvironment) -> Self {
+        Self::start_with_revision(environment, 0)
+    }
+
+    /// Start the residency actor with an initial snapshot revision so live runtime swaps keep
+    /// snapshot revisions strictly monotonic for downstream observers.
+    pub fn start_with_revision(environment: ResidencyEnvironment, initial_revision: u64) -> Self {
         let environment = Arc::new(environment);
         let (client, inbox) = ResidencyClient::channel();
         let supervisor = MemorySupervisor::new(client.notifier());
@@ -174,7 +180,10 @@ impl ModelInstances {
             demand: Arc::default(),
             last_release: Arc::default(),
         };
-        let task = magnitude_service_utils::owner::spawn("model residency", ModelResidency::new(driver).run(inbox));
+        let task = magnitude_service_utils::owner::spawn(
+            "model residency",
+            ModelResidency::new_with_revision(driver, initial_revision).run(inbox),
+        );
         Self {
             environment,
             residency: client,
@@ -210,17 +219,17 @@ impl ModelInstances {
     /// it would serve. A model whose assessment failed, or a service without an assessment pool,
     /// serves the full context, guarded only by the engine's own resource plan.
     async fn serving_target(&self, model_id: &str) -> Result<ResolvedResidencyTarget, InventoryError> {
-        let (target, drafter_choice) = self.target(model_id)?;
+        let (target, _) = self.target(model_id)?;
         let Some(assessments) = self.assessments.get() else {
             return Ok(target);
         };
-        let expected_choice = self
-            .environment
-            .model_variants
-            .model_context_choice(&target.model_id);
         let mut changes = assessments.watch();
         let deadline = tokio::time::Instant::now() + ASSESSMENT_WAIT;
         loop {
+            let expected_choice = self
+                .environment
+                .model_variants
+                .model_context_choice(&target.model_id);
             let snapshot = assessments.snapshot().await?;
             match served_profile(
                 &snapshot,
@@ -229,13 +238,25 @@ impl ModelInstances {
                 expected_choice,
             ) {
                 ServedProfile::Served(profile) => {
+                    // Re-read the serving configuration after assessment settles so any
+                    // automatic drafter shedding/restoration for `expected_choice` that landed
+                    // while waiting is reflected in the loaded bundle.
+                    let (fresh_target, fresh_drafter_choice) = self.target(model_id)?;
+                    if self
+                        .environment
+                        .model_variants
+                        .model_context_choice(&fresh_target.model_id)
+                        != expected_choice
+                    {
+                        continue;
+                    }
                     return Ok(residency_target(
-                        target.model_id,
+                        fresh_target.model_id,
                         ModelServingConfiguration {
                             profile,
-                            ..target.configuration
+                            ..fresh_target.configuration
                         },
-                        drafter_choice,
+                        fresh_drafter_choice,
                     ));
                 }
                 ServedProfile::Refused(refusal) => return Err(refusal),
@@ -779,6 +800,7 @@ fn preview_failure<S: StoredRecords>(
             }
             ("prices_pending", true)
         }
+        PreviewError::PricesUnavailable { .. } => ("device_unavailable", false),
         PreviewError::Internal { .. } => ("load_preview_failed", false),
     };
     ModelOperationFailure::new(code, error.to_string(), retryable)
@@ -816,6 +838,7 @@ fn load_failure<S: StoredRecords>(
             }
             "prices_pending"
         }
+        LoadError::PricesUnavailable { .. } => "device_unavailable",
         LoadError::Internal { .. } => "model_load_failed",
     };
     let message = match &error {
@@ -1951,6 +1974,20 @@ mod tests {
         assert_eq!(direct.code(), "device_unavailable");
         assert_eq!(direct.message(), reason);
         assert!(!direct.retryable());
+
+        // `PreviewError::PricesUnavailable` surfaces directly as `device_unavailable`
+        // carrying the measurement failure reason, never `load_preview_failed`.
+        let (_pending_tx, pending_measurement) = test_measurement(TestRecords::Pending);
+        let unavail_reason = "measuring it ended 2 measurement jobs (last failure: hung after 250s)";
+        let direct_unavailable = preview_failure(
+            PreviewError::PricesUnavailable {
+                reason: unavail_reason.into(),
+            },
+            &pending_measurement,
+        );
+        assert_eq!(direct_unavailable.code(), "device_unavailable");
+        assert!(direct_unavailable.message().contains(unavail_reason), "{}", direct_unavailable.message());
+        assert!(!direct_unavailable.retryable());
     }
 
     /// When a background job (measurement or optimization) holds the device and occupies VRAM
