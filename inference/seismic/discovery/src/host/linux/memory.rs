@@ -152,6 +152,7 @@ pub(crate) fn sample(sys: &impl Sys) -> HostSample {
         page_bytes: page,
         total: binding.scope.total,
         supply: binding.scope.supply,
+        used: None,
         reclaim_band,
         counted,
         cold: ColdPages {

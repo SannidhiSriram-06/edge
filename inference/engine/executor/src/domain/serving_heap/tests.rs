@@ -265,7 +265,7 @@ fn an_open_refused_short_idles_the_components_it_kept() {
 fn bank_regrows_immediately_from_ledger_valuation_after_shrink() {
     use crate::domain::ProgramFamily as _;
     let read_host = |ledger: &Ledger, free_beyond_target: i64, at: Instant| {
-        let sample = seismic::HostSample {
+        let sample = seismic::HostSample { used: None,
             at,
             page_bytes: 16 * 1024,
             total: TOTAL,
@@ -1284,7 +1284,7 @@ fn post_warmup_settled_read_absorbs_load_overhead_without_poisoning_pinned_headr
     const RESERVE: u64 = RECLAIM_BAND + BLOCK;
     const WARMUP_UNCHANGED_RSS: u64 = 5_583_413_248; // 5.20 GiB observed in 7aa835
 
-    let sample_at = |at: Instant, free_beyond_target: i64, clean_cache: u64| seismic::HostSample {
+    let sample_at = |at: Instant, free_beyond_target: i64, clean_cache: u64| seismic::HostSample { used: None,
         at,
         page_bytes: 4096,
         total: TOTAL_64G,

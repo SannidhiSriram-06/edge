@@ -5825,6 +5825,15 @@
             "format": "int64",
             "description": "What the OS can give this process within its binding scope (the\nhost, or the limit that binds): free pages above its target, clean\nfile cache and reclaimable cold pages.",
             "minimum": 0
+          },
+          "used_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What the OS's own monitor counts as in use, for display: macOS's\nActivity Monitor \"Memory Used\". Absent where the OS's figure is\nnot read yet (Linux, Windows).",
+            "minimum": 0
           }
         },
         "additionalProperties": false

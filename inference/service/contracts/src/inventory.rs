@@ -159,6 +159,11 @@ mod schema {
         /// host, or the limit that binds): free pages above its target, clean
         /// file cache and reclaimable cold pages.
         pub current_free_bytes: u64,
+        /// What the OS's own monitor counts as in use, for display: macOS's
+        /// Activity Monitor "Memory Used". Absent where the OS's figure is
+        /// not read yet (Linux, Windows).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub used_bytes: Option<u64>,
     }
 
     /// What the service keeps on a volume.

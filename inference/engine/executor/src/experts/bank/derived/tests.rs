@@ -274,7 +274,7 @@ fn pinned_host_budget_clamping_and_per_slot_guard_agree_on_64g_linux_container()
     const RESERVE: u64 = RECLAIM_BAND + HOST_SLOT;
 
     let t0 = Instant::now();
-    let sample = seismic::HostSample {
+    let sample = seismic::HostSample { used: None,
         at: t0,
         page_bytes: 4096,
         total: TOTAL,
@@ -365,7 +365,7 @@ fn head_upload_reserve_prevents_host_tier_from_starving_drafter_upload() {
     const HEAD_UPLOAD_PEAK: u64 = 450 * MIB; // 471_859_200 B on Qwen3.8 + MTP
 
     let t0 = Instant::now();
-    let sample = seismic::HostSample {
+    let sample = seismic::HostSample { used: None,
         at: t0,
         page_bytes: 4096,
         total: TOTAL,
@@ -458,7 +458,7 @@ fn tight_ram_swapless_cma_host_clamps_and_guards_host_tier_below_oom() {
     // 2.58 GiB swapless host floor (instead of the old 24.96 GB raw supply):
     // immediate non-CMA supply above swapless floor is ~19.68 GB (~18.33 GiB).
     let t0 = Instant::now();
-    let post_warmup = seismic::HostSample {
+    let post_warmup = seismic::HostSample { used: None,
         at: t0,
         page_bytes: 4096,
         total: TOTAL,
@@ -551,7 +551,7 @@ fn other_cache_jitter_never_shrinks_while_falling_grant_relieves_without_double_
     let now = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let scope = Ledgers::new();
     let start = Instant::now();
-    let init_sample = seismic::HostSample {
+    let init_sample = seismic::HostSample { used: None,
         at: start,
         page_bytes: 16_384,
         total: TOTAL,
@@ -713,7 +713,7 @@ fn uma_guarantee_pulse_never_oscillates_bank_slots() {
     let lag = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let scope = Ledgers::new();
     let start = Instant::now();
-    let sample_at = |at: Instant, free_beyond_target: i64, own_wired: u64| seismic::HostSample {
+    let sample_at = |at: Instant, free_beyond_target: i64, own_wired: u64| seismic::HostSample { used: None,
         at,
         page_bytes: 16_384,
         total: TOTAL,
@@ -895,7 +895,7 @@ fn multi_slot_uma_pulse_never_oscillates_and_decays_after_sustained_calm() {
     let lag = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let scope = Ledgers::new();
     let start = Instant::now();
-    let sample_at = |at: Instant, free_beyond_target: i64| seismic::HostSample {
+    let sample_at = |at: Instant, free_beyond_target: i64| seismic::HostSample { used: None,
         at,
         page_bytes: 4096,
         total: TOTAL,
@@ -1043,7 +1043,7 @@ fn linux_uma_bank_reserves_compaction_floor_and_excludes_cold_reclaimable() {
     let lag = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let scope = Ledgers::new();
     let start = Instant::now();
-    let sample = |at: Instant, free_beyond_target: i64, cold_reclaimable: u64| seismic::HostSample {
+    let sample = |at: Instant, free_beyond_target: i64, cold_reclaimable: u64| seismic::HostSample { used: None,
         at,
         page_bytes: 4_096,
         total: TOTAL,
@@ -1186,7 +1186,7 @@ fn linux_uma_bank_guard_reserves_unallocated_prefill_without_double_counting() {
     let lag = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let scope = Ledgers::new();
     let start = Instant::now();
-    let sample = |at: Instant, free_beyond_target: i64, cold_reclaimable: u64| seismic::HostSample {
+    let sample = |at: Instant, free_beyond_target: i64, cold_reclaimable: u64| seismic::HostSample { used: None,
         at,
         page_bytes: 4_096,
         total: TOTAL,
@@ -1348,7 +1348,7 @@ fn unwired_uma_single_owner_admission_420_to_421_with_shortlist_graph_yield_and_
     let lag = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let scope = Ledgers::new();
     let start = Instant::now();
-    let mk_sample = |at: Instant, free_beyond_target: i64, pressure: Option<seismic::PressureLevel>| seismic::HostSample {
+    let mk_sample = |at: Instant, free_beyond_target: i64, pressure: Option<seismic::PressureLevel>| seismic::HostSample { used: None,
         at,
         page_bytes: 4_096,
         total: TOTAL,
@@ -1530,7 +1530,7 @@ fn unwired_uma_guard_credits_own_claim_without_hiding_competing_unbacked() {
     let lag = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let scope = Ledgers::new();
     let start = Instant::now();
-    let mk_sample = |at: Instant, free_beyond_target: i64| seismic::HostSample {
+    let mk_sample = |at: Instant, free_beyond_target: i64| seismic::HostSample { used: None,
         at,
         page_bytes: 4096,
         total: TOTAL,
@@ -1655,7 +1655,7 @@ fn unwired_uma_binding_cap_reserves_unallocated_prefill_under_abundant_supply() 
     let lag = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let scope = Ledgers::new();
     let start = Instant::now();
-    let mk_sample = |at: Instant, free_beyond_target: i64, pressure: Option<seismic::PressureLevel>| seismic::HostSample {
+    let mk_sample = |at: Instant, free_beyond_target: i64, pressure: Option<seismic::PressureLevel>| seismic::HostSample { used: None,
         at,
         page_bytes: 4096,
         total: TOTAL,
@@ -1825,7 +1825,7 @@ fn unwired_uma_settlement_room_counts_records_spare_once_and_survives_critical_t
     let lag = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let scope = Ledgers::new();
     let start = Instant::now();
-    let mk_sample = |at: Instant, free_beyond_target: i64, pressure: Option<seismic::PressureLevel>| seismic::HostSample {
+    let mk_sample = |at: Instant, free_beyond_target: i64, pressure: Option<seismic::PressureLevel>| seismic::HostSample { used: None,
         at,
         page_bytes: 4096,
         total: TOTAL,
@@ -1922,7 +1922,7 @@ fn unwired_uma_import_slots_with_demand_prices_tables_and_layout_for_deferred_an
 
     let lag = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let start = Instant::now();
-    let mk_sample = |at: Instant, free_beyond_target: i64| seismic::HostSample {
+    let mk_sample = |at: Instant, free_beyond_target: i64| seismic::HostSample { used: None,
         at,
         page_bytes: 4096,
         total: TOTAL,
@@ -2131,7 +2131,7 @@ fn discrete_and_wired_stores_do_not_withhold_prefill_idle_class_and_match_bank_g
     let total_used = COMMITTED_BYTES + bank_bytes;
     let bank_shape = BankShape::new(POOL_BLOCK, FLOOR_SLOTS, CEILING_SLOTS, CEILING_SLOTS);
 
-    let mk_host = |at: Instant, free: u64, wired: Option<seismic::WiredFigures>| seismic::HostSample {
+    let mk_host = |at: Instant, free: u64, wired: Option<seismic::WiredFigures>| seismic::HostSample { used: None,
         at,
         page_bytes: 4_096,
         total: 36_000 * MB,
@@ -2308,7 +2308,7 @@ fn discrete_pressure_bank_shrinks_against_bank_budget_without_oscillation() {
     let lag = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let scope = Ledgers::new();
     let start = Instant::now();
-    let host_at = |at: Instant| seismic::HostSample {
+    let host_at = |at: Instant| seismic::HostSample { used: None,
         at,
         page_bytes: 4_096,
         total: 64 * GIB,
@@ -2476,7 +2476,7 @@ fn parked_drafter_device_reserve_blocks_blind_bank_growth_without_shrinking_held
     let lag = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let scope = Ledgers::new();
     let start = Instant::now();
-    let host_sample = |at: Instant| seismic::HostSample {
+    let host_sample = |at: Instant| seismic::HostSample { used: None,
         at,
         page_bytes: 4096,
         total: TOTAL,
@@ -2589,7 +2589,7 @@ fn linked_host_tier_derive_reserves_prefill_host_headroom_and_shrinks_on_heap_ex
     let lag = seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO };
     let scope = Ledgers::new();
     let start = Instant::now();
-    let host_sample = |at: Instant| seismic::HostSample {
+    let host_sample = |at: Instant| seismic::HostSample { used: None,
         at,
         page_bytes: 4096,
         total: 32 * GIB,

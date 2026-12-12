@@ -3869,7 +3869,7 @@ mod tests {
         let status = seismic::Status {
             sample: seismic::Sample {
                 taken: std::time::SystemTime::now(),
-                host: seismic::HostSample {
+                host: seismic::HostSample { used: None,
                     at: now,
                     page_bytes: 4_096,
                     total: 384u64 << 30,
@@ -4118,7 +4118,7 @@ mod tests {
     fn fixture_status_for(topology: &seismic::DeviceTopology) -> seismic::Status {
         let at_once = std::time::Duration::ZERO;
         let at = std::time::Instant::now();
-        let host = seismic::HostSample {
+        let host = seismic::HostSample { used: None,
             at,
             page_bytes: 4096,
             total: topology.host_ram().capacity().value,
@@ -4636,7 +4636,7 @@ mod tests {
         let status = seismic::Status {
             sample: seismic::Sample {
                 taken: std::time::SystemTime::now(),
-                host: seismic::HostSample {
+                host: seismic::HostSample { used: None,
                     at: now,
                     page_bytes: 4096,
                     total: 128 * GIB,

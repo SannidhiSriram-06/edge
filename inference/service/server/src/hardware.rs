@@ -269,7 +269,7 @@ fn snapshot(
     };
     let host_ram = {
         let (store, current_free_bytes) = store(topology.host_ram())?;
-        HardwareHostRam { store, current_free_bytes }
+        HardwareHostRam { store, current_free_bytes, used_bytes: status.sample.host.used }
     };
     let mut device_memory = Vec::new();
     let mut volumes = Vec::new();

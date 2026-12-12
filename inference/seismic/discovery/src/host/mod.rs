@@ -195,6 +195,13 @@ pub struct HostSample {
     /// Bytes of the binding scope.
     pub total: u64,
     pub supply: Supply,
+    /// Memory the OS counts as in use, in bytes: what its own monitor
+    /// reports as used, for display (never admission, which reads
+    /// [`HostSample::supply`]). macOS: Activity Monitor's "Memory Used",
+    /// `(internal_page_count - purgeable_count + wire_count +
+    /// compressor_page_count)` pages. None where not yet read: Linux and
+    /// Windows.
+    pub used: Option<u64>,
     /// The OS's own active reclaim band above the floor already subtracted
     /// from [`Supply::free_beyond_target`], in bytes:
     /// - Linux: the zones' `high − low` watermark span (`/proc/zoneinfo`, or

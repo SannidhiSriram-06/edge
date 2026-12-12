@@ -74,6 +74,13 @@ it("classifies host RAM as unified only when it is the active device's own memor
   // A resident model on the integrated GPU makes it the active device.
   expect(kind("host-cpu", instances({ id: "vulkan:0", backend: "vulkan" }))).toBe("UnifiedMemory")
 })
+it("reports host RAM free as capacity less the OS's used figure where it reports one, else the engine's headroom", () => {
+  const free = (extra: object) => Effect.runSync(projectInferenceHardware(snapshot({ host_ram: { ...host, ...extra } }), none))
+    .memoryDomains[0]?.availableBytes
+  expect(free({ used_bytes: 20 })).toEqual(Option.some(44))
+  expect(free({ used_bytes: 200 })).toEqual(Option.some(0))
+  expect(free({})).toEqual(Option.some(32))
+})
 it("retains both stores in a placement", () => {
   const deviceMemory = { physical_device_id: gpu.id, store: store("vram"), current_free_bytes: null }
   const value = Effect.runSync(projectInferenceHardware(snapshot({

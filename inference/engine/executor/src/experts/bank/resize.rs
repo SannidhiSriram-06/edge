@@ -2385,7 +2385,7 @@ mod rise_gate_tests {
 
         let t0 = Instant::now();
         let sample_with = |at: Instant, free_beyond_target: i64, clean_cache: u64, cold_reclaimable: u64, monitored: bool| {
-            seismic::HostSample {
+            seismic::HostSample { used: None,
                 at,
                 page_bytes: 4096,
                 total: TOTAL,
@@ -2490,7 +2490,7 @@ mod rise_gate_tests {
                          free: i64,
                          evicted_anon: u64,
                          wire_count: u64,
-                         pressure: seismic::PressureLevel| seismic::HostSample {
+                         pressure: seismic::PressureLevel| seismic::HostSample { used: None,
             at,
             page_bytes: 16_384,
             total: TOTAL,

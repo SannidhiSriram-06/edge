@@ -114,7 +114,12 @@ export const projectInferenceHardware = (
       // exactly when its memory is the host's.
       kind: active.physical.kind === "integrated_gpu" ? "UnifiedMemory" as const : "System" as const,
       totalBytes: host.store.allocation_capacity_bytes,
-      availableBytes: Option.some(host.current_free_bytes),
+      // What the OS's own monitor counts as in use, where it reports one (macOS); the engine's
+      // load headroom is not memory in use, so it is shown only where no such figure exists.
+      availableBytes: Option.some(Option.match(Option.flatMap(host.used_bytes, Option.fromNullable), {
+        onNone: () => host.current_free_bytes,
+        onSome: (used) => Math.max(0, host.store.allocation_capacity_bytes - used),
+      })),
     },
     ...hardware.device_memory.map(memory => ({
       memoryDomainId: LocalInferenceMemoryDomainIdSchema.make(memory.store.id),

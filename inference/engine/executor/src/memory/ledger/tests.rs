@@ -93,7 +93,7 @@ fn device(total: u64, available: u64) -> Reading {
 /// machine as it is read.
 pub(crate) fn host_sample(total: u64, available: u64) -> seismic::HostSample {
     let at = Instant::now();
-    seismic::HostSample {
+    seismic::HostSample { used: None,
         at,
         page_bytes: 4096,
         total,
@@ -1954,7 +1954,7 @@ fn planning_room_capacity_is_structural_not_momentary_free() {
 #[test]
 fn linux_unified_host_prices_cuda_and_vulkan_grants_without_wired_figures() {
     let at = Instant::now();
-    let linux_gb10 = seismic::HostSample {
+    let linux_gb10 = seismic::HostSample { used: None,
         at,
         page_bytes: 4_096,
         total: seismic::fixtures::GB10_HOST,
@@ -5361,7 +5361,7 @@ fn wired_metal_prefix_and_bank_caches_exclude_cold_reclaimable() {
     let mut clock = Clock::new();
     let at = clock.next();
     let reclaim_band = 256 * MIB;
-    let sample = seismic::HostSample {
+    let sample = seismic::HostSample { used: None,
         at,
         page_bytes: 16_384,
         total: 64 * GB,

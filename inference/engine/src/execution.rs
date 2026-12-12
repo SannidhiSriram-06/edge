@@ -5984,7 +5984,7 @@ mod tests {
             release: std::time::Duration::ZERO,
             growth: std::time::Duration::ZERO,
         };
-        let make_sample = |free_beyond_target: i64| seismic::HostSample {
+        let make_sample = |free_beyond_target: i64| seismic::HostSample { used: None,
             at: now,
             page_bytes: 16_384,
             total,
@@ -7264,7 +7264,7 @@ mod tests {
     fn domain_refused_maps_device_capacity_error_to_insufficient_memory() {
         let scope = magnitude_executor::memory::ledger::Ledgers::new();
         let now = std::time::Instant::now();
-        let host = seismic::HostSample {
+        let host = seismic::HostSample { used: None,
             at: now,
             page_bytes: 4_096,
             total: 32 << 30,

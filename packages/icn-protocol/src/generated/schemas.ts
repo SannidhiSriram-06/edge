@@ -1473,6 +1473,10 @@ export type HardwareGrantEncoded = S.Schema.Encoded<typeof HardwareGrant>
 export const HardwareHostRam = S.Struct({
   current_free_bytes: S.Number.pipe(S.int(), S.greaterThanOrEqualTo(0)),
   store: S.suspend((): S.Schema<HardwareStore, HardwareStoreEncoded> => HardwareStore),
+  used_bytes: S.optionalWith(S.Union(S.Number.pipe(S.int(), S.greaterThanOrEqualTo(0)), S.Null), {
+    exact: true,
+    as: "Option",
+  }),
 })
 export type HardwareHostRam = S.Schema.Type<typeof HardwareHostRam>
 export type HardwareHostRamEncoded = S.Schema.Encoded<typeof HardwareHostRam>

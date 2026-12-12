@@ -23,6 +23,8 @@ struct Mac {
     profiler_json: Option<Vec<u8>>,
     vm_wire_count: u32,
     iogpu_in_use: Option<u64>,
+    /// `internal_page_count`, `purgeable_count`, `compressor_page_count`.
+    vm_apps: [u32; 3],
 }
 
 impl Mac {
@@ -34,6 +36,7 @@ impl Mac {
             profiler_json: None,
             vm_wire_count: 0,
             iogpu_in_use: None,
+            vm_apps: [0; 3],
         }
         .count("hw.memsize", 64 * GB)
     }
@@ -67,6 +70,9 @@ impl Sys for Mac {
     fn vm_statistics(&self) -> libc::vm_statistics64 {
         libc::vm_statistics64 {
             wire_count: self.vm_wire_count,
+            internal_page_count: self.vm_apps[0],
+            purgeable_count: self.vm_apps[1],
+            compressor_page_count: self.vm_apps[2],
             ..unsafe { std::mem::zeroed() }
         }
     }
@@ -895,4 +901,19 @@ fn live_compressor_and_paired_iogpu_eliminate_1s_host_statistics_skew() {
         "paired snapshot non_gpu_wired stays 16 GiB with zero 1 s skew when IOGPU grows"
     );
     reset_sample_history();
+}
+
+/// The sample's `used` is Activity Monitor's "Memory Used": app memory
+/// (anonymous pages less purgeable ones) plus wired plus compressed pages,
+/// whatever the engine's claimable headroom is.
+#[test]
+fn used_is_activity_monitors_memory_used() {
+    let _guard = SAMPLE_HISTORY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    reset_sample_history();
+    let mut mac = Mac::new().counts(&[("vm.page_free_count", 13_832), ("vm.vm_page_free_target", 4_000)]);
+    mac.vm_apps = [404_822, 18_358, 151_593];
+    mac.vm_wire_count = 156_194;
+    assert_eq!(sample(&mac).used, Some((404_822 - 18_358 + 156_194 + 151_593) * (16 << 10)));
 }

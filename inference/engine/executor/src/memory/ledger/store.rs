@@ -1629,7 +1629,7 @@ mod tests {
 
     fn windows_host_sample(total: u64, free: u64) -> seismic::HostSample {
         let at = Instant::now();
-        seismic::HostSample {
+        seismic::HostSample { used: None,
             at,
             page_bytes: 4_096,
             total,

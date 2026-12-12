@@ -95,7 +95,7 @@ mod m5_estimate_derivation_tests {
         const GIB: u64 = 1 << 30;
         let scope = Ledgers::new();
         let now = Instant::now();
-        let host = seismic::HostSample {
+        let host = seismic::HostSample { used: None,
             at: now,
             page_bytes: 4096,
             total: 64 * GIB,

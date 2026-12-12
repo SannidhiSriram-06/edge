@@ -226,6 +226,7 @@ impl Os {
                 clean_cache: self.cache + growing,
                 cold_reclaimable: self.cold / 2,
             },
+            used: None,
             reclaim_band: 64 * MB,
             counted: seismic::Counted { at: snapshot.at, lag: Duration::ZERO },
             cold: seismic::ColdPages {

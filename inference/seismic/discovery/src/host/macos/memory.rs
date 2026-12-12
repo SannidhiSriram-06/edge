@@ -621,6 +621,17 @@ pub(crate) fn sample(sys: &impl Sys) -> HostSample {
             clean_cache,
             cold_reclaimable,
         },
+        // Activity Monitor's "Memory Used": app memory (anonymous pages less
+        // purgeable ones) + wired + compressed.
+        used: Some(
+            pages(
+                u64::from(statistics.internal_page_count)
+                    .saturating_sub(u64::from(statistics.purgeable_count))
+                    .saturating_add(u64::from(statistics.wire_count))
+                    .saturating_add(u64::from(statistics.compressor_page_count)),
+            )
+            .min(total),
+        ),
         reclaim_band,
         counted,
         cold: ColdPages {

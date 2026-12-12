@@ -1334,7 +1334,7 @@ mod elastic_bank_budget_tests {
         assert!(cuda.is_wddm());
         let path_id = cuda.paths(Contract::DeviceOnly)[0];
         let now = std::time::Instant::now();
-        let host = seismic::HostSample {
+        let host = seismic::HostSample { used: None,
             at: now,
             page_bytes: 4096,
             total: 64 * GIB,
@@ -1439,7 +1439,7 @@ mod elastic_bank_budget_tests {
         const MIB: u64 = 1 << 20;
         const GIB: u64 = 1 << 30;
         let now = Instant::now();
-        let make_host = |total: u64, free: u64, cold: u64, reclaim_band: u64| seismic::HostSample {
+        let make_host = |total: u64, free: u64, cold: u64, reclaim_band: u64| seismic::HostSample { used: None,
             at: now,
             page_bytes: 4096,
             total,
