@@ -34,6 +34,8 @@ export function ServingDeck() {
   const inMemory = Result.isSuccess(hardware)
     ? participatingMemoryDomains(deriveHardwareMemoryView(hardware.value, allocation)).map(memoryDomainBarLayout).reduce((sum, layout) => sum + (layout.modelBytes ?? 0), 0)
     : 0
+  // The amount and its own unit, so a model under 1 GB reads "755 MB in memory", never "755 MB" over "GB in memory".
+  const [inMemoryAmount, inMemoryUnit] = formatMemoryCapacity(inMemory).split(" ") as [string, string]
   const state = serving ? "Serving" : loading ? (percent ? `Loading ${percent}` : "Loading") : "Stopping"
   return <section aria-label="In memory" className="serving-deck mt-6 border border-slate-950 bg-white dark:border-slate-450 dark:bg-slate-850">
     <div className="flex items-start justify-between gap-6 px-4 pt-4">
@@ -44,8 +46,8 @@ export function ServingDeck() {
         <h2 className="mt-2 truncate font-heading text-[22px] font-semibold leading-7 tracking-[-0.015em]">{formatLocalModelDisplayName(active.model)}</h2>
       </div>
       {inMemory > 0 && <div className="shrink-0 text-right">
-        <div className="font-display text-[44px] font-semibold leading-[44px] tabular-nums tracking-[-0.02em]">{formatMemoryCapacity(inMemory).replace(/\s*GB$/, "")}</div>
-        <div className="font-mono text-[11px] uppercase tracking-[0.1em] text-slate-500 dark:text-slate-400">GB in memory</div>
+        <div className="font-display text-[44px] font-semibold leading-[44px] tabular-nums tracking-[-0.02em]">{inMemoryAmount}</div>
+        <div className="font-mono text-[11px] uppercase tracking-[0.1em] text-slate-500 dark:text-slate-400">{inMemoryUnit} in memory</div>
       </div>}
     </div>
     <MemoryFigures allocation={Result.isSuccess(models) ? allocation : null} hardware={Result.value(hardware)} pendingLabel="Available once loaded" />
