@@ -227,3 +227,5 @@ pre {
   .grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+.changes h3 .chip { margin-left: 8px; padding: 4px 8px; font-size: 11px; vertical-align: middle; }

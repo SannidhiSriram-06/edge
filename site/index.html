@@ -56,7 +56,7 @@
           <a class="btn primary" href="#download">Download for Mac</a>
           <a class="btn" href="https://github.com/SannidhiSriram-06/edge">View on GitHub</a>
         </div>
-        <p class="meta">Apple silicon (M1 or later) &middot; Intel, Windows and Linux coming later</p>
+        <p class="meta">Apple silicon Macs (M1 or later) &middot; Mac only for now: Intel, Windows and Linux builds are not available yet</p>
       </div>
 
       <figure class="shot">
@@ -70,11 +70,11 @@
       <ul class="grid">
         <li>
           <h3>Runs on your machine</h3>
-          <p>Models run on your Mac's GPU through Metal. Nothing leaves your computer unless you connect something to it.</p>
+          <p>Models run on your Mac's GPU through Metal. Your chats and models stay on your computer. Edge goes online to search for and download models from Hugging Face.</p>
         </li>
         <li>
           <h3>Chat that shows its work</h3>
-          <p>Replies stream in, the model's thinking folds away until you want it, and every reply can be copied or retried.</p>
+          <p>Replies stream in, the model's thinking folds away until you want it, and every reply can be copied or retried. Stop a reply mid-way if it runs on.</p>
         </li>
         <li>
           <h3>Thinking levels</h3>
@@ -90,7 +90,7 @@
         </li>
         <li>
           <h3>Models you already have</h3>
-          <p>Edge reads the same <code>~/.magnitude</code> folder as Magnitude, so models you downloaded there show up straight away.</p>
+          <p>Edge uses the same <code>~/.magnitude</code> folder as Magnitude, and also looks in your Hugging Face cache and the LM Studio, llama.cpp and Ollama folders. Add any other folder in Settings. It lists the GGUF models its engine can run.</p>
         </li>
         <li>
           <h3>Find more models</h3>
@@ -102,7 +102,7 @@
         </li>
         <li>
           <h3>Use it from other apps</h3>
-          <p>Connections gives you a local endpoint that other apps on your computer can point at.</p>
+          <p>Connections gives you a local OpenAI-compatible endpoint (Anthropic-compatible too) that other apps on your computer can point at, with one-click setup for Hermes and Claude Code.</p>
         </li>
         <li>
           <h3>Light and dark</h3>
@@ -110,7 +110,23 @@
         </li>
         <li>
           <h3>Reveal in Finder</h3>
-          <p>One button on every downloaded model opens its folder.</p>
+          <p>Every downloaded model's menu has Reveal in Finder, which opens its folder.</p>
+        </li>
+        <li>
+          <h3>Settings per model</h3>
+          <p>Each model keeps its own system prompt, temperature, maximum output tokens and default thinking level.</p>
+        </li>
+        <li>
+          <h3>Usage at a glance</h3>
+          <p>Settings shows token activity, input, cached and output tokens, requests, generation speed and time to first token, for today or all time, by model.</p>
+        </li>
+        <li>
+          <h3>Chats that are kept</h3>
+          <p>Chats are named for you, saved between launches, and can be renamed or deleted from the sidebar.</p>
+        </li>
+        <li>
+          <h3>Other devices, if you want</h3>
+          <p>Network access is off until you turn it on in Settings, then other devices on your network can use Edge too. You can also have Edge start at login.</p>
         </li>
         <li>
           <h3>One app, nothing else to install</h3>
@@ -167,6 +183,10 @@
           <h3>Small touches</h3>
           <p>Suggested prompts on an empty chat, a compact empty state and sentence-case controls.</p>
         </li>
+        <li>
+          <h3>A redesigned Explore <span class="chip">Next release</span></h3>
+          <p>On the main branch but not in the 0.1.2 download yet: search Hugging Face for any model, quant or finetune, or paste a link. Edge Picks for your machine, Popular, Uncensored and Finetunes lists with an estimated speed for each, and a Supported families filter.</p>
+        </li>
       </ul>
     </section>
 
@@ -192,14 +212,14 @@
             <h3>Windows</h3>
             <p>64-bit Intel and AMD</p>
           </div>
-          <span class="chip">Coming later</span>
+          <span class="chip">Not available yet</span>
         </li>
         <li>
           <div>
             <h3>Linux</h3>
             <p>64-bit</p>
           </div>
-          <span class="chip">Coming later</span>
+          <span class="chip">Not available yet</span>
         </li>
       </ul>
       <p class="hint">Not sure which chip your Mac has? Open the Apple menu, choose About This Mac, and look for Chip (an Apple M-series chip) or Processor (Intel).</p>
@@ -208,7 +228,7 @@
         <h3>First launch on a Mac</h3>
         <p>Edge is signed ad hoc and is not notarized, so macOS warns the first time. Right-click Edge in Applications, choose Open, then Open again. Or remove the quarantine flag once:</p>
         <pre><code>xattr -dr com.apple.quarantine /Applications/Edge.app</code></pre>
-        <p>The first time you load a model, Edge measures your machine and tunes its kernels. That takes a few minutes and uses extra memory while it runs. Later loads skip it.</p>
+        <p>The first time you load a model, Edge measures your machine and tunes its kernels. That can take a few minutes and uses extra memory while it runs. Later loads skip it.</p>
       </div>
     </section>
   </main>
@@ -253,8 +273,8 @@
         if (intel) {
           link.removeAttribute("href");
           link.setAttribute("aria-disabled", "true");
-          link.textContent = "Coming later";
-          note.textContent = "Intel Macs: coming later";
+          link.textContent = "Not available yet";
+          note.textContent = "Intel Macs: not available yet";
         } else {
           link.setAttribute("href", release);
           link.removeAttribute("aria-disabled");
