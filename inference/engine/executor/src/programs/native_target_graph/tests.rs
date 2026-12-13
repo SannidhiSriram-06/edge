@@ -1476,6 +1476,108 @@ mod sinkhorn_graph_tests {
             }
         }
     }
+    /// A looped decoder's pass-ending block applies the exit norm to its output
+    /// (`BlockTransition::ExitNormResidual` on the next block): on every
+    /// backend its graphs check and hold the row norm's two constants (a zero
+    /// residual and the identity rows) beyond the same block without the
+    /// transition, whose next block reads it unchanged, and the whole family
+    /// certifies.
+    #[test]
+    fn a_pass_ending_block_applies_the_exit_norm_on_every_backend() {
+        use magnitude_family_contracts::BlockTransition;
+        let mut looped = crate::planning::fixtures::fixture_definition();
+        let mut second = looped.decoder.blocks[0].clone();
+        let mut plain = looped.clone();
+        plain.decoder.blocks.push(second.clone());
+        second.transition = Some(BlockTransition::ExitNormResidual);
+        looped.decoder.blocks.push(second);
+        looped.validate().unwrap();
+        let codec = KvCodec::Dense;
+        let selection = ComponentSelection { head: false, vision: false };
+        let limits = crate::planning::fixtures::LIMITS;
+        for backend in BackendName::ALL {
+            let constants = |definition: &ModelDefinition, index: usize, rows: u64| {
+                let manifest = fixture_manifest(definition);
+                let layout = resident_layout(ExecutionPath::Native, backend);
+                let load = ModelLoadPlan::derive(&manifest, definition, selection, layout, PlannedMethod::Plain, limits).unwrap();
+                let capacity = ResourceCapacity {
+                    domain_bytes: 1 << 30,
+                    tensor_operations: crate::TensorOperations::Absent,
+                    allocations: seismic::NativeAllocations::EXACT,
+                };
+                let state = ResourcePlanner::state_plan(definition, &load, PlannedMethod::Plain, codec, limits, capacity).unwrap();
+                let plan = load.program_plan(definition, codec).unwrap();
+                let served = served_forms(backend, &load, &definition.decoder, &state, plan.target(), limits);
+                let inputs = BlockGraphInputs::of_class(
+                    &load,
+                    &definition.decoder,
+                    &state,
+                    index,
+                    ((rows, 1, 1, 0, 0), Stage::Run(RunStage::Whole)),
+                    rows,
+                    BlockCarries::default(),
+                    served[index],
+                );
+                let (graph, constants, _) =
+                    checked_block_graph_draft(NativeGraphMetadata::new(backend), plan.target().blocks()[index], None, inputs)
+                        .unwrap_or_else(|error| panic!("{backend:?} block {index} {rows} rows: {error}"));
+                drop(graph);
+                (plan.target().blocks()[index].pass_norm().is_some(), constants.len())
+            };
+            for rows in [1, 512] {
+                let (plain_norm, plain_constants) = constants(&plain, 0, rows);
+                let (looped_norm, looped_constants) = constants(&looped, 0, rows);
+                assert!(!plain_norm && looped_norm, "{backend:?} {rows} rows: only the block before the transition ends a pass");
+                assert_eq!(
+                    looped_constants,
+                    plain_constants + 2,
+                    "{backend:?} {rows} rows: the pass norm's zero residual and identity rows"
+                );
+                let (last_norm, last_constants) = constants(&looped, 1, rows);
+                let (_, plain_last_constants) = constants(&plain, 1, rows);
+                assert!(!last_norm && last_constants == plain_last_constants, "{backend:?} {rows} rows: the block after reads the stream as it is");
+            }
+            let manifest = fixture_manifest(&looped);
+            let layout = resident_layout(ExecutionPath::Native, backend);
+            let load = ModelLoadPlan::derive(&manifest, &looped, selection, layout, PlannedMethod::Plain, limits).unwrap();
+            let capacity = ResourceCapacity {
+                domain_bytes: 1 << 30,
+                tensor_operations: crate::TensorOperations::Absent,
+                allocations: seismic::NativeAllocations::EXACT,
+            };
+            let state = ResourcePlanner::state_plan(&looped, &load, PlannedMethod::Plain, codec, limits, capacity).unwrap();
+            let plan = load.program_plan(&looped, codec).unwrap();
+            let certified = crate::programs::native_target_graph::checked_target_family_storage(
+                backend,
+                &load,
+                &looped.decoder,
+                &state,
+                plan.target(),
+                limits,
+            );
+            drop(certified.unwrap_or_else(|error| panic!("{backend:?}: {error}")));
+            // The block that ends a pass holds the norm in its graph, so it
+            // must not share plans with the block that does not: of the two
+            // otherwise equal blocks, the one sealed first would stand in
+            // for both and the norm land on the wrong one.
+            let shapes = |definition: &ModelDefinition| {
+                let manifest = fixture_manifest(definition);
+                let load = ModelLoadPlan::derive(&manifest, definition, selection, layout, PlannedMethod::Plain, limits).unwrap();
+                let capacity = ResourceCapacity {
+                    domain_bytes: 1 << 30,
+                    tensor_operations: crate::TensorOperations::Absent,
+                    allocations: seismic::NativeAllocations::EXACT,
+                };
+                let state = ResourcePlanner::state_plan(definition, &load, PlannedMethod::Plain, codec, limits, capacity).unwrap();
+                let plan = load.program_plan(definition, codec).unwrap();
+                FamilyOutline::of(backend, &load, &definition.decoder, &state, plan.target(), limits).unwrap().shapes
+            };
+            let (plain_shapes, looped_shapes) = (shapes(&plain), shapes(&looped));
+            assert_eq!(plain_shapes[0], plain_shapes[1], "{backend:?}: two plain blocks of one shape share plans");
+            assert_ne!(looped_shapes[0], looped_shapes[1], "{backend:?}: a pass-ending block shares no plan with a block that is not");
+        }
+    }
+
     /// GLM-5.3-Flash's slice B blocks check on the CPU and Metal at decode,
     /// verify and chunked prompt rows, each sublayer reading its Sinkhorn
     /// site's input row and joining the streams through it: slice A's (KDA,

@@ -1056,13 +1056,23 @@ impl<'a> Preparation<'a> {
         )? {
             self.target.embedding.insert(b, kernel);
         }
-        if let Some(nw) = target.entry_norm() {
+        // The weighted row norm the entry applies to the embedded rows, and the
+        // exit norm each pass-ending block applies to its output: one kernel
+        // per norm element.
+        let norms = target
+            .entry_norm()
+            .into_iter()
+            .chain(target.blocks().iter().filter_map(|block| block.pass_norm()));
+        for nw in norms {
+            if self.target.row_norm.contains_key(&nw) {
+                continue;
+            }
             if let Some(kernel) = spec.fixed(
-                &format!("entry_norm {nw:?}"),
+                &format!("row_norm {nw:?}"),
                 &[],
                 post_norm_residual::native_entry_with(post_norm_residual::Elements { NW: nw }),
             )? {
-                self.target.entry_norm.insert(nw, kernel);
+                self.target.row_norm.insert(nw, kernel);
             }
         }
         // The decoder blocks of a draft head reading target history are

@@ -12,6 +12,7 @@ use tokenizers::{
     normalizers::{replace::Replace, unicode::NFC, NormalizerWrapper},
     pre_tokenizers::{
         byte_level::ByteLevel,
+        metaspace::{Metaspace, PrependScheme},
         sequence::Sequence,
         split::{Split as SplitStage, SplitPattern},
         PreTokenizerWrapper,
@@ -152,6 +153,11 @@ pub enum Normalization {
     Nfc,
     /// Every space becomes U+2581, the SentencePiece word marker.
     Metaspace,
+    /// Hugging Face's Metaspace pre-tokenizer in its `first` scheme: every
+    /// space becomes U+2581, and U+2581 begins the text unless it already
+    /// does, when the text begins with ordinary text rather than a special
+    /// token. Decoding drops the one leading space this spells.
+    MetaspaceFirst,
 }
 
 /// How a split pattern's matches become pieces.
@@ -212,6 +218,9 @@ pub struct ByteBpeTokenizer {
     implicit_bos: Option<TokenId>,
     stop_tokens: BTreeSet<TokenId>,
     suppressed_tokens: BTreeSet<TokenId>,
+    /// Whether a decoded text loses the one leading space that
+    /// `Normalization::MetaspaceFirst` spells at its start.
+    strips_leading_space: bool,
     identity: String,
     artifact_identity: String,
 }
@@ -252,6 +261,7 @@ impl ByteBpeTokenizer {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
+        let strips_leading_space = config.normalization == Normalization::MetaspaceFirst;
         let normalizer: Option<NormalizerWrapper> = match config.normalization {
             Normalization::None => None,
             Normalization::Nfc => Some(NFC.into()),
@@ -260,8 +270,13 @@ impl ByteBpeTokenizer {
                     .map_err(|e| TokenizerError::Invalid(e.to_string()))?
                     .into(),
             ),
+            // Spelled by its pre-tokenizer stage below.
+            Normalization::MetaspaceFirst => None,
         };
         let mut stages = config.split_stages()?;
+        if config.normalization == Normalization::MetaspaceFirst {
+            stages.push(Metaspace::new('\u{2581}', PrependScheme::First, false).into());
+        }
         if config.encoding == PieceEncoding::ByteLevel {
             stages.push(ByteLevel::new(false, false, false).into());
         }
@@ -319,6 +334,7 @@ impl ByteBpeTokenizer {
             implicit_bos: config.implicit_bos,
             stop_tokens: config.stop_tokens,
             suppressed_tokens: config.suppressed_tokens,
+            strips_leading_space,
             identity,
             artifact_identity: config.artifact_identity,
         })
@@ -635,6 +651,7 @@ impl ByteBpeTokenizer {
             skip_control,
             pending: Vec::new(),
             finished: false,
+            strip_leading_space: self.strips_leading_space,
         }
     }
 }
@@ -669,8 +686,21 @@ pub struct TokenDecoder<'a> {
     skip_control: bool,
     pending: Vec<u8>,
     finished: bool,
+    /// The decoded text's one leading space is still to be dropped.
+    strip_leading_space: bool,
 }
 impl TokenDecoder<'_> {
+    /// `text` without the decode's one leading space, once, from its first
+    /// text.
+    fn stripped(&mut self, mut text: String) -> String {
+        if self.strip_leading_space && !text.is_empty() {
+            self.strip_leading_space = false;
+            if text.starts_with(' ') {
+                text.remove(0);
+            }
+        }
+        text
+    }
     pub fn push(&mut self, token: TokenId) -> Result<String, String> {
         if self.finished {
             return Err("token decoder is finished".into());
@@ -699,14 +729,15 @@ impl TokenDecoder<'_> {
             }
         }
         self.pending.drain(..offset);
-        Ok(output)
+        Ok(self.stripped(output))
     }
     pub fn finish(&mut self) -> Result<String, String> {
         if self.finished {
             return Err("token decoder is finished".into());
         }
         self.finished = true;
-        Ok(String::from_utf8_lossy(&std::mem::take(&mut self.pending)).into_owned())
+        let rest = String::from_utf8_lossy(&std::mem::take(&mut self.pending)).into_owned();
+        Ok(self.stripped(rest))
     }
 }
 

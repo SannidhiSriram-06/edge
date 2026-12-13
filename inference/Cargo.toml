@@ -28,6 +28,7 @@ members = [
   "engine/families/muse_glimmer",
   "engine/families/gemma4",
   "engine/families/llama",
+  "engine/families/nanbeige",
   "engine/families/lfm2",
   "engine/families/nemotron_h",
   "engine/families/dflash",

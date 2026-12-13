@@ -82,6 +82,11 @@ PUBLISHED = {
         "Muse-Glimmer-30B-UD-Q4_K_XL.gguf", "meta-models/Muse-Glimmer-30B",
         "a4e59da52a7bc87ae7251dd5545c0dd437c44b68",
     ),
+    "nanbeige4.3-3b": (
+        "Nanbeige/Nanbeige4.3-3B-GGUF", "fe50591c889c2beeb957f0bc39a9bec23783846f",
+        "Nanbeige4.3-3B-Q4_K_M.gguf", "Nanbeige/Nanbeige4.3-3B",
+        "2840e39d4ab71e0b7fc34c9ee2b3acfcae134a12",
+    ),
     "nemotron-3.5-lightning": (
         "ggml-org/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF",
         "88d7ce0b0fa385c5108866ce5d33690927531a37",

@@ -380,6 +380,10 @@ pub(super) struct BlockGraphShape {
     /// Whether the block exports its output residual to a head
     /// (`FamilyOutline::exports_residual`).
     residual: bool,
+    /// Whether the block ends a pass of a looped decoder, applying the exit
+    /// norm to its output (`TargetBlockProgramSlot::pass_norm`): its graph
+    /// holds that norm, so it shares plans only with blocks that do too.
+    ends_pass: bool,
     /// Whether the block's routed layer is the load's first streamed one,
     /// which sets a bank-served launch's step.
     sets_step: bool,
@@ -446,6 +450,7 @@ impl BlockGraphShape {
         self.mixes_exit.hash(&mut h);
         (self.tapped.entry, self.tapped.middle, self.tapped.output).hash(&mut h);
         self.residual.hash(&mut h);
+        self.ends_pass.hash(&mut h);
         self.sets_step.hash(&mut h);
         (self.carries.carry_in.is_some(), self.carries.carry_out.is_some()).hash(&mut h);
         self.banked.is_some().hash(&mut h);
@@ -1186,6 +1191,10 @@ pub(super) fn block_graph_shapes(
                 && matches!(geometry.exit.norm, ExitNorm::HyperConnectionHead(_)),
             tapped: tapped[index].positions(),
             residual: residual == Some(index),
+            ends_pass: geometry
+                .blocks
+                .get(index + 1)
+                .is_some_and(|next| next.transition == Some(magnitude_family_contracts::BlockTransition::ExitNormResidual)),
             sets_step: bank.zip(bank_layer).is_some_and(|(bank, layer)| bank.sets_step(layer)),
             banked: banked_layer_for(bank, bank_layer)?,
             served: served[index],

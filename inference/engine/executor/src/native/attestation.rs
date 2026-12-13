@@ -83,6 +83,10 @@ pub(crate) struct AttestedTargetBlock {
     pub streams: Option<StreamsKernels>,
     /// The n-gram input's entries, when the block has one.
     pub ngram: Option<NGramKernels>,
+    /// The row norm the block ends by applying to its output
+    /// (`TargetBlockProgramSlot::pass_norm`), when the next block starts
+    /// from the normalized stream.
+    pub pass_norm: Option<NativeKernel<post_norm_residual::Entry>>,
     /// The bank entries of a routed feed-forward whose experts stream.
     pub bank: Option<super::ExpertBankKernels>,
     /// Why its bank's entries' CPU site was refused at qualification, where
@@ -1252,6 +1256,10 @@ impl AttestedPrograms {
                     per_layer,
                     streams,
                     ngram,
+                    pass_norm: block
+                        .pass_norm()
+                        .map(|nw| slot(&prepared.target.row_norm, nw, "post_norm_residual"))
+                        .transpose()?,
                     bank,
                     site_refused: None,
                 });
@@ -1261,7 +1269,7 @@ impl AttestedPrograms {
         let blocks = attest_blocks(target_plan.blocks(), WeightScope::TargetSublayer)?;
         let entry_norm = target_plan
             .entry_norm()
-            .map(|nw| slot(&prepared.target.entry_norm, nw, "post_norm_residual"))
+            .map(|nw| slot(&prepared.target.row_norm, nw, "post_norm_residual"))
             .transpose()?;
         let target = AttestedTarget {
             residual_features: prepared.target.residual_features.clone(),

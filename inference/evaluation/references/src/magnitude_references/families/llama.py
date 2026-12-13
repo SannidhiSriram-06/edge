@@ -59,18 +59,23 @@ class LlamaReference(Reference):
         for layer in range(self.block_count):
             if layer in taps:
                 tapped.append(x)
-            p = f"blk.{layer}."
-            h = rms_norm(x, w(p + "attn_norm.weight"), self.eps)
-            q = rotary.apply(heads(linear(h, self.q_weight(layer)), self.head_count))
-            k = rotary.apply(heads(linear(h, self.k_weight(layer)), self.kv_head_count))
-            v = heads(linear(h, w(p + "attn_v.weight")), self.kv_head_count)
-            x = x + linear(attention(q, k, v, visible, self.head_dim ** -0.5), w(p + "attn_output.weight"))
-            h = rms_norm(x, w(p + "ffn_norm.weight"), self.eps)
-            gated = silu(linear(h, w(p + "ffn_gate.weight"))) * linear(h, w(p + "ffn_up.weight"))
-            x = x + linear(gated, w(p + "ffn_down.weight"))
+            x = self.block(x, layer, rotary, visible)
         if self.block_count in taps:
             tapped.append(x)
         return rms_norm(x, w("output_norm.weight"), self.eps), tapped
+
+    def block(self, x: torch.Tensor, layer: int, rotary: Rotary, visible: torch.Tensor) -> torch.Tensor:
+        """One decoder block (attention, then the gated feed-forward) over the residual `x`."""
+        w = self.weights
+        p = f"blk.{layer}."
+        h = rms_norm(x, w(p + "attn_norm.weight"), self.eps)
+        q = rotary.apply(heads(linear(h, self.q_weight(layer)), self.head_count))
+        k = rotary.apply(heads(linear(h, self.k_weight(layer)), self.kv_head_count))
+        v = heads(linear(h, w(p + "attn_v.weight")), self.kv_head_count)
+        x = x + linear(attention(q, k, v, visible, self.head_dim ** -0.5), w(p + "attn_output.weight"))
+        h = rms_norm(x, w(p + "ffn_norm.weight"), self.eps)
+        gated = silu(linear(h, w(p + "ffn_gate.weight"))) * linear(h, w(p + "ffn_up.weight"))
+        return x + linear(gated, w(p + "ffn_down.weight"))
 
     # transformers cross-check -----------------------------------------------------------------
 

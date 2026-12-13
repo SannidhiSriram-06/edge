@@ -6,6 +6,7 @@
 
 use crate::native::{GatedPostNormKernels, PostNormKernels, RangedKernels, SublayerOutput};
 use crate::programs::graph::facts::Numbers;
+use crate::programs::native_constants::GraphConstant;
 use crate::programs::graph::{GraphError, draft::GraphDraft};
 use crate::programs::native_target_graph::{PackedWeight, WeightOperands};
 use crate::SublayerTail;
@@ -189,6 +190,42 @@ pub(crate) fn post_norm_tail<'a, G: GraphDraft + 'a, D: Into<Dim>>(
             },
         )?
         .value)
+}
+
+/// The F32 `[rows, hidden]` rows `x` normalized and weighted, `RMS(x) · norm`,
+/// through `post_norm_residual` over a zero residual at the identity rows;
+/// the constants it needs join `constants`. `class` is the class dimension
+/// the rows follow.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn norm_rows<'a, G: GraphDraft + 'a>(
+    graph: &mut G,
+    entry: G::Binding<'a, post_norm_residual::Entry>,
+    x: &WorkflowTensor,
+    norm: &WorkflowTensor,
+    rows: Dim,
+    hidden: &Dim,
+    epsilon: Argument<f32>,
+    class: Option<&'static str>,
+    constants: &mut Vec<GraphConstant>,
+) -> Result<WorkflowTensor, GraphError> {
+    let zeros = GraphConstant::row_zeros(graph, Element::f32(), rows.clone(), hidden.clone(), class)?;
+    let identity = GraphConstant::row_identity(graph, rows.clone(), class)?;
+    let (zero_view, identity_view) = (zeros.port().tensor().clone(), identity.port().tensor().clone());
+    constants.push(zeros);
+    constants.push(identity);
+    post_norm_tail(
+        graph,
+        entry,
+        &zero_view,
+        x,
+        norm,
+        &identity_view,
+        rows.clone(),
+        rows,
+        hidden.clone(),
+        epsilon,
+        1.0f32.into(),
+    )
 }
 
 /// Apply `gated_post_norm_residual` to an already-computed F32 `[out, outputs]`
