@@ -3,7 +3,7 @@ use super::classes::BlockClass;
 use super::{
     classes::{ServedForm, StagedClass, block_routed},
     heap::owned_vectors_heap,
-    weights::{BankPort, BlockWeights, GraphTimeline, PlannedWeights, WeightPart, WeightPort, activation, weight_port},
+    weights::{BankPort, BlockWeights, GraphTimeline, PlannedWeights, WeightPart, WeightPort, activation, weight, weight_port},
 };
 use crate::{
     MixerProgramSlot, ModelLoadPlan, StateResourcePlan, TargetBlockProgramSlot,
@@ -15,6 +15,7 @@ use crate::{
             SublayersTopology,
         },
         ngram::graph::{CheckedNGramEntries, NGramEntries, NGramStepPorts},
+        output::norm_rows,
         paired_block,
         per_layer::graph::{CheckedPerLayerEntries, PerLayerEntries},
         routed::{
@@ -38,6 +39,7 @@ use crate::{
     },
 };
 use magnitude_family_contracts::{Decoder, ExitNorm, SublayerIndex, WeightKind, WeightRole, WeightScope};
+use magnitude_kernels::post_norm_residual;
 #[cfg(test)]
 use seismic::{NativeGraphMetadata, NativeGraphStorageBytes};
 use seismic::{
@@ -382,6 +384,7 @@ impl SealedBlockGraph {
             per_layer: handle.per_layer.as_ref().map(Into::into),
             ngram: handle.ngram.as_ref().map(Into::into),
             streams: handle.streams.as_ref().map(Into::into),
+            pass_norm: handle.pass_norm.as_ref(),
         };
         let parts = block_graph(
             &mut graph,
@@ -557,6 +560,10 @@ pub(super) struct BlockShape<R = Argument<f64>, T = Table, F = ()> {
     activation: Element,
     split: Option<SplitForm>,
     exit: Option<ExitTopology<R>>,
+    /// The epsilon of the exit norm the block ends by applying to its output,
+    /// when the next block starts from the normalized stream
+    /// (`TargetBlockProgramSlot::pass_norm`).
+    pass_norm: Option<R>,
     sublayers: SublayersTopology<R, T>,
     /// The operand carries it declares: the block's
     /// (`BlockGraphInputs::carries`) in a whole run of one row, the decode
@@ -576,6 +583,7 @@ impl<R, T, F> BlockShape<R, T, F> {
             activation: self.activation,
             split: self.split,
             exit: self.exit,
+            pass_norm: self.pass_norm,
             sublayers: self.sublayers.tables(f),
             carries: self.carries,
         }
@@ -594,6 +602,7 @@ impl<R, T> BlockShape<R, T> {
             activation: self.activation,
             split: self.split,
             exit: self.exit,
+            pass_norm: self.pass_norm,
             sublayers: self.sublayers,
             carries: self.carries.formed(forms)?,
         })
@@ -614,6 +623,7 @@ impl<R, T, F> Numbers<R> for BlockShape<R, T, F> {
                 ExitTopology::LowRank { epsilon } => ExitTopology::LowRank { epsilon: f(epsilon) },
                 ExitTopology::Collapse(exit) => ExitTopology::Collapse(exit),
             }),
+            pass_norm: self.pass_norm.map(&mut *f),
             sublayers: self.sublayers.map(f),
             carries: self.carries,
         }
@@ -727,6 +737,11 @@ impl<'a> BlockGraphInputs<'a> {
             (Some(_), ExitNorm::HyperConnectionHead(_)) => None,
             (Some(_), _) => return Err("residual streams without their exit".into()),
         };
+        let pass_norm = match (slot.pass_norm(), &geometry.exit.norm) {
+            (None, _) => None,
+            (Some(_), ExitNorm::Rms(norm)) if numbers.streams.is_none() => Some(norm.epsilon),
+            (Some(_), _) => return Err("a pass norm without an RMS exit norm over a single residual stream".into()),
+        };
         let split = block_routed(geometry, block_index)?.map(|routed| split::split(routed, geometry));
         // Both sides of a boundary run each decode step at one row, whole,
         // in either form of a streamed block (`RunStage::Resident`).
@@ -744,6 +759,7 @@ impl<'a> BlockGraphInputs<'a> {
                 activation: activation(geometry),
                 split: split.as_ref().map(|(form, _)| *form),
                 exit,
+                pass_norm,
                 sublayers,
                 carries,
             },
@@ -887,6 +903,8 @@ struct BlockEntries<'p, 'a, G: GraphDraft + 'a> {
     per_layer: Option<PerLayerEntries<'a, G>>,
     ngram: Option<NGramEntries<'a, G>>,
     streams: Option<StreamsEntries<'a, G>>,
+    /// The row norm of a block that ends a pass (`BlockShape::pass_norm`).
+    pass_norm: Option<G::Binding<'a, post_norm_residual::Entry>>,
 }
 
 /// One decoder block's graph fragment, built from its split alone (`shape`
@@ -905,8 +923,15 @@ fn block_graph<'a, G: GraphDraft + 'a>(
     weights: &mut Vec<(WeightPort, NativePort)>,
     constants: &mut Vec<GraphConstant>,
 ) -> Result<BlockGraphParts<G::Forms>, GraphError> {
-    let BlockEntries { tap: tap_entry, mixer: mixer_entries, feed_forward, per_layer, ngram, streams: streams_entries } =
-        entries;
+    let BlockEntries {
+        tap: tap_entry,
+        mixer: mixer_entries,
+        feed_forward,
+        per_layer,
+        ngram,
+        streams: streams_entries,
+        pass_norm,
+    } = entries;
     // A target block's graph names its own block as block 0, the others
     // relative to it (`relative_scope`).
     let sublayers = SublayerGraph { block: 0, topology: &shape.sublayers, numbers: &numbers.sublayers, weights: planned };
@@ -1117,6 +1142,26 @@ fn block_graph<'a, G: GraphDraft + 'a>(
     // The n-gram input's windows follow the mixer's bank components, or are
     // the block's bank, over the slot tables it takes as inputs.
     let (output, ngram) = sublayers.ngram(graph, ngram, &mut state_ports, output, weights, constants)?;
+    // A block ending a pass hands the next one the stream read back through
+    // the exit norm (`BlockTransition::ExitNormResidual`).
+    let output = match (shape.pass_norm.as_ref(), pass_norm) {
+        (None, None) => output,
+        (Some(epsilon), Some(entry)) => {
+            let norm = weight(graph, planned, WeightScope::Target, WeightKind::OutputNorm, weights)?;
+            norm_rows(
+                graph,
+                entry,
+                &output,
+                &norm,
+                rows.clone(),
+                &numbers.sublayers.hidden,
+                epsilon.f32(),
+                Some("M"),
+                constants,
+            )?
+        }
+        _ => return Err("the block's pass norm disagrees with its entry".into()),
+    };
     let residual = shape.residual.then(|| output.clone());
     // The decoder's last block ends with its exit: a low-rank exit site,
     // whose partials the readout sums, or the collapse of Sinkhorn streams
@@ -1190,6 +1235,7 @@ pub(super) struct CheckedBlockEntries {
     per_layer: Option<CheckedPerLayerEntries>,
     ngram: Option<CheckedNGramEntries>,
     streams: Option<CheckedStreamsEntries>,
+    pass_norm: Option<[(&'static str, Element); 1]>,
 }
 
 impl CheckedBlockEntries {
@@ -1211,6 +1257,7 @@ impl CheckedBlockEntries {
             per_layer: slot.per_layer().map(CheckedPerLayerEntries::new).transpose()?,
             ngram: slot.ngram().map(CheckedNGramEntries::new),
             streams: slot.block_streams().map(CheckedStreamsEntries::new),
+            pass_norm: slot.pass_norm().map(|norm| [("NW", norm)]),
         })
     }
 }
@@ -1268,6 +1315,7 @@ fn checked_block_graph<G: ElementBoundDraft + 'static>(
             per_layer: entries.per_layer.as_ref().map(CheckedPerLayerEntries::entries::<G>),
             ngram: entries.ngram.as_ref().map(CheckedNGramEntries::entries::<G>),
             streams: entries.streams.as_ref().map(CheckedStreamsEntries::entries::<G>),
+            pass_norm: entries.pass_norm.as_ref().map(|norm| G::bind(&norm[..])),
         },
         hidden.as_ref().map(ResidualCarry::as_ref),
         shape,
@@ -1629,6 +1677,7 @@ pub(super) fn checked_block_graph_audit_ports_and_parks(
             per_layer: entries.per_layer.as_ref().map(CheckedPerLayerEntries::entries::<PortAuditDraft>),
             ngram: entries.ngram.as_ref().map(CheckedNGramEntries::entries::<PortAuditDraft>),
             streams: entries.streams.as_ref().map(CheckedStreamsEntries::entries::<PortAuditDraft>),
+            pass_norm: entries.pass_norm.as_ref().map(|norm| &norm[..]),
         },
         hidden.as_ref().map(ResidualCarry::as_ref),
         &shape,

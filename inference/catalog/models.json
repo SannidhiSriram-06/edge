@@ -96,6 +96,14 @@
       "huggingFaceOrganizations": [
         "Amazon-FMR"
       ]
+    },
+    {
+      "id": "nanbeige",
+      "name": "Nanbeige",
+      "country": "CN",
+      "huggingFaceOrganizations": [
+        "Nanbeige"
+      ]
     }
   ],
   "families": [
@@ -173,6 +181,14 @@
       "lab": "amazon",
       "architectures": [
         "ergo"
+      ],
+      "status": "supported"
+    },
+    {
+      "name": "Nanbeige 4.3",
+      "lab": "nanbeige",
+      "architectures": [
+        "nanbeige"
       ],
       "status": "supported"
     }

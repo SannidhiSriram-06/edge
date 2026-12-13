@@ -2469,6 +2469,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "magnitude-family-nanbeige"
+version = "0.1.0"
+dependencies = [
+ "magnitude-artifacts",
+ "magnitude-family-common",
+ "magnitude-family-contracts",
+ "magnitude-family-llama",
+]
+
+[[package]]
 name = "magnitude-family-nemotron-h"
 version = "0.1.0"
 dependencies = [
@@ -2520,6 +2530,7 @@ dependencies = [
  "magnitude-family-lfm2",
  "magnitude-family-llama",
  "magnitude-family-muse-glimmer",
+ "magnitude-family-nanbeige",
  "magnitude-family-nemotron-h",
  "magnitude-family-qwen35",
  "magnitude-family-qwen4exp",

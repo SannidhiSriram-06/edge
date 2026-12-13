@@ -1647,6 +1647,38 @@ mod tests {
         }
     }
 
+    /// A looped decoder's later pass starts from the residual read back
+    /// through the exit norm: only after a first block, under a single
+    /// residual stream (`validate_blocks`) and an RMS exit norm.
+    #[test]
+    fn exit_norm_residual_transition_validates_only_where_it_is_defined() {
+        let blocks = |model: &mut ModelDefinition| {
+            let first = model.decoder.blocks[0].clone();
+            model.decoder.blocks.push(first);
+        };
+        let mut model = definition(vec![attention("a", owned("a", TokenDomain::Token))]);
+        blocks(&mut model);
+        model.decoder.blocks[1].transition = Some(BlockTransition::ExitNormResidual);
+        model.validate().unwrap();
+
+        let mut first = model.clone();
+        first.decoder.blocks[0].transition = Some(BlockTransition::ExitNormResidual);
+        assert_eq!(
+            first.validate().unwrap_err().to_string(),
+            "exit-norm residual transition on the first block"
+        );
+
+        let mut layered = model.clone();
+        layered.decoder.exit.norm = ExitNorm::Layer(LayerNorm {
+            weight: weight("output_norm", &[4]),
+            epsilon: 1e-5,
+        });
+        assert_eq!(
+            layered.validate().unwrap_err().to_string(),
+            "exit-norm residual transition requires an RMS exit norm"
+        );
+    }
+
     #[test]
     fn operators_bind_weights_of_their_own_geometry() {
         let mut model = definition(vec![attention("a", owned("a", TokenDomain::Token))]);

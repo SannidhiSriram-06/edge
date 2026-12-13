@@ -1450,6 +1450,9 @@ impl BarSchedule {
 
             match sched.transition {
                 None => {}
+                Some(BlockTransition::ExitNormResidual) => unreachable!(
+                    "ExitNormResidual is validated to a single residual stream, which has no block-attention plan"
+                ),
                 Some(BlockTransition::SnapshotPrelude) => {
                     prelude_completed = Some(completed);
                     prelude_slot = Some(completed);
@@ -4291,6 +4294,9 @@ fn enqueue_pass_transition(
 ) -> Result<Option<WorkflowTensor>, String> {
     match sched.transition {
         None => Ok(None),
+        Some(BlockTransition::ExitNormResidual) => unreachable!(
+            "ExitNormResidual is validated to a single residual stream, which has no block-attention plan"
+        ),
         Some(BlockTransition::SnapshotPrelude) => {
             let p_slot = sched.prelude_slot.unwrap();
             let src = sources_buf

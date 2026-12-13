@@ -355,7 +355,7 @@ pub(crate) fn import_target(
         )],
         _ => Vec::new(),
     };
-    let sublayers = ResidentRoles::import(
+    let mut sublayers = ResidentRoles::import(
         entry_roles
             .into_iter()
             .chain(operators::decoder_weights(decoder))
@@ -366,6 +366,22 @@ pub(crate) fn import_target(
         target,
         activation,
     )?;
+    // A block that ends a pass applies the exit norm itself
+    // (`BlockTransition::ExitNormResidual`): its graph binds the readout's own
+    // resident weight, not a second import.
+    if decoder
+        .blocks
+        .iter()
+        .any(|block| block.transition == Some(magnitude_family_contracts::BlockTransition::ExitNormResidual))
+    {
+        let norm = output_norm
+            .clone()
+            .ok_or_else(|| invalid("a pass norm without an exit norm"))?;
+        let role = WeightRole { scope: WeightScope::Target, kind: WeightKind::OutputNorm };
+        if sublayers.0.insert(role, norm).is_some() {
+            return Err(invalid(format!("weight role {role:?} is bound twice")));
+        }
+    }
     let exit_output = operators::exit_output_descriptor(decoder)
         .map_err(|error| invalid(error.to_string()))?;
     let output = import_output(

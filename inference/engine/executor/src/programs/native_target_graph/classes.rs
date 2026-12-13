@@ -987,7 +987,7 @@ fn carried_int8<E: seismic::Entry>(project: &crate::native::RangedKernels<E>) ->
 /// Each block's operand carries (`BlockCarries`): block L's output forms
 /// block L+1's operand on the CPU, where L's feed-forward is the fused
 /// routed one, whose output (`routed_output`) is the block's output (no
-/// residual streams, per-layer input or n-gram input after it), and L+1's
+/// residual streams, per-layer input, n-gram input or pass norm after it), and L+1's
 /// mixer reads that output under its input norm (`SublayerSource::Norm`)
 /// in a projection that forms its operand from it (`attention_project` of
 /// a full query or Kimi Delta Attention, `gated_delta_project` of the step
@@ -1015,7 +1015,11 @@ pub(super) fn block_carries(
         let Some(crate::FeedForwardProgramSlot::Routed(routed)) = slot.feed_forward() else {
             continue;
         };
-        if consumer == tail || slot.per_layer().is_some() || slot.ngram().is_some() {
+        if consumer == tail
+            || slot.per_layer().is_some()
+            || slot.ngram().is_some()
+            || slot.pass_norm().is_some()
+        {
             continue;
         }
         let paired = paired_block(&geometry.blocks[consumer]).map_err(|error| error.to_string())?;

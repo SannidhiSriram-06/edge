@@ -15,6 +15,7 @@ from magnitude_references.families.lfm2 import Lfm2Reference
 from magnitude_references.families.lfm3 import Lfm3Reference
 from magnitude_references.families.llama import LlamaReference
 from magnitude_references.families.muse import MuseReference
+from magnitude_references.families.nanbeige import NanbeigeReference
 from magnitude_references.families.nemotron_h import NemotronHReference
 from magnitude_references.families.qwen35 import Qwen35Reference
 from magnitude_references.families.qwen4exp import Qwen4ExpReference
@@ -31,6 +32,7 @@ REFERENCES: dict[str, tuple[str, type[Reference]]] = {
     "lfm2moe": ("lfm2", Lfm2Reference),
     "lfm3": ("lfm3", Lfm3Reference),
     "muse-glimmer": ("muse", MuseReference),
+    "nanbeige": ("nanbeige", NanbeigeReference),
     "gemma4": ("gemma4", Gemma4Reference),
     "glm5-next": ("glm5next", Glm5NextReference),
     "inkling2": ("inkling2", Inkling2Reference),

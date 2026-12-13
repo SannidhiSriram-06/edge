@@ -124,6 +124,10 @@ pub struct TargetBlockProgramSlot {
     streams: Option<BlockStreams>,
     /// The n-gram input after the feed-forward.
     ngram: Option<NGramBinding>,
+    /// The exit norm's element, when the next block starts from the residual
+    /// read back through it (`BlockTransition::ExitNormResidual`): this block
+    /// ends by normalizing its output with it.
+    pass_norm: Option<Element>,
 }
 
 impl TargetBlockProgramSlot {
@@ -134,6 +138,7 @@ impl TargetBlockProgramSlot {
             per_layer: None,
             streams: None,
             ngram: None,
+            pass_norm: None,
         }
     }
 
@@ -182,6 +187,16 @@ impl TargetBlockProgramSlot {
 
     pub fn ngram(&self) -> Option<NGramBinding> {
         self.ngram
+    }
+
+    pub fn with_pass_norm(self, pass_norm: Option<Element>) -> Self {
+        Self { pass_norm, ..self }
+    }
+
+    /// The exit norm's element, of a block the next block starts from the
+    /// normalized output of.
+    pub fn pass_norm(&self) -> Option<Element> {
+        self.pass_norm
     }
 
     pub fn mixer(&self) -> MixerProgramSlot {
@@ -944,6 +959,12 @@ pub(super) fn derive_program_plan(
                         )
                     })
                     .transpose()?,
+            )
+            .with_pass_norm(
+                (decoder.blocks.get(index as usize + 1).and_then(|next| next.transition)
+                    == Some(magnitude_family_contracts::BlockTransition::ExitNormResidual))
+                .then(|| lookup(target, WeightScope::Target, WeightKind::OutputNorm))
+                .transpose()?,
             );
         blocks.push(
             match bank.and_then(|bank| bank.feed_forward(feed_forward).map(|(layer, _)| bank.binding(layer))) {

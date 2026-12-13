@@ -4274,27 +4274,17 @@ fn apply_entry_norm<'a, G: GraphDraft + 'a>(
     epsilon: Argument<f32>,
 ) -> Result<WorkflowTensor, GraphError> {
     let norm = weight(graph, planned, WeightScope::Target, WeightKind::EntryNorm, weights)?;
-    let zero_residual =
-        GraphConstant::row_zeros(graph, Element::f32(), rows.clone(), hidden.clone(), Some("O"))?;
-    let identity_rows = GraphConstant::row_identity(graph, rows.clone(), Some("O"))?;
-    let zero_res_view = zero_residual.port().tensor().clone();
-    let identity_view = identity_rows.port().tensor().clone();
-    constants.push(zero_residual);
-    constants.push(identity_rows);
-    Ok(graph
-        .enqueue::<post_norm_residual::Entry>(
-            entry_norm,
-            &[("M", rows.clone()), ("O", rows), ("D", hidden.clone())],
-            post_norm_residual::WorkflowArgs {
-                residual: (&zero_res_view).into(),
-                projected: embedded.into(),
-                norm: (&norm).into(),
-                out_rows: (&identity_view).into(),
-                epsilon,
-                scale: 1.0f32.into(),
-            },
-        )?
-        .value)
+    crate::operators::output::norm_rows(
+        graph,
+        entry_norm,
+        embedded,
+        &norm,
+        rows,
+        hidden,
+        epsilon,
+        Some("O"),
+        constants,
+    )
 }
 
 /// The weight kind of a corrector weight.

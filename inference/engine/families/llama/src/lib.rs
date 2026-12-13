@@ -10,6 +10,12 @@
 //! GGUF stores `attn_q`/`attn_k` rows in the adjacent-pair (NORM) rotary
 //! layout; import permutes them into the engine's half-split (NEOX) pairs, so
 //! the definition's rotary is a plain frequency table.
+//!
+//! A [`Dialect`] names a checkpoint family that is this feature set under its
+//! own GGUF architecture, optionally running its blocks several times over
+//! the same weights (`num_loops`): each pass is its own run of blocks with its
+//! own history, and every pass but the first starts from the residual read
+//! back through the exit norm unless `skip_loop_final_norm` is set.
 
 mod family;
 
@@ -22,7 +28,7 @@ use magnitude_artifacts::{
 use magnitude_family_common::{rotary, HeaderError, Metadata, Tensors};
 use magnitude_family_contracts::{
     checked_product, ActivationDType, ActivationFunction, Attention, AttentionGate, AttentionSinks,
-    Block, Decoder,
+    Block, BlockTransition, Decoder,
     DefinitionError, DenseFfn, EmbeddingScale, EntryForm, ExitForm, ExitNorm, FamilyId,
     FeedForwardUp, HeadNorm, HistoryRows, HistorySource, InputNorm, InputSemantics,
     MediaRowAttention, ProjectedRows, RowProducer, RowRounding, TokenDomain, ModelDefinition, Operator, OutputForm, OutputProjection,
@@ -31,8 +37,26 @@ use magnitude_family_contracts::{
 };
 use std::{error, fmt};
 
-/// The family identity every definition this crate builds carries.
+/// The family identity every `llama` definition carries.
 pub const FAMILY_ID: &str = "llama";
+
+/// The most blocks a definition runs once its passes are unrolled; a header
+/// asking for more is malformed, not a model.
+const MAX_LOGICAL_BLOCKS: u64 = 1024;
+
+/// A checkpoint family built from this feature set: the GGUF architecture it
+/// declares, and whether it runs its blocks in repeated passes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dialect {
+    pub architecture: &'static str,
+    pub looped: bool,
+}
+
+/// Plain `llama`: each block runs once.
+pub const LLAMA: Dialect = Dialect {
+    architecture: FAMILY_ID,
+    looped: false,
+};
 
 /// A feature of a `llama` artifact outside the admitted set: an unknown
 /// key, an admitted key given per layer, rope scaling, a tensor no admitted
@@ -234,17 +258,27 @@ pub fn inspect_components(
     projector: Option<&Directory>,
     identity: PackageIdentity,
 ) -> Result<ModelDefinition, Error> {
+    inspect_dialect(LLAMA, directory, projector, identity)
+}
+
+/// Build the numerical definition of a package of `dialect` from its headers.
+pub fn inspect_dialect(
+    dialect: Dialect,
+    directory: &Directory,
+    projector: Option<&Directory>,
+    identity: PackageIdentity,
+) -> Result<ModelDefinition, Error> {
     match directory
         .value("general.architecture")
         .and_then(Value::string)
     {
-        Some(FAMILY_ID) => {}
+        Some(architecture) if architecture == dialect.architecture => {}
         architecture => return Err(Error::Architecture(architecture.map(str::to_owned))),
     }
     if projector.is_some() {
         return Err(Error::Projector);
     }
-    let m = Metadata::new(directory, FAMILY_ID);
+    let m = Metadata::new(directory, dialect.architecture);
     m.reject_rope_scaling()?;
     let block_count = m.bounded_block_count("block_count")?;
     let context_limit = m.integer("context_length")?;
@@ -292,7 +326,7 @@ pub fn inspect_components(
     let embedding = tensors.bind("token_embd.weight", &[vocabulary, hidden])?;
     let output_norm = tensors.bind("output_norm.weight", &[hidden])?;
     let output = tensors.bind("output.weight", &[vocabulary, hidden])?;
-    let blocks = (0..block_count)
+    let physical = (0..block_count)
         .map(|index| {
             let role = |role: &str| format!("blk.{index}.{role}");
             let mut rotated = |name: &str, shape: &[u64]| {
@@ -364,11 +398,18 @@ pub fn inspect_components(
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
+    let blocks = if dialect.looped {
+        let passes = m.integer("num_loops")?;
+        let skip_norm = m.default_flag("skip_loop_final_norm", false)?;
+        unroll(&physical, passes, skip_norm)?
+    } else {
+        physical
+    };
     m.finish()?;
     tensors.finish()?;
 
     let definition = ModelDefinition {
-        family: FamilyId(FAMILY_ID.into()),
+        family: FamilyId(dialect.architecture.into()),
         artifact_identity: identity,
         inputs: InputSemantics {
             coordinate_axes: 1,
@@ -399,4 +440,28 @@ pub fn inspect_components(
     };
     definition.validate().map_err(Error::Definition)?;
     Ok(definition)
+}
+
+/// The blocks of `passes` runs over the physical `blocks`: every run is a
+/// copy that names the same weights and owns its own history. Each run after
+/// the first starts from the residual read back through the exit norm, since
+/// each pass ends in it, unless `skip_norm` leaves the norm to the last pass.
+fn unroll(blocks: &[Block], passes: u64, skip_norm: bool) -> Result<Vec<Block>, Error> {
+    let physical = blocks.len() as u64;
+    let logical = product(&[physical, passes])?;
+    if passes == 0 || logical > MAX_LOGICAL_BLOCKS {
+        return Err(Error::Metadata {
+            key: "num_loops".into(),
+            expected: "between one and the logical block limit",
+        });
+    }
+    let mut unrolled = Vec::with_capacity(logical as usize);
+    for pass in 0..passes {
+        let first = unrolled.len();
+        unrolled.extend_from_slice(blocks);
+        if pass > 0 && !skip_norm {
+            unrolled[first].transition = Some(BlockTransition::ExitNormResidual);
+        }
+    }
+    Ok(unrolled)
 }

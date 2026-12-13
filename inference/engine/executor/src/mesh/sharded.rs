@@ -6972,6 +6972,11 @@ impl ShardedRank {
             let paired =
                 operators::paired_block(block).map_err(|e| format!("block {block_idx}: {e}"))?;
             let block_handle = &attested.blocks[block_idx];
+            if block_handle.pass_norm.is_some() {
+                return Err(format!(
+                    "block {block_idx}: a pass norm is not yet supported in ShardedMeshExecutor"
+                ));
+            }
 
             // --- 2a. Mixer graph (sharded Attention summing onto zeros, replicated GatedDelta, or BlockAttention) ---
             let mixer_scope = WeightScope::TargetSublayer(SublayerIndex {

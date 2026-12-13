@@ -284,6 +284,12 @@ pub enum BlockTransition {
     /// prelude snapshot (`(*blocks[prelude_blocks + 1..], partial)`) and
     /// reset `(blocks, partial)` back to the snapshotted prelude state.
     ResetToPreludeAndBank,
+    /// Read the residual stream back through the decoder's own exit norm
+    /// (`ExitNorm::Rms`): `residual ← RMS(residual)·w`, with the exit norm's
+    /// weight and epsilon, so the block starts from the normalized stream (a
+    /// looped decoder whose passes each end in the final norm). Requires
+    /// [`ResidualForm::Single`].
+    ExitNormResidual,
 }
 
 /// A low-rank cross-pass message controller over a destination row `dest` and
@@ -1973,6 +1979,16 @@ impl Decoder {
             shared_sources: None,
         };
         validate_blocks(&self.blocks, &context)?;
+        if self
+            .blocks
+            .iter()
+            .any(|block| block.transition == Some(BlockTransition::ExitNormResidual))
+            && !matches!(self.exit.norm, ExitNorm::Rms(_))
+        {
+            return Err(DefinitionError::new(
+                "exit-norm residual transition requires an RMS exit norm",
+            ));
+        }
         validate_exit_norm(&self.exit.norm, &context, "decoder output norm")?;
         expect_shape(
             &self.exit.output,
@@ -2202,6 +2218,18 @@ pub(crate) fn validate_blocks(blocks: &[Block], context: &Context) -> Result<(),
                     ));
                 }
                 bank_ready = true;
+            }
+            Some(BlockTransition::ExitNormResidual) => {
+                if !matches!(context.residual, ResidualForm::Single) {
+                    return Err(DefinitionError::new(
+                        "exit-norm residual transition requires a single residual stream",
+                    ));
+                }
+                if block_idx == 0 {
+                    return Err(DefinitionError::new(
+                        "exit-norm residual transition on the first block",
+                    ));
+                }
             }
         }
         for (sublayer_idx, sublayer) in block.sublayers.iter().enumerate() {

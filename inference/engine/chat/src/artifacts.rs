@@ -8,7 +8,7 @@ use magnitude_artifacts::{
     gguf::{Array, Element, Elements, Kind, Scalar, Strings, Value as GgufValue},
     TemplatePayload, TokenizerPayload, UnsupportedReason,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// The text array `key`, decoded from the container's payload.
 fn text<'a>(payload: &'a TokenizerPayload, key: &str) -> Result<&'a Strings, String> {
@@ -114,6 +114,17 @@ struct Profile {
     encoding: PieceEncoding,
     ignore_merges: bool,
     sequence_start: SequenceStart,
+    merges: MergeOrder,
+}
+
+/// Where a scheme's merge order comes from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MergeOrder {
+    /// `tokenizer.ggml.merges`, best first.
+    Listed,
+    /// `tokenizer.ggml.scores`: SentencePiece merges the adjacent pair whose
+    /// joined text is the best-scoring piece (llama.cpp `llm_tokenizer_spm`).
+    Scores,
 }
 
 /// Contraction, letter, number, punctuation and whitespace pieces with
@@ -132,6 +143,7 @@ impl Profile {
             encoding: PieceEncoding::ByteLevel,
             ignore_merges,
             sequence_start: SequenceStart::Declared { default: add_bos },
+            merges: MergeOrder::Listed,
         };
         Ok(match (model, pre) {
             // Qwen 3.5 and Qwen 4 share the same pre-tokenizer regex and NFC
@@ -214,6 +226,7 @@ impl Profile {
                 encoding: PieceEncoding::MetaspaceByteFallback,
                 ignore_merges: false,
                 sequence_start: SequenceStart::Always,
+                merges: MergeOrder::Listed,
             },
             // Ergo SentencePiece-style BPE: spaces become U+2581, byte fallback,
             // merges run over the whole normalized text, and BOS follows
@@ -224,6 +237,18 @@ impl Profile {
                 encoding: PieceEncoding::MetaspaceByteFallback,
                 ignore_merges: false,
                 sequence_start: SequenceStart::Declared { default: false },
+                merges: MergeOrder::Listed,
+            },
+            // SentencePiece BPE (Nanbeige): Hugging Face's Metaspace `first`
+            // scheme, byte fallback, merges ranked by piece score (llama.cpp's
+            // `LLAMA_VOCAB_TYPE_SPM`), and the BOS by default.
+            ("llama", None | Some("default")) => Self {
+                normalization: Normalization::MetaspaceFirst,
+                splits: &[],
+                encoding: PieceEncoding::MetaspaceByteFallback,
+                ignore_merges: false,
+                sequence_start: SequenceStart::Declared { default: true },
+                merges: MergeOrder::Scores,
             },
             _ => {
                 return Err(UnsupportedReason::Tokenizer {
@@ -255,6 +280,9 @@ const INTERPRETED_KEYS: &[&str] = &[
     // sequence.
     "tokenizer.ggml.add_sep_token",
     "tokenizer.ggml.add_space_prefix",
+    // HF's Metaspace scheme; read only to admit the one this engine's
+    // `MetaspaceFirst` agrees with.
+    "tokenizer.ggml.metaspace.prepend_scheme",
     // Decoding emits every piece's bytes as they are: it never cleans up the
     // spaces before punctuation.
     "tokenizer.ggml.clean_spaces",
@@ -372,13 +400,27 @@ fn tokenizer_header(payload: &TokenizerPayload) -> Result<(Profile, usize), Toke
         text("tokenizer.ggml.model")?.ok_or("missing tokenizer.ggml.model")?,
         text("tokenizer.ggml.pre")?,
     );
-    for key in [
-        "tokenizer.ggml.add_eos_token",
-        "tokenizer.ggml.add_space_prefix",
-        "tokenizer.ggml.clean_spaces",
-    ] {
+    for key in ["tokenizer.ggml.add_eos_token", "tokenizer.ggml.clean_spaces"] {
         if flag(payload, key)? == Some(true) {
             unsupported.push(UnsupportedReason::UnrecognizedMetadata { key: key.into() });
+        }
+    }
+    // The dummy prefix is the scheme's own: declared (or absent, as llama.cpp
+    // reads it) for a prefixing scheme, never for another.
+    let prefixing = matches!(&profile, Ok(profile) if profile.normalization == Normalization::MetaspaceFirst);
+    if flag(payload, "tokenizer.ggml.add_space_prefix")?.is_some_and(|declared| declared != prefixing) {
+        unsupported.push(UnsupportedReason::UnrecognizedMetadata {
+            key: "tokenizer.ggml.add_space_prefix".into(),
+        });
+    }
+    // HF's `first` is the scheme the prefixing profile reproduces; no other
+    // scheme has that key. (llama.cpp reads no such key and prefixes the text
+    // after every special token too, which the model's own tokenizer does not.)
+    if let Some(scheme) = text("tokenizer.ggml.metaspace.prepend_scheme")? {
+        if !(prefixing && scheme == "first") {
+            unsupported.push(UnsupportedReason::UnrecognizedMetadata {
+                key: "tokenizer.ggml.metaspace.prepend_scheme".into(),
+            });
         }
     }
     let declared_nfc = flag(payload, "tokenizer.ggml.normalizer.nfc")?;
@@ -408,7 +450,16 @@ fn tokenizer_header(payload: &TokenizerPayload) -> Result<(Profile, usize), Toke
     if length("tokenizer.ggml.token_type")? != vocabulary {
         return Err("GGUF token kinds do not cover the vocabulary".into());
     }
-    length("tokenizer.ggml.merges")?;
+    match profile.merges {
+        MergeOrder::Listed => {
+            length("tokenizer.ggml.merges")?;
+        }
+        MergeOrder::Scores => {
+            if length("tokenizer.ggml.scores")? != vocabulary {
+                return Err("GGUF piece scores do not cover the vocabulary".into());
+            }
+        }
+    }
     additional_eos(payload, vocabulary)?;
     match payload
         .value("tokenizer.ggml.eos_token_id")
@@ -418,6 +469,47 @@ fn tokenizer_header(payload: &TokenizerPayload) -> Result<(Profile, usize), Toke
         Some(_) => Err("tokenizer.ggml.eos_token_id is not a vocabulary token".into()),
         None => Err("missing EOS identity".into()),
     }
+}
+
+/// Every piece's score, from `tokenizer.ggml.scores`.
+fn piece_scores(payload: &TokenizerPayload) -> Result<Vec<f64>, TokenizerError> {
+    match payload.value("tokenizer.ggml.scores") {
+        Some(GgufValue::Array(values)) => elements(values)?
+            .iter()
+            .map(|value| match value {
+                Element::Float(score) if score.is_finite() => Ok(score),
+                _ => Err(TokenizerError::Invalid("tokenizer.ggml.scores requires finite numbers".into())),
+            })
+            .collect(),
+        _ => Err("missing array tokenizer.ggml.scores".into()),
+    }
+}
+
+/// The merges a SentencePiece vocabulary's scores define: for each normal
+/// piece, every split into two vocabulary pieces, best score first (equal
+/// scores by piece ID, and a piece's splits in order). llama.cpp merges the
+/// adjacent pair whose joined text scores best; a vocabulary that scores two
+/// pieces alike can then merge in a different order here, since it breaks
+/// that tie by position and this by rank.
+fn merges_by_score(pieces: &[String], kinds: &[PieceKind], scores: &[f64]) -> Vec<(String, String)> {
+    let vocabulary = pieces.iter().map(String::as_str).collect::<HashSet<_>>();
+    let mut ranked: Vec<(f64, usize, &str, &str)> = Vec::new();
+    for (id, ((piece, kind), score)) in pieces.iter().zip(kinds).zip(scores).enumerate() {
+        if *kind != PieceKind::Normal {
+            continue;
+        }
+        for (at, _) in piece.char_indices().skip(1) {
+            let (left, right) = piece.split_at(at);
+            if vocabulary.contains(left) && vocabulary.contains(right) {
+                ranked.push((*score, id, left, right));
+            }
+        }
+    }
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    ranked
+        .into_iter()
+        .map(|(_, _, left, right)| (left.to_owned(), right.to_owned()))
+        .collect()
 }
 
 /// Additional end-of-generation identities declared by the container.
@@ -469,18 +561,21 @@ pub fn gguf_byte_bpe(
     };
     // A merge names two pieces separated by the first space after its first
     // character, so the left piece may itself be a space.
-    let merges = strings(payload, "tokenizer.ggml.merges")?
-        .into_iter()
-        .map(|entry| {
-            let split = entry
-                .char_indices()
-                .skip(1)
-                .find(|(_, c)| *c == ' ')
-                .map(|(index, _)| index)
-                .ok_or("BPE merge must contain two pieces")?;
-            Ok((entry[..split].into(), entry[split + 1..].into()))
-        })
-        .collect::<Result<Vec<_>, TokenizerError>>()?;
+    let merges = match profile.merges {
+        MergeOrder::Listed => strings(payload, "tokenizer.ggml.merges")?
+            .into_iter()
+            .map(|entry| {
+                let split = entry
+                    .char_indices()
+                    .skip(1)
+                    .find(|(_, c)| *c == ' ')
+                    .map(|(index, _)| index)
+                    .ok_or("BPE merge must contain two pieces")?;
+                Ok((entry[..split].into(), entry[split + 1..].into()))
+            })
+            .collect::<Result<Vec<_>, TokenizerError>>()?,
+        MergeOrder::Scores => merges_by_score(&pieces, &kinds, &piece_scores(payload)?),
+    };
     let token = |key: &str| match payload.value(key) {
         None => Ok(None),
         Some(value) => value

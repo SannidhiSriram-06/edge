@@ -201,6 +201,9 @@ impl BlockAttnResPlan {
                     max_bank = max_bank.max(bank_sources);
                     sources = prev_prelude;
                 }
+                Some(BlockTransition::ExitNormResidual) => unreachable!(
+                    "ExitNormResidual is validated to a single residual stream, which has no block-attention plan"
+                ),
             }
 
             let sources_in = sources;

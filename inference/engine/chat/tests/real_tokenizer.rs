@@ -155,6 +155,22 @@ fn glm53() -> (ByteBpeTokenizer, TemplateBundle, Reference) {
     (tokenizer, templates, serde_json::from_str(GLM53_REFERENCE).unwrap())
 }
 
+/// Nanbeige4.3-3B's published GGUF vocabulary (its Q4_K_M header, no tensors)
+/// and the reference, as `tokenizer_reference.py` writes them: a SentencePiece
+/// BPE vocabulary with scores and no merges, read as the checkpoint's
+/// `tokenizer.json` does.
+const NANBEIGE43_VOCABULARY: &[u8] = include_bytes!("assets/nanbeige43.gguf.gz");
+const NANBEIGE43_REFERENCE: &str = include_str!("assets/nanbeige43.json");
+
+fn nanbeige43() -> (ByteBpeTokenizer, TemplateBundle, Reference) {
+    let directory = gunzipped_header(NANBEIGE43_VOCABULARY);
+    let (tokenizer, templates) = adapt(
+        &directory,
+        &TemplatePayload::from_directory(&directory, "nanbeige43.gguf.gz").unwrap(),
+    );
+    (tokenizer, templates, serde_json::from_str(NANBEIGE43_REFERENCE).unwrap())
+}
+
 fn ids(tokens: &[TokenId]) -> Vec<u32> {
     tokens.iter().map(|token| token.0).collect()
 }
@@ -288,6 +304,23 @@ fn glm53_corpus_encodes_as_its_tokenizer_json() {
 #[test]
 fn glm53_requests_render_as_its_template() {
     let (tokenizer, templates, reference) = glm53();
+    renders_agree(&tokenizer, &templates, &reference);
+}
+
+/// Nanbeige's corpus encodes as its `tokenizer.json` (Metaspace `first`, byte
+/// fallback, merges ranked by the vocabulary's scores), begins every sequence
+/// with `<|im_start|>`, and its turns end at `<|im_end|>`.
+#[test]
+fn nanbeige43_corpus_encodes_as_its_tokenizer_json() {
+    let (tokenizer, _, reference) = nanbeige43();
+    assert_eq!(tokenizer.implicit_bos(), Some(TokenId(166100)));
+    assert!(tokenizer.stop_tokens().contains(&TokenId(166101)));
+    corpus_agrees(&tokenizer, &reference);
+}
+
+#[test]
+fn nanbeige43_requests_render_as_its_template() {
+    let (tokenizer, templates, reference) = nanbeige43();
     renders_agree(&tokenizer, &templates, &reference);
 }
 
