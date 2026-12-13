@@ -2,7 +2,7 @@
  * Packages this worktree as an ad-hoc signed macOS app for personal use: the desktop from `desktop/out`, the service and
  * CLI built here. Not a release: no Developer ID, no notarization, no updates. Run `bun run build` in desktop/ first.
  */
-import { cp, rename, rm } from "node:fs/promises"
+import { cp, readdir, rename, rm } from "node:fs/promises"
 import { $ } from "bun"
 import { resolve } from "node:path"
 import { buildAcnBinary } from "../packages/release/scripts/build/acn"
@@ -38,9 +38,21 @@ for (const directory of packages) {
   await cp(engine, resolve(original, "Contents/Resources/inference"), { recursive: true })
   // Brand the bundle: name, icon (Finder/Dock icon plus the in-app window icon). The executable keeps its internal name.
   const plist = resolve(original, "Contents/Info.plist")
-  // Its own bundle identifier, so macOS never treats Edge and an installed Magnitude as one app. CFBundleName stays
-  // "Magnitude": Electron finds its helper apps ("Magnitude Helper.app") by it, and the app does not start without them.
-  await $`/usr/libexec/PlistBuddy -c ${"Set :CFBundleName Magnitude"} -c ${"Set :CFBundleIdentifier dev.edge.desktop"} -c ${`Set :CFBundleDisplayName ${appName}`} ${plist}`
+  // Its own bundle identifier, so macOS never treats Edge and an installed Magnitude as one app. The bundle, its
+  // executable and its helper apps all take the app's name: Electron finds the helpers ("<name> Helper.app") by the
+  // bundle's name, so renaming one without the others leaves the app unable to start, and macOS shows the bundle
+  // name as the app menu's title.
+  await $`/usr/libexec/PlistBuddy -c ${"Set :CFBundleName " + appName} -c ${"Set :CFBundleExecutable " + appName} -c ${"Set :CFBundleIdentifier dev.edge.desktop"} -c ${`Set :CFBundleDisplayName ${appName}`} ${plist}`
+  await rename(resolve(original, "Contents/MacOS/Magnitude"), resolve(original, `Contents/MacOS/${appName}`))
+  const frameworks = resolve(original, "Contents/Frameworks")
+  for (const helper of (await readdir(frameworks)).filter((entry) => entry.startsWith("Magnitude Helper"))) {
+    const name = helper.replace(/\.app$/, "")
+    const renamedHelper = name.replace("Magnitude", appName)
+    const contents = resolve(frameworks, helper, "Contents")
+    await rename(resolve(contents, "MacOS", name), resolve(contents, "MacOS", renamedHelper))
+    await $`/usr/libexec/PlistBuddy -c ${`Set :CFBundleExecutable ${renamedHelper}`} -c ${`Set :CFBundleName ${renamedHelper}`} ${resolve(contents, "Info.plist")}`
+    await rename(resolve(frameworks, helper), resolve(frameworks, `${renamedHelper}.app`))
+  }
   await cp(resolve(brand, "Edge.icns"), resolve(original, "Contents/Resources/electron.icns"))
   await cp(resolve(brand, "application-icon.png"), resolve(original, "Contents/Resources/application-icon.png"))
   const renamed = resolve(directory, `${appName}.app`)
