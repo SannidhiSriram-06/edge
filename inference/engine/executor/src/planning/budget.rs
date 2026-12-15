@@ -1900,7 +1900,7 @@ mod elastic_bank_budget_tests {
         let make_status = |total: u64, free: u64, exec_id: seismic::ExecutorId| seismic::Status {
             sample: seismic::Sample {
                 taken: SystemTime::now(),
-                host: seismic::HostSample {
+                host: seismic::HostSample { used: None,
                     at: now,
                     page_bytes: 4096,
                     total,
@@ -2044,7 +2044,7 @@ mod elastic_bank_budget_tests {
         const MIB: u64 = 1 << 20;
         const GIB: u64 = 1 << 30;
         let now = std::time::Instant::now();
-        let make_host = |total: u64, free: u64| seismic::HostSample {
+        let make_host = |total: u64, free: u64| seismic::HostSample { used: None,
             at: now,
             page_bytes: 4096,
             total,
@@ -2238,7 +2238,7 @@ mod elastic_bank_budget_tests {
         let ram = 62 * GIB;
         let gtt = 31 * GIB;
         let now = std::time::Instant::now();
-        let make_host = |total: u64, free: u64| seismic::HostSample {
+        let make_host = |total: u64, free: u64| seismic::HostSample { used: None,
             at: now,
             page_bytes: 4096,
             total,

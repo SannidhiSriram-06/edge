@@ -2864,7 +2864,7 @@ fn shared_host_import_room_partitions_pinned_room_across_sharded_ranks() {
     const EXTRA_DRAFTER_RESERVE: u64 = 6_500 * MIB; // ~6.35 GiB DSpark BF16 upload peak
 
     let t0 = Instant::now();
-    let sample = seismic::HostSample {
+    let sample = seismic::HostSample { used: None,
         at: t0,
         page_bytes: 4096,
         total: TOTAL,
@@ -2945,7 +2945,7 @@ fn gated_growth_never_lets_experts_steal_table_cache() {
 
     let t0 = Instant::now();
     let mac_lag = Duration::from_secs(1);
-    let mk_host = |counted_at: Instant, live_at: Instant, free: u64, wired: u64| seismic::HostSample {
+    let mk_host = |counted_at: Instant, live_at: Instant, free: u64, wired: u64| seismic::HostSample { used: None,
         at: live_at,
         page_bytes: 16384,
         total: TOTAL,
@@ -3068,7 +3068,7 @@ fn wired_unified_hold_ceiling_absorbs_wired_jitter_for_small_tables_and_startup_
     const COMMITTED_BYTES: u64 = 3 * GIB + EXPERTS_FLOOR * SLOT_BYTES + TABLE_FLOOR * TABLE_BLOCK;
 
     let t0 = Instant::now();
-    let mk_host = |at: Instant, free: u64, wired: u64| seismic::HostSample {
+    let mk_host = |at: Instant, free: u64, wired: u64| seismic::HostSample { used: None,
         at,
         page_bytes: 16384,
         total: TOTAL,
@@ -3264,7 +3264,7 @@ fn overflow_host_slots_exceeds_aperture_capped_plan_host_slots_up_to_host_ceilin
     let make_estimate = |free_bytes: u64| {
         let t0 = Instant::now();
         let total = free_bytes.max(64 * GIB);
-        let sample = seismic::HostSample {
+        let sample = seismic::HostSample { used: None,
             at: t0,
             page_bytes: 4096,
             total,

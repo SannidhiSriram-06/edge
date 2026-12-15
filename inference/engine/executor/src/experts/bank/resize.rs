@@ -3425,7 +3425,7 @@ mod rise_gate_tests {
                          free_beyond_target: i64,
                          evicted_anon: u64,
                          pressure: seismic::PressureLevel,
-                         user_cap: Option<u64>| seismic::HostSample {
+                         user_cap: Option<u64>| seismic::HostSample { used: None,
             at,
             page_bytes: 4096,
             total: TOTAL,
