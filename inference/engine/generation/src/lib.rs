@@ -26,8 +26,8 @@ pub use decode_pass_plan::{
 pub use dflash::DFlash;
 pub use draft_budget::{DraftBudget, DraftPolicy};
 pub use draft_control::{
-    DraftController, DraftDecision, DraftLoad, DraftOutlook, DraftRegimeId, RoundChoice,
-    TargetRegimeId, TimedLaunch, share_rows,
+    DraftController, DraftDecision, DraftLoad, DraftOutlook, DraftRegimeId, DraftRuntimeStats,
+    DraftSummary, RoundChoice, TargetRegimeId, TimedLaunch, share_rows,
 };
 pub use draft_transition::{
     CATCH_UP_ROWS, DraftHeadCall, DraftHistory, DraftRoundState, DraftTargetTransition,
@@ -39,8 +39,9 @@ pub use magnitude_executor::{
 };
 use magnitude_executor::{AheadVerdict, ChainEntry, Guess, GuessKind, PhysicalDecision, Rows, StreamedVerifyPrior, TwoRowDecode};
 pub use method::{
-    CheckpointCompatibility, DraftCheckpoint, FrontEntry, Method, MethodCheckpoint, MethodCheckpointError,
-    MethodChoice, MethodEffects, MethodRequirements, MethodState, Propose, Verification,
+    CheckpointCompatibility, DevicePriming, DraftCheckpoint, FrontEntry, Method, MethodCheckpoint,
+    MethodCheckpointError, MethodChoice, MethodEffects, MethodRequirements, MethodState, Propose,
+    Verification,
 };
 pub use mtp::{drafted_chain, Mtp};
 pub use plain::Plain;
@@ -797,7 +798,20 @@ impl Generation {
                 )?
             }
             RoundPlan::Prefill { end } => {
-                self.prefill_round(self.resident_position, end, self.method.priming_position())?
+                let position = self.resident_position;
+                if !self.suppresses_prefill_head() && (end < self.prompt.len() || end - position > 1)
+                {
+                    let effects = self.method.prepare_prefill(
+                        request,
+                        self.prompt[position],
+                        self.priming_horizon(end),
+                    )?;
+                    if !effects.operations.is_empty() {
+                        self.validate_method_operations(request, &effects.operations)?;
+                        return Ok(NextRound::Method(effects.operations));
+                    }
+                }
+                self.prefill_round(position, end, self.method.device_priming())?
             }
             RoundPlan::Forced(forced) => {
                 RoundState::forced(*self.generated.last().unwrap(), forced, requirements)?
@@ -1331,25 +1345,48 @@ impl Generation {
     /// decoding in front passes, the chunk ending the prompt then enters its
     /// selection with its boundary feature, right past that entry
     /// ([`ChainEntry`]).
+    /// Whether prompt prefill skips drafter feature fusion and head KV
+    /// injection: either the drafter is runtime-yielded, or this is a
+    /// non-reusable single-token completion (`max_tokens <= 1`) that finishes
+    /// on the closing prefill chunk and can never enter a decode/draft round.
+    fn suppresses_prefill_head(&self) -> bool {
+        self.method.suppresses_head_work()
+            || (!self.reusable_prefixes() && self.options.max_tokens <= 1)
+    }
+
     fn prefill_round(
         &self,
         position: usize,
         end: usize,
-        drafter: Option<usize>,
+        drafter: Option<DevicePriming>,
     ) -> Result<RoundState, String> {
-        let requirements = self.method_factory.requires();
+        let mut requirements = self.method_factory.requires();
+        if self.suppresses_prefill_head() {
+            requirements.prefill_demand = Demand::NONE;
+            requirements.closing_demand = Demand::NONE;
+            requirements.head = false;
+        }
         let successor_dependent = self.method_factory.priming_requires_successor();
         let prime = drafter
-            .filter(|_| requirements.head && requirements.prefill_demand.contains(Demand::FEATURES))
-            .map(|drafter| Priming {
+            .filter(|priming| {
+                requirements.head
+                    && requirements.prefill_demand.contains(Demand::FEATURES)
+                    && (!successor_dependent || priming.position <= position)
+            })
+            .map(|priming| Priming {
                 tokens: if successor_dependent {
-                    self.prompt[drafter + 1..end].to_vec()
+                    let start = if priming.pairs_previous {
+                        position
+                    } else {
+                        position + 1
+                    };
+                    self.prompt[start..end].to_vec()
                 } else {
                     self.prompt[position + 1..(end + 1).min(self.prompt.len())].to_vec()
                 },
                 boundary: successor_dependent,
-                position: drafter,
-                draft_from: self.priming_horizon(end),
+                position: priming.position,
+                draft_from: self.priming_horizon(end).saturating_sub(priming.skipped),
             })
             .filter(|prime| prime.boundary || !prime.tokens.is_empty());
         let finishing = end == self.prompt.len();
@@ -1403,18 +1440,21 @@ impl Generation {
         if position < self.reconciliation_target {
             return Ok(Vec::new());
         }
-        let mut drafter = forward
-            .prime
-            .as_ref()
-            .map(|prime| prime.position + prime.tokens.len());
+        let skipped = self.method.device_priming().map_or(0, |p| p.skipped);
+        let mut drafter = forward.prime.as_ref().map(|prime| DevicePriming {
+            position: prime.position + prime.tokens.len(),
+            skipped,
+            pairs_previous: prime.boundary,
+        });
         // The last chunk ends the prompt, the one that selects.
         let mut planned = Vec::new();
         for chunk in self.layout.group_chunks(position, chunk_rows, stop, chunks)? {
             let next = self.prefill_round(chunk.start, chunk.end, drafter)?.forward().clone();
-            drafter = next
-                .prime
-                .as_ref()
-                .map(|prime| prime.position + prime.tokens.len());
+            drafter = next.prime.as_ref().map(|prime| DevicePriming {
+                position: prime.position + prime.tokens.len(),
+                skipped,
+                pairs_previous: prime.boundary,
+            });
             planned.push(next.into_operation(request, chunk.start, None)?);
         }
         Ok(planned)
@@ -1655,6 +1695,70 @@ impl Generation {
         self.method_factory.observe_launch_prices(prices);
     }
 
+    /// Notify this generation's method whether the executor has runtime-yielded
+    /// the drafter's memory back to the expert bank.
+    pub fn observe_drafter_yielded(&self, yielded: bool) {
+        self.method_factory.observe_drafter_yielded(yielded);
+    }
+
+    /// Live adaptive drafting snapshot for runtime drafter memory yield.
+    pub fn draft_runtime_stats(&self) -> Option<DraftRuntimeStats> {
+        self.method_factory.draft_runtime_stats()
+    }
+
+    /// Whether this generation uses runtime adaptive drafting control.
+    pub fn is_adaptive_draft(&self) -> bool {
+        self.method_factory.is_adaptive_draft()
+    }
+
+    /// Log a concise per-request adaptive drafting summary at `INFO` level.
+    pub fn log_draft_summary(&self, request: RequestId, yielded: bool) {
+        let Some((mode, summary)) = self.method.draft_summary() else {
+            return;
+        };
+        let total = summary.total_rounds();
+        if total == 0 {
+            return;
+        }
+        let avg_accepted = if summary.neural_rounds + summary.pld_rounds > 0 {
+            summary.total_accepted as f64 / (summary.neural_rounds + summary.pld_rounds) as f64
+        } else {
+            0.0
+        };
+        let plain_ms = if summary.plain_samples > 0 {
+            summary.plain_seconds * 1000.0 / summary.plain_samples as f64
+        } else {
+            0.0
+        };
+        let draft_ms = if summary.draft_samples > 0 {
+            summary.draft_seconds * 1000.0 / summary.draft_samples as f64
+        } else {
+            0.0
+        };
+        let verify_ms = if summary.verify_samples > 0 {
+            summary.verify_seconds * 1000.0 / summary.verify_samples as f64
+        } else {
+            0.0
+        };
+        tracing::info!(
+            "draft summary (request {}): mode={} rounds={} (plain={} neural={} pld={}) committed={} verified={} accepted={} avg_acc={:.2} plain_ms={:.1} draft_ms={:.1} verify_ms={:.1} yielded={}",
+            request.0,
+            mode,
+            total,
+            summary.plain_rounds,
+            summary.neural_rounds,
+            summary.pld_rounds,
+            summary.total_committed,
+            summary.total_verified,
+            summary.total_accepted,
+            avg_accepted,
+            plain_ms,
+            draft_ms,
+            verify_ms,
+            yielded,
+        );
+    }
+
     pub fn commit_method_transition(&mut self, transition: PreparedMethodTransition) {
         assert!(
             self.resident_position == transition.expected_resident_position
@@ -1738,19 +1842,23 @@ impl Generation {
                 if round.forward().demand.contains(Demand::FEATURES) && features.is_none() {
                     return Err("prompt chunk demanded target features it did not return".into());
                 }
-                method.prime(
-                    request,
-                    &acceptance.inputs,
-                    acceptance.emitted.first().copied(),
-                    features,
-                    self.priming_horizon(self.resident_position + acceptance.committed_rows),
-                    round
-                        .forward()
-                        .prime
-                        .as_ref()
-                        .map(|prime| prime.tokens.len()),
-                    reader,
-                )?
+                if !self.method.suppresses_head_work() && self.suppresses_prefill_head() {
+                    MethodEffects::default()
+                } else {
+                    method.prime(
+                        request,
+                        &acceptance.inputs,
+                        acceptance.emitted.first().copied(),
+                        features,
+                        self.priming_horizon(self.resident_position + acceptance.committed_rows),
+                        round
+                            .forward()
+                            .prime
+                            .as_ref()
+                            .map(|prime| prime.tokens.len()),
+                        reader,
+                    )?
+                }
             }
             MethodUpdate::Observe => {
                 let next = *acceptance
@@ -2821,5 +2929,115 @@ mod seal_front_pass_real_pricing_tests {
             1,
             "trailing Verify(1) grant must draft 1 proposal, never 0"
         );
+    }
+
+    /// Regression for #517: non-reusable single-token completions
+    /// (`max_tokens <= 1`, `PrefixReuse::Transient`) can never enter a decode
+    /// or draft round, so prompt prefill must skip drafter `Demand::FEATURES`
+    /// fusion and `Operation::Head` priming. Reusable prefixes or
+    /// `max_tokens > 1` must still demand features and prime the drafter.
+    #[test]
+    fn non_reusable_single_token_prefill_suppresses_dflash_head_work() {
+        struct FailingReader;
+        impl FeatureReader for FailingReader {
+            fn read(
+                &mut self,
+                _span: &magnitude_executor::FeatureSpan,
+            ) -> Result<magnitude_executor::FeatureRows, String> {
+                Err("suppressed prefill must never read target features".into())
+            }
+        }
+
+        let make_dflash_gen = |max_tokens: usize, reusable: bool| {
+            let options = Options {
+                max_tokens,
+                output_capacity: max_tokens.max(1),
+                context_limit: 512,
+                vocabulary: 1024,
+                stop_tokens: BTreeSet::new(),
+                suppressed_tokens: BTreeSet::new(),
+                sampling: Sampling::Greedy,
+                shaping: Shaping {
+                    temperature: 0.0,
+                    ..Shaping::default()
+                },
+                seed: 0,
+                forced_quantum: 0,
+                method: MethodChoice::DFlash { proposals: 3 },
+                end_of_generation: EndOfGeneration::default(),
+                reasoning_budget: None,
+            };
+            let method = Arc::new(DFlash::new("dflash-test", 3).unwrap().adaptive());
+            let mut generation = Generation::new_with_method(
+                vec![TokenId(1), TokenId(2), TokenId(3), TokenId(4)],
+                InputLayout::new(4, Vec::new()).unwrap(),
+                options,
+                None,
+                method,
+            )
+            .unwrap();
+            generation
+                .set_prefix_reuse(if reusable {
+                    PrefixReuse::Reusable { partition: None }
+                } else {
+                    PrefixReuse::Transient
+                })
+                .unwrap();
+            generation.resume_at(None).unwrap();
+            generation
+        };
+
+        // 1. Transient max_tokens = 1: suppresses prefill feature demand and head priming.
+        let transient_one = make_dflash_gen(1, false);
+        let Ok(RoundStart::Target(started)) =
+            transient_one.start_round(RequestId(1), 2, FrontGrant::Plain)
+        else {
+            panic!("expected first prefill chunk");
+        };
+        assert_eq!(started.round_forward().demand, Demand::NONE);
+        assert!(started.round_forward().prime.is_none());
+        let transition = started
+            .prepare_round_transition(RequestId(1), &[], Vec::new(), None, &mut FailingReader)
+            .unwrap();
+        let (transient_one, effects) = started.commit(transition);
+        assert!(effects.operations.is_empty());
+
+        let Ok(RoundStart::Target(closing)) =
+            transient_one.start_round(RequestId(1), 2, FrontGrant::Plain)
+        else {
+            panic!("expected closing prefill chunk");
+        };
+        assert!(!closing.round_forward().demand.contains(Demand::FEATURES));
+        assert!(closing.round_forward().prime.is_none());
+        let closing_transition = closing
+            .prepare_round_transition(
+                RequestId(1),
+                &[TokenId(9)],
+                Vec::new(),
+                None,
+                &mut FailingReader,
+            )
+            .unwrap();
+        let (done, closing_effects) = closing.commit(closing_transition);
+        assert!(closing_effects.operations.is_empty());
+        assert_eq!(done.finish_reason(), Some(FinishReason::Length));
+
+        // 2. Reusable prefix with max_tokens = 1: still demands features for checkpointing.
+        let reusable_one = make_dflash_gen(1, true);
+        let Ok(RoundStart::Target(started)) =
+            reusable_one.start_round(RequestId(2), 2, FrontGrant::Plain)
+        else {
+            panic!("expected reusable prefill chunk");
+        };
+        assert!(started.round_forward().demand.contains(Demand::FEATURES));
+
+        // 3. Transient with max_tokens = 8: still demands features for subsequent draft rounds.
+        let transient_multi = make_dflash_gen(8, false);
+        let Ok(RoundStart::Target(started)) =
+            transient_multi.start_round(RequestId(3), 2, FrontGrant::Plain)
+        else {
+            panic!("expected multi-token prefill chunk");
+        };
+        assert!(started.round_forward().demand.contains(Demand::FEATURES));
     }
 }

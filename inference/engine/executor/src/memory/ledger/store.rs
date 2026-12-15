@@ -155,7 +155,7 @@ impl UnreadLedgers {
         let at = self.0.device.sampled(std::time::Instant::now());
         let device = self.0.device.read(at, reading);
         let host = (!Arc::ptr_eq(&self.0.device.store, &self.0.host.store)).then(|| self.0.host.read(at, reading));
-        (self.0, DeviceReading { device, host })
+        (self.0, DeviceReading { device, host, host_aperture_room: None })
     }
 }
 
@@ -539,7 +539,9 @@ impl DeviceLedgers {
     /// after an unmonitored idle sleep.
     pub fn read_after(&self, device: &seismic::Device, sample: &Sample, after_idle: bool) -> DeviceReading {
         let grant = device_grant(device.topology(), device.info(), sample);
-        self.read_granted_after(sample, grant, after_idle)
+        let mut reading = self.read_granted_after(sample, grant, after_idle);
+        reading.host_aperture_room = device.host_tier_headroom().map(|room| room.available);
+        reading
     }
 
     /// [`Self::read`] of `sample` where the device's grant is `grant`: each
@@ -557,34 +559,58 @@ impl DeviceLedgers {
         let at = sample.at();
         match (Arc::ptr_eq(&self.device.store, &self.host.store), grant) {
             (true, DeviceGrant::Host) => {
-                DeviceReading { device: self.host.read_after(at, Reading::host(sample.host()), after_idle), host: None }
+                DeviceReading {
+                    device: self.host.read_after(at, Reading::host(sample.host()), after_idle),
+                    host: None,
+                    host_aperture_room: None,
+                }
             }
             (true, DeviceGrant::Wired { working_set, left }) => {
                 DeviceReading {
                     device: self.host.read_after(at, Reading::unified_with_left(sample.host(), working_set, left), after_idle),
                     host: None,
+                    host_aperture_room: None,
                 }
             }
             (true, DeviceGrant::HostLimit { limit, dedicated }) => {
                 DeviceReading {
                     device: self.host.read_after(at, Reading::host_limit(sample.host(), limit).with_dedicated(dedicated), after_idle),
                     host: None,
+                    host_aperture_room: None,
                 }
             }
-            (true, DeviceGrant::HostBudget { capacity, left, dedicated }) => {
+            (true, DeviceGrant::HostBudget { capacity, left, dedicated, dedicated_left }) => {
                 DeviceReading {
-                    device: self.host.read_after(at, Reading::host_budget(sample.host(), capacity, left).with_dedicated(dedicated), after_idle),
+                    device: self.host.read_after(
+                        at,
+                        Reading::host_budget(sample.host(), capacity, left)
+                            .with_dedicated_free(dedicated, dedicated_left),
+                        after_idle,
+                    ),
                     host: None,
+                    host_aperture_room: None,
                 }
             }
             (false, DeviceGrant::Own { capacity, free, cache_reserve, reserve_policy }) => {
                 let host = self.host.read_after(at, Reading::host(sample.host()), after_idle);
                 let lag = own_lag(&self.device.store.identity, sample.host());
-                let reading = Reading::device(capacity, free, lag)
+                let user_limit = match &self.device.store.identity {
+                    seismic::StoreIdentity::DeviceMemory(phys) => sample
+                        .status()
+                        .sample
+                        .memory_limits
+                        .devices
+                        .get(phys)
+                        .copied()
+                        .filter(|l| !l.is_empty())
+                        .unwrap_or(sample.status().sample.memory_limits.vram),
+                    _ => seismic::StoreMemoryLimit::default(),
+                };
+                let reading = Reading::device_with_limits(capacity, free, lag, user_limit)
                     .with_cache_reserve(cache_reserve)
                     .with_reserve_policy(reserve_policy);
                 let device = self.device.read_after(at, reading, after_idle);
-                DeviceReading { device, host: Some(host) }
+                DeviceReading { device, host: Some(host), host_aperture_room: None }
             }
             #[cfg(test)]
             (false, DeviceGrant::Host)
@@ -593,7 +619,7 @@ impl DeviceLedgers {
             {
                 let device = self.device.read_after(at, Reading::host(sample.host()), after_idle);
                 let host = self.host.estimate();
-                DeviceReading { device, host: Some(host) }
+                DeviceReading { device, host: Some(host), host_aperture_room: None }
             }
             (unified, grant) => {
                 let stores = if unified { "one store" } else { "two stores" };
@@ -873,6 +899,24 @@ impl DeviceLedgers {
         Ok(MeasurementCharges { charges, _held: held })
     }
 
+    /// Mint temporary [`seismic::Charges`] for bounded transient allocations
+    /// (such as idle-boundary rehome wave-copy scratch or `<= 16 MiB` disk
+    /// import upload buffers) whose backing tensors drop before `f` returns.
+    pub fn with_transient_charges<T>(
+        &self,
+        device: &seismic::Device,
+        kind: CommittedKind,
+        f: impl FnOnce(&seismic::Charges) -> T,
+    ) -> T {
+        let charges = device.charges(|store| {
+            let ledger = self
+                .keeping(store)
+                .unwrap_or_else(|| panic!("invariant violated: device reaches {store:?}, a store its ledgers do not keep"));
+            Arc::new(ledger.growing(kind))
+        });
+        f(&charges)
+    }
+
     /// The ledger of the store `tier` lies in.
     pub fn of(&self, tier: BankTier) -> &Ledger {
         match tier {
@@ -1037,8 +1081,9 @@ pub enum DeviceGrant {
     HostLimit { limit: u64, dedicated: u64 },
     /// Unified host RAM bounded by a Vulkan heap budget (`left` left of
     /// `capacity` beyond current heap usage), plus any OS-unmanaged
-    /// DXGI-dedicated carve-out bytes spanned by the placement.
-    HostBudget { capacity: u64, left: u64, dedicated: u64 },
+    /// DXGI-dedicated carve-out bytes (`dedicated`) spanned by the placement
+    /// and their live unused portion (`dedicated_left`).
+    HostBudget { capacity: u64, left: u64, dedicated: u64, dedicated_left: u64 },
     /// A store of the device's own: `free` of its `capacity` that its grant
     /// leaves, read in step with what the ledger counts, plus an elastic-cache
     /// reserve kept free for external contexts (e.g. CUDA primary context
@@ -1060,6 +1105,11 @@ pub struct DeviceReading {
     pub(super) device: Estimate,
     /// Host RAM's, where it is a store apart from the device's.
     pub(super) host: Option<Estimate>,
+    /// Live driver-reported discrete host-tier aperture headroom from
+    /// `Device::host_tier_headroom()` (e.g. Windows WDDM `NON_LOCAL` budget
+    /// minus reserve and usage, or Vulkan non-device-local heap room), when
+    /// observed on an opened discrete device.
+    pub(super) host_aperture_room: Option<u64>,
 }
 
 impl DeviceReading {
@@ -1067,7 +1117,19 @@ impl DeviceReading {
     /// them from scripted readings.
     #[cfg(any(test, feature = "fixtures"))]
     pub fn of(device: Estimate, host: Option<Estimate>) -> Self {
-        Self { device, host }
+        Self { device, host, host_aperture_room: None }
+    }
+
+    /// Live discrete host-tier aperture headroom observed at this reading, if any.
+    pub fn host_aperture_room(&self) -> Option<u64> {
+        self.host_aperture_room
+    }
+
+    /// Attach a synthetic live discrete host-tier aperture room for unit tests.
+    #[cfg(test)]
+    pub fn with_host_aperture_room(mut self, room: u64) -> Self {
+        self.host_aperture_room = Some(room);
+        self
     }
 
     /// The estimates a load prices at this reading once `ledgers` hold
@@ -1484,20 +1546,25 @@ pub(crate) fn device_grant(
             }
             seismic::GrantKind::HostBudget => {
                 let (capacity, dedicated) = unified_totals(seismic::GrantKind::HostBudget);
-                let left = sample
+                let grant = sample
                     .grant
-                    .unwrap_or_else(|| panic!("invariant violated: {} read no grant with its usage", executor.selector()))
-                    .left
-                    .min(capacity);
-                DeviceGrant::HostBudget { capacity, left, dedicated }
+                    .unwrap_or_else(|| panic!("invariant violated: {} read no grant with its usage", executor.selector()));
+                let left = grant.left.min(capacity);
+                let dedicated_left = grant.device_local_left.unwrap_or(left).min(dedicated);
+                DeviceGrant::HostBudget { capacity, left, dedicated, dedicated_left }
             }
             seismic::GrantKind::DeviceUnopened => {
                 let store_id = first.store();
                 let capacity = store_capacity(store_id);
                 let free = sample.grant.map_or_else(grant_from_status, |grant| grant.left).min(capacity);
                 let used = capacity.saturating_sub(free);
-                let (cache_reserve, reserve_policy) =
+                let user_limit = sample.status().sample.memory_limits.for_store(topology, store_id);
+                let (mut cache_reserve, reserve_policy) =
                     discrete_own_cache_reserve(executor, capacity, used);
+                if reserve_policy == crate::memory::supply::DiscreteCacheReservePolicy::Fixed {
+                    cache_reserve =
+                        cache_reserve.saturating_sub(user_limit.reserve_bytes.unwrap_or(0));
+                }
                 DeviceGrant::Own { capacity, free, cache_reserve, reserve_policy }
             }
             seismic::GrantKind::DeviceOpened => {
@@ -1505,9 +1572,20 @@ pub(crate) fn device_grant(
                 let capacity = store_capacity(store_id);
                 let free = grant_from_status().min(capacity);
                 let used = capacity.saturating_sub(free);
-                let (cache_reserve, reserve_policy) =
+                let user_limit = sample.status().sample.memory_limits.for_store(topology, store_id);
+                let (mut cache_reserve, reserve_policy) =
                     discrete_own_cache_reserve(executor, capacity, used);
+                if reserve_policy == crate::memory::supply::DiscreteCacheReservePolicy::Fixed {
+                    cache_reserve =
+                        cache_reserve.saturating_sub(user_limit.reserve_bytes.unwrap_or(0));
+                }
                 DeviceGrant::Own { capacity, free, cache_reserve, reserve_policy }
+            }
+            seismic::GrantKind::DiscreteHostAperture => {
+                panic!(
+                    "invariant violated: {} DeviceOnly placement carries DiscreteHostAperture",
+                    executor.selector()
+                )
             }
         },
     }
@@ -1646,7 +1724,10 @@ mod tests {
             wired: None,
             harm: None,
             pressure: None,
+            psi_stall_us: None,
             lag: seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO },
+            user_reserve: 0,
+            user_cap: None,
         }
     }
 
@@ -1671,14 +1752,15 @@ mod tests {
             windows_host_sample(LUNAR_LAKE_WINDOWS_HOST, 24 * seismic::fixtures::GB),
         );
         let live_left = 16 * seismic::fixtures::GB;
-        sample.grant = Some(seismic::memory::Grant { left: live_left });
+        sample.grant = Some(seismic::memory::Grant::of(live_left));
 
         let grant = device_grant(&topology, vulkan, &sample);
         match grant {
-            DeviceGrant::HostBudget { capacity, left, dedicated } => {
+            DeviceGrant::HostBudget { capacity, left, dedicated, dedicated_left } => {
                 assert_eq!(capacity, LUNAR_LAKE_WINDOWS_HEAP);
                 assert_eq!(left, live_left);
                 assert_eq!(dedicated, LUNAR_LAKE_WINDOWS_DEDICATED);
+                assert_eq!(dedicated_left, LUNAR_LAKE_WINDOWS_DEDICATED);
             }
             other => panic!("expected HostBudget, got {other:?}"),
         }
@@ -1711,14 +1793,15 @@ mod tests {
             windows_host_sample(STRIX_HALO_WINDOWS_HOST, 20 * seismic::fixtures::GB),
         );
         let live_left = 100 * seismic::fixtures::GB;
-        sample.grant = Some(seismic::memory::Grant { left: live_left });
+        sample.grant = Some(seismic::memory::Grant::of(live_left));
 
         let grant = device_grant(&topology, vulkan, &sample);
         match grant {
-            DeviceGrant::HostBudget { capacity, left, dedicated } => {
+            DeviceGrant::HostBudget { capacity, left, dedicated, dedicated_left } => {
                 assert_eq!(capacity, expected_total);
                 assert_eq!(left, live_left);
                 assert_eq!(dedicated, STRIX_HALO_WINDOWS_DEDICATED);
+                assert_eq!(dedicated_left, STRIX_HALO_WINDOWS_DEDICATED);
             }
             other => panic!("expected HostBudget, got {other:?}"),
         }
@@ -1797,7 +1880,7 @@ mod tests {
         let host = windows_host_sample(32 * seismic::fixtures::GB, 16 * seismic::fixtures::GB);
         let mut sample = Sample::scripted(scope.changes(), host);
         let low_free = capacity - capacity / 4;
-        sample.grant = Some(seismic::memory::Grant { left: low_free });
+        sample.grant = Some(seismic::memory::Grant::of(low_free));
         let DeviceGrant::Own { cache_reserve, reserve_policy, .. } = device_grant(&topology, vulkan, &sample) else {
             panic!("expected Own grant for discrete Vulkan");
         };
@@ -1864,7 +1947,7 @@ mod tests {
         let scope = Ledgers::new();
         let host = windows_host_sample(32 * GIB, 16 * GIB);
         let mut sample = Sample::scripted(scope.changes(), host);
-        sample.grant = Some(seismic::memory::Grant { left: dxgi_budget });
+        sample.grant = Some(seismic::memory::Grant::of(dxgi_budget));
         let DeviceGrant::Own {
             capacity,
             free,

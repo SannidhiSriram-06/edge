@@ -200,10 +200,15 @@ pub(crate) use super::headroom::{
 #[derive(Clone, Copy, Debug)]
 pub struct Reading {
     total: u64,
-    /// OS-unmanaged device-dedicated bytes folded into `total` and
-    /// `supply.free_beyond_target` via [`Self::with_dedicated`] (e.g. Windows
-    /// DXGI BIOS carve-out on AMD/Intel APUs); `0` everywhere else.
+    /// OS-unmanaged device-dedicated bytes folded into `total` via
+    /// [`Self::with_dedicated`] / [`Self::with_dedicated_free`] (e.g. Windows
+    /// DXGI BIOS/VGM carve-out on AMD/Intel APUs); `0` everywhere else.
     dedicated: u64,
+    /// Unallocated portion of [`Self::dedicated`] folded into
+    /// `supply.free_beyond_target` (bounded by live device-local Vulkan heap
+    /// headroom so already-allocated or `dwm.exe`-occupied dedicated VRAM is
+    /// never double-counted as free supply).
+    dedicated_free: u64,
     supply: seismic::Supply,
     /// The OS's active reclaim band above the floor already subtracted from
     /// `supply.free_beyond_target` (`0` on non-host device stores).
@@ -216,6 +221,12 @@ pub struct Reading {
     /// Elastic VRAM cache reserve policy for discrete device stores
     /// (`Fixed`, `WddmLocal`, or `TtmSpill`).
     reserve_policy: DiscreteCacheReservePolicy,
+    /// Whether this reading represents an unwired unified GPU host store
+    /// (`Reading::host_limit` / `Reading::host_budget`), keeping
+    /// `StoreReserveKind::UnwiredUnified` structural even when `reclaim_band == 0`
+    /// without misclassifying `Reading::unified` (`DeviceGrant::Wired`) when
+    /// `sample.wired` is absent (#492).
+    unwired_uma: bool,
     /// A unified device's grant over host RAM (§4.3).
     grant: Option<HostGrant>,
     /// Host RAM's paging signals, where the store is host RAM.
@@ -224,6 +235,9 @@ pub struct Reading {
     /// store is host RAM and the OS reports them
     /// ([`seismic::HostSample::own_reclaimed`]).
     own_reclaimed: Option<seismic::OwnReclaimed>,
+    /// Hard ceiling on bytes Magnitude itself may hold in this store
+    /// (`MemoryLimits::max_bytes`). Never shifts `used = total - supply`.
+    user_cap: Option<u64>,
     lag: seismic::Lag,
 }
 
@@ -299,10 +313,12 @@ impl Reading {
         Self {
             total: sample.total,
             dedicated: 0,
+            dedicated_free: 0,
             supply: sample.supply,
             reclaim_band: sample.reclaim_band,
             cache_reserve: 0,
             reserve_policy: DiscreteCacheReservePolicy::Fixed,
+            unwired_uma: false,
             grant: None,
             paging: Some(Paging {
                 harm: sample.harm,
@@ -314,6 +330,7 @@ impl Reading {
                 counted: sample.counted,
             }),
             own_reclaimed: sample.own_reclaimed,
+            user_cap: sample.user_cap,
             lag: sample.lag,
         }
     }
@@ -364,7 +381,7 @@ impl Reading {
     /// Unified host RAM bounded by a static device ceiling `limit` (unified
     /// CUDA's total or usable memory on Linux or Windows).
     pub fn host_limit(sample: &seismic::HostSample, limit: u64) -> Self {
-        let mut reading = Self { grant: Some(HostGrant::Limit(limit)), ..Self::host(sample) };
+        let mut reading = Self { unwired_uma: true, grant: Some(HostGrant::Limit(limit)), ..Self::host(sample) };
         reading.cache_reserve = unified_gpu_bank_reserve(sample.reclaim_band, sample.page_bytes, sample.total);
         reading
     }
@@ -377,7 +394,7 @@ impl Reading {
     /// Where the grant leaves more than `capacity`.
     pub fn host_budget(sample: &seismic::HostSample, capacity: u64, left: u64) -> Self {
         assert!(left <= capacity, "invariant violated: a host-memory device grant leaves {left} of its {capacity} bytes");
-        let mut reading = Self { grant: Some(HostGrant::Budget { capacity, left }), ..Self::host(sample) };
+        let mut reading = Self { unwired_uma: true, grant: Some(HostGrant::Budget { capacity, left }), ..Self::host(sample) };
         reading.cache_reserve = unified_gpu_bank_reserve(sample.reclaim_band, sample.page_bytes, sample.total);
         reading
     }
@@ -385,17 +402,31 @@ impl Reading {
     /// Add `dedicated` bytes of OS-unmanaged device-dedicated memory (e.g.
     /// Windows DXGI `DedicatedVideoMemory` on an integrated GPU whose placement
     /// spans `[DeviceMemory(dedicated), HostRam(beyond)]`) to this unified
-    /// host reading's total and immediate free supply.
-    ///
-    /// Windows `GlobalMemoryStatusEx::ullTotalPhys` excludes BIOS-carved-out
-    /// dedicated memory (e.g. 96 GB on Strix Halo, 128 MiB on Intel Arc 140V),
-    /// while the unified Vulkan/CUDA grant spans both the dedicated carve-out
-    /// and shared system RAM.
-    pub fn with_dedicated(mut self, dedicated: u64) -> Self {
+    /// host reading's total, and fold only the unused portion into immediate
+    /// free supply (`dedicated.min(left)` when bounded by a live
+    /// [`HostGrant::Budget`], or `dedicated` when no live budget exists).
+    pub fn with_dedicated(self, dedicated: u64) -> Self {
+        let dedicated_free = match self.grant {
+            Some(HostGrant::Budget { left, .. }) => dedicated.min(left),
+            _ => dedicated,
+        };
+        self.with_dedicated_free(dedicated, dedicated_free)
+    }
+
+    /// Like [`Self::with_dedicated`], specifying the exact live unused portion
+    /// `dedicated_free` (clamped to `dedicated`) of the OS-unmanaged dedicated
+    /// carve-out (e.g. `dedicated.min(device_local_left)` on 2-heap Windows
+    /// Vulkan APUs). Keeps `total = os_ram + dedicated` constant while adding
+    /// only genuinely free dedicated VRAM to `supply.free_beyond_target`, so
+    /// already-allocated dedicated VRAM and competing `dwm.exe` occupancy are
+    /// never erased into `others == 0` or phantom `immediate_supply`.
+    pub fn with_dedicated_free(mut self, dedicated: u64, dedicated_free: u64) -> Self {
         if dedicated > 0 {
+            let free = dedicated_free.min(dedicated);
             self.dedicated = self.dedicated.saturating_add(dedicated);
+            self.dedicated_free = self.dedicated_free.saturating_add(free);
             self.total = self.total.saturating_add(dedicated);
-            let add = i64::try_from(dedicated).expect("dedicated memory fits i64");
+            let add = i64::try_from(free).expect("dedicated memory fits i64");
             self.supply.free_beyond_target = self.supply.free_beyond_target.saturating_add(add);
             if matches!(self.grant, Some(HostGrant::Limit(_) | HostGrant::Budget { .. })) {
                 self.cache_reserve = self
@@ -410,6 +441,10 @@ impl Reading {
         self.dedicated
     }
 
+    pub(crate) fn dedicated_free(&self) -> u64 {
+        self.dedicated_free
+    }
+
     /// A device store's reading: `free` of `capacity` its grant leaves
     /// (CUDA's free, Vulkan's budget less usage), its changes showing after
     /// `lag` (the device's, held by the machine's assessment).
@@ -417,9 +452,54 @@ impl Reading {
     /// # Panics
     /// Where the grant leaves more than the store's capacity.
     pub fn device(capacity: u64, free: u64, lag: seismic::Lag) -> Self {
-        assert!(free <= capacity, "invariant violated: a device's grant leaves {free} of its {capacity} bytes");
-        let supply = seismic::Supply { free_beyond_target: i64::try_from(free).expect("a store's bytes fit i64"), clean_cache: 0, cold_reclaimable: 0 };
-        Self { total: capacity, dedicated: 0, supply, reclaim_band: 0, cache_reserve: 0, reserve_policy: DiscreteCacheReservePolicy::Fixed, grant: None, paging: None, own_reclaimed: None, lag }
+        Self::device_with_limits(capacity, free, lag, seismic::StoreMemoryLimit::default())
+    }
+
+    /// A discrete device store's reading with configured `limit`
+    /// (`reserve_bytes` shifts both `total` and signed `free_beyond_target`
+    /// equally so `used = total - supply` stays exact; `max_bytes` sets
+    /// `user_cap` without shifting `used`).
+    ///
+    /// # Panics
+    /// Where the grant leaves more than the store's physical capacity.
+    pub fn device_with_limits(
+        physical_capacity: u64,
+        raw_free: u64,
+        lag: seismic::Lag,
+        limit: seismic::StoreMemoryLimit,
+    ) -> Self {
+        assert!(
+            raw_free <= physical_capacity,
+            "invariant violated: a device's grant leaves {raw_free} of its {physical_capacity} bytes"
+        );
+        let reserve = limit.reserve_bytes.unwrap_or(0).min(physical_capacity);
+        let total = physical_capacity.saturating_sub(reserve);
+        let free_beyond_target = (i128::from(raw_free) - i128::from(reserve))
+            .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+        let supply = seismic::Supply {
+            free_beyond_target,
+            clean_cache: 0,
+            cold_reclaimable: 0,
+        };
+        Self {
+            total,
+            dedicated: 0,
+            dedicated_free: 0,
+            supply,
+            reclaim_band: 0,
+            cache_reserve: 0,
+            reserve_policy: DiscreteCacheReservePolicy::Fixed,
+            unwired_uma: false,
+            grant: None,
+            paging: None,
+            own_reclaimed: None,
+            user_cap: limit.max_bytes,
+            lag,
+        }
+    }
+
+    pub(crate) fn user_cap(&self) -> Option<u64> {
+        self.user_cap
     }
 
     /// Attach an elastic-cache-only headroom reserve to a discrete device
@@ -460,14 +540,15 @@ impl Reading {
     /// [`Ceiling::execution_reserve`] so structural capacity agrees with live
     /// `Read::grant` and static assessment (`MemoryBudget::stable`).
     pub fn capacity(&self) -> u64 {
-        match self.grant {
+        let base = match self.grant {
             Some(HostGrant::Wired { ceiling, .. }) => {
                 self.total.min(ceiling.limit).saturating_sub(ceiling.execution_reserve())
             }
             Some(HostGrant::Limit(limit)) => self.total.min(limit),
             Some(HostGrant::Budget { capacity, .. }) => self.total.min(capacity),
             None => self.total,
-        }
+        };
+        self.user_cap.map_or(base, |cap| base.min(cap))
     }
 
     pub(crate) fn supply(&self) -> seismic::Supply {
@@ -532,7 +613,7 @@ impl Reading {
                 wired_limit: ceiling.limit,
             },
             (Some(HostGrant::Limit(_) | HostGrant::Budget { .. }), Some(_))
-                if self.cache_reserve > 0 =>
+                if self.unwired_uma || self.cache_reserve > 0 =>
             {
                 StoreReserveKind::UnwiredUnified {
                     cache_reserve: self.cache_reserve,
@@ -585,6 +666,7 @@ impl Reading {
                 unit,
                 guarantee,
                 cap: None,
+                user_cap: self.user_cap,
                 pressure: self.paging.and_then(|p| p.pressure),
                 allow_critical_veto: false,
             })
@@ -984,9 +1066,14 @@ impl Boundary {
         }
         let thrashing = confirmed_excess.is_some();
         let step_compression_harm = self.step.is_some_and(|step| {
+            let step_growth = held.saturating_sub(step.from);
+            let harm_threshold = (step_growth / 2)
+                .max(unit / 2)
+                .min(unit.max(threshold / 2))
+                .max(1);
             unit > 0
                 && (scarce_free || self.level.is_some())
-                && evicted_anon.saturating_sub(step.evicted_anon) >= unit.max(threshold / 2)
+                && evicted_anon.saturating_sub(step.evicted_anon) >= harm_threshold
         });
         match self.step {
             Some(step) if thrashing || step_compression_harm => {
@@ -1912,5 +1999,56 @@ Node 0, zone   Normal
         assert_eq!(windows_uma_bank_reserve(128 * GB), 2 * GB);
         assert_eq!(windows_uma_bank_reserve(GB), 256 * MB, "small synthetic store capped at total / 4");
         assert_eq!(windows_uma_bank_reserve(0), 0);
+    }
+
+    /// Regression for #383: a 1-slot (`unit = 85 MB`) bank growth under scarcity
+    /// on a 64 GB Mac that causes XNU to compress ~1 slot (`85 MB`) of other
+    /// apps (`evicted_anon += 85 MB`) must immediately trigger
+    /// `step_compression_harm` and cap at `step.from`, instead of slipping under
+    /// `threshold / 2` (`622 MB`) and ratcheting endlessly one slot at a time.
+    #[test]
+    fn issue_383_single_slot_compression_ratchet_caps_immediately_under_scarcity() {
+        let mut boundary = Boundary::default();
+        let start = Instant::now();
+        let unit = 85 * MB;
+        let band = 1244 * MB;
+        let page = 16 * 1024;
+        let mac_lag = Duration::from_secs(1);
+        let base = 42 * GB;
+        let grown = base + unit;
+
+        let make_obs = |at: Instant, held: u64, free: u64, evicted_anon: u64| Observed {
+            paging: Paging {
+                harm: Some(seismic::Harm { machine: 0, own: 0 }),
+                page_bytes: page,
+                cold: 0,
+                own_cold: None,
+                evicted_anon,
+                pressure: Some(seismic::PressureLevel::Normal),
+                counted: seismic::Counted { at, lag: mac_lag },
+            },
+            live_at: at,
+            reclaim_band: band,
+            held,
+            allocated: held,
+            live_allocated: held,
+            free,
+            room: free,
+            unit,
+            others_step: 0,
+            events: 0,
+            committed: 10 * GB,
+        };
+
+        // Baseline settled under scarcity.
+        boundary.observe(make_obs(start, base, 400 * MB, 2 * GB));
+        // Grow by 1 slot (`unit = 85 MB`) -> XNU compresses 85 MB of other apps.
+        let t1 = start + Duration::from_secs(2);
+        boundary.observe(make_obs(t1, grown, 400 * MB, 2 * GB + unit));
+        assert_eq!(
+            boundary.cap(),
+            Some(base),
+            "1-slot growth causing 1-slot OS compression under scarcity must cap at step.from immediately"
+        );
     }
 }

@@ -19,6 +19,11 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// Exclusive guard proving no host-gated `WAIT_VALUE_32` flight is active on
+/// the CUDA device for its lifetime ([`Device::drain_host_gated_flights`],
+/// [`Device::try_drain_host_gated_flights`]).
+pub struct HostGatedDrainGuard<'a>(#[allow(dead_code)] crate::driver::ChangingMemoryGuard<'a>);
+
 /// Per-device pool of completed CUDA [`Event`] handles, eliminating per-submission
 /// and per-transfer `cuEventCreate`/`cuEventDestroy_v2` driver calls on hot decode
 /// and DMA paths (those calls take `libcuda`'s context `pthread_rwlock_wrlock`,
@@ -511,12 +516,45 @@ impl Device {
         self.context.begin_host_gated_flight()
     }
 
+    /// Whether any compute-stream flight that may park on a host-signaled
+    /// `WAIT_VALUE_32` gate is currently active on this device. Lock-free on
+    /// the idle path; acquires no exclusive guard.
+    pub fn has_active_host_gated_flight(&self) -> bool {
+        self.context.has_active_host_gated_flight()
+    }
+
+    /// Lock-free check for whether any `Context::changing_memory()` call is
+    /// currently waiting or active on this device.
+    pub fn has_changing_memory_pending(&self) -> bool {
+        self.context.has_changing_memory_pending()
+    }
+
+    /// Wait (outside `device.native.order` and allocation permits) until all
+    /// active and waiting `Context::changing_memory()` calls have completed.
+    pub fn wait_for_changing_memory(&self) {
+        self.context.wait_for_changing_memory();
+    }
+
     /// Wait until every active host-gated `WAIT_VALUE_32` flight on the compute
-    /// stream has completed before submitting compute-stream slab moves
-    /// (`Slots::adopt` -> `encode_moves`), so an unordered transfer's
-    /// `wait_adopted()` can never block behind a parked `WAIT_VALUE_32` gate.
-    pub fn drain_host_gated_flights(&self) -> impl Drop + '_ {
-        self.context.changing_memory()
+    /// stream has completed, returning an exclusive [`HostGatedDrainGuard`].
+    ///
+    /// **Lock-ordering invariant**: `device.native.order` strictly precedes
+    /// `StackGrowth::memory_gate`. Callers MUST NEVER acquire
+    /// `device.native.order` while holding [`HostGatedDrainGuard`] (compute
+    /// submissions acquire `device.native.order` before
+    /// `begin_host_gated_flight()`, so reversing that order AB-BA deadlocks).
+    pub fn drain_host_gated_flights(&self) -> HostGatedDrainGuard<'_> {
+        HostGatedDrainGuard(self.context.changing_memory())
+    }
+
+    /// Non-blocking variant of [`Self::drain_host_gated_flights`]: acquires
+    /// the exclusive drain guard iff no host-gated `WAIT_VALUE_32` flight and
+    /// no concurrent memory change is active, otherwise returns `None`
+    /// immediately. Safe to call *inside* `device.native.order` because it
+    /// never blocks; callers MUST drop the returned guard before acquiring
+    /// any outer lock (and never acquire `device.native.order` while holding it).
+    pub fn try_drain_host_gated_flights(&self) -> Option<HostGatedDrainGuard<'_>> {
+        self.context.try_changing_memory().map(HostGatedDrainGuard)
     }
 
     /// The device's memory as a refusal reads it ([`device_free`]).
@@ -1463,17 +1501,7 @@ pub fn wddm_non_local_room(
     current_usage: u64,
     tracked_registered: u64,
 ) -> Option<(u64, u64)> {
-    if budget == 0 {
-        return None;
-    }
-    const MIB: u64 = 1 << 20;
-    let reserve = (budget / 16).clamp(256 * MIB, 1024 * MIB).min(budget);
-    let effective_usage = current_usage.max(tracked_registered);
-    let limit = budget.saturating_sub(reserve);
-    Some((
-        limit.saturating_sub(effective_usage),
-        effective_usage.saturating_sub(limit),
-    ))
+    seismic_topology::wddm_non_local_room(budget, current_usage, tracked_registered)
 }
 
 pub fn wddm_non_local_headroom(
@@ -1481,7 +1509,7 @@ pub fn wddm_non_local_headroom(
     current_usage: u64,
     tracked_registered: u64,
 ) -> Option<u64> {
-    wddm_non_local_room(budget, current_usage, tracked_registered).map(|(available, _)| available)
+    seismic_topology::wddm_non_local_headroom(budget, current_usage, tracked_registered)
 }
 
 fn transfer_error(

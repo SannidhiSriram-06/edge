@@ -12,6 +12,13 @@ use utoipa::ToSchema;
 
 static NEXT_HTTP_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 
+pub(crate) fn next_http_request_id() -> String {
+    format!(
+        "req_icn_{}",
+        NEXT_HTTP_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 /// Why a served model could not be bound, as the model source reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelUnavailable {
@@ -172,6 +179,30 @@ impl ApiError {
         )
     }
 
+    /// The transient overload refusal: the same classification the engine's
+    /// exhausted request capacity reports (`RequestError::Overloaded`), so a
+    /// request shed before it reaches the engine is retried exactly like one
+    /// the engine itself refused.
+    pub fn overloaded() -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            SERVER,
+            "overloaded",
+            true,
+            TRANSIENT_UNAVAILABLE.into(),
+        )
+    }
+
+    pub fn shutting_down() -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            SERVER,
+            "server_shutting_down",
+            false,
+            "server is shutting down".into(),
+        )
+    }
+
     #[must_use]
     pub fn with_param(mut self, param: &'static str) -> Self {
         self.body.param = Some(param.to_owned());
@@ -195,10 +226,7 @@ impl ApiError {
         if transient {
             insert_retry_after(&mut response);
         }
-        let request_id = format!(
-            "req_icn_{}",
-            NEXT_HTTP_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
-        );
+        let request_id = next_http_request_id();
         if let Ok(value) = request_id.parse() {
             response.headers_mut().insert("x-request-id", value);
         }
@@ -378,6 +406,14 @@ fn model_class(error: &ModelUnavailable) -> Class {
         ModelUnavailable::InstanceStopped => {
             (StatusCode::CONFLICT, MODEL, "model_instance_stopped", false)
         }
+        ModelUnavailable::Operation {
+            code, retryable, ..
+        } if code == "device_lost" => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            SERVER,
+            "device_lost",
+            *retryable,
+        ),
         ModelUnavailable::Operation { retryable, .. } => (
             StatusCode::CONFLICT,
             MODEL,
@@ -461,5 +497,43 @@ mod tests {
         assert_eq!(unsupported.status, StatusCode::CONFLICT);
         assert_eq!(unsupported.body.code, "unsupported_model");
         assert!(!unsupported.body.retryable);
+    }
+
+    #[test]
+    fn overloaded_request_is_503_without_bytes_wording() {
+        let api = ApiError::from(ServingError::Request(RequestError::Overloaded));
+        assert_eq!(api.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(api.body.code, "overloaded");
+        assert!(api.body.retryable);
+        assert!(api.body.message.starts_with(TRANSIENT_UNAVAILABLE));
+        assert!(
+            !api.body.message.contains("bytes"),
+            "overloaded error must never mention bytes: {}",
+            api.body.message
+        );
+    }
+
+    #[test]
+    fn operation_device_lost_maps_to_500_and_preserves_retryable() {
+        let tripped = ApiError::from(ServingError::Model(ModelUnavailable::Operation {
+            code: "device_lost".into(),
+            message: "circuit breaker tripped".into(),
+            retryable: false,
+        }));
+        assert_eq!(tripped.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(tripped.body.r#type, SERVER);
+        assert_eq!(tripped.body.code, "device_lost");
+        assert!(!tripped.body.retryable);
+        assert!(tripped.response().headers().get(axum::http::header::RETRY_AFTER).is_none());
+
+        let transient = ApiError::from(ServingError::Model(ModelUnavailable::Operation {
+            code: "device_lost".into(),
+            message: "transient GPU reset".into(),
+            retryable: true,
+        }));
+        assert_eq!(transient.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(transient.body.r#type, SERVER);
+        assert_eq!(transient.body.code, "device_lost");
+        assert!(transient.body.retryable);
     }
 }

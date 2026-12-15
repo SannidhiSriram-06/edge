@@ -278,7 +278,10 @@ fn bank_regrows_immediately_from_ledger_valuation_after_shrink() {
             wired: None,
             harm: Some(seismic::Harm { machine: 0, own: 0 }),
             pressure: Some(seismic::PressureLevel::Normal),
+            psi_stall_us: None,
             lag: NO_LAG,
+            user_reserve: 0,
+            user_cap: None,
         };
         ledger.read(ledger.sampled(at), Reading::host(&sample));
     };
@@ -385,6 +388,7 @@ fn a_built_pass_fronts_nothing_before_a_pass_is_timed() {
             rows: crate::CHAINED_ROWS,
             verifies: 3,
             whole,
+            yielded: false,
             overhead: None,
         };
         assert_eq!(
@@ -437,6 +441,7 @@ fn whole_bank_and_zero_miss_loads_price_verify_passes_and_transition_cleanly() {
         rows: crate::CHAINED_ROWS,
         verifies,
         whole,
+        yielded: false,
         overhead: overhead.map(magnitude_cost_model::VerifyOverhead::fixed),
     };
 
@@ -1297,7 +1302,10 @@ fn post_warmup_settled_read_absorbs_load_overhead_without_poisoning_pinned_headr
         wired: None,
         harm: Some(seismic::Harm { machine: 0, own: 0 }),
         pressure: Some(seismic::PressureLevel::Normal),
+        psi_stall_us: None,
         lag: NO_LAG,
+        user_reserve: 0,
+        user_cap: None,
     };
 
     let scope = Ledgers::new();
@@ -1410,6 +1418,7 @@ fn two_row_pricing_scales_verify_overhead_with_depth_instead_of_collapsing_to_fr
         rows: crate::CHAINED_ROWS,
         verifies: crate::experts::DEPTHS - 1,
         whole: true,
+        yielded: false,
         overhead: Some(overhead),
     };
 
@@ -1534,6 +1543,7 @@ fn slow_verify_falls_back_to_plain_and_reprobes_when_due() {
         rows: crate::CHAINED_ROWS,
         verifies: 4,
         whole: true,
+        yielded: false,
         overhead: None,
     };
 
@@ -1663,6 +1673,7 @@ fn verify_streak_reprobes_plain_and_plain_reprobe_obeys_backed_off_interval() {
         rows: crate::CHAINED_ROWS,
         verifies: 4,
         whole: true,
+        yielded: false,
         overhead: Some(magnitude_cost_model::VerifyOverhead::fixed(0.009)),
     };
     // Before verify_reprobe_interval: Regime chooses Verify (locked in over inflated 60 ms T(0)).
@@ -1803,6 +1814,7 @@ fn owner3_legal_width_beyond_learned_shadow_depth_receives_explicit_prior_never_
             rows: crate::CHAINED_ROWS,
             verifies: 15,
             whole: false,
+            yielded: false,
             overhead: None,
         };
         let front_regime = pricing
@@ -2101,6 +2113,7 @@ fn whole_bank_mtp_expands_without_empty_fresh_cliff_and_narrows_on_partial_or_dr
         rows: crate::CHAINED_ROWS,
         verifies: 15,
         whole,
+        yielded: false,
         overhead: Some(VerifyOverhead { fixed: 0.0052, per_step: 0.0030 }),
     };
 
@@ -3116,6 +3129,123 @@ fn continuous_marginal_valuation_prevents_bank_budget_thrash_with_prefix_and_idl
     }
 }
 
+/// Non-convex `Streamed -> Resident` coalition recovery: when an elastic bank
+/// whose ceiling reaches `whole` (`plan.whole_at(plan.ceiling)`) sits 2 slots
+/// short of `whole` and both `GraphSlots` (1 slot) and `Prefix` (1 slot) are
+/// held simultaneously, pricing the combined eviction across the
+/// `Streamed -> Resident` cliff ensures both caches yield so the bank recovers
+/// to 100% resident instead of deadlocking below `max_slots`.
+#[test]
+fn streamed_to_resident_coalition_elevates_graph_slots_and_prefix_together() {
+    use crate::domain::fixtures::{misses_at, price_growth};
+    use crate::memory::ledger::{CacheKind, CommittedKind, Reclaim};
+
+    for backend in bank_backends() {
+        let (mut domain, mut bindings) = banked(backend, 6, 4);
+        let row = bank_row(&domain);
+        let ledger = domain.resources.ledgers().device().clone();
+        let start = Instant::now();
+
+        price_growth(&mut domain, &mut bindings, misses_at(2, 10));
+        domain.served.borrow_mut().decode_steps = 500;
+        domain.served.borrow_mut().prompt_groups = 1;
+
+        let total = 8 * (1u64 << 30);
+        let read_dev = |at: Instant| {
+            let alloc = ledger.estimate().allocated();
+            ledger.read(
+                ledger.sampled(at),
+                Reading::device(total, total.saturating_sub(alloc), NO_LAG),
+            );
+        };
+        read_dev(start + Duration::from_millis(100));
+        read_dev(start + Duration::from_millis(200));
+
+        let preexisting_spare = ledger.estimate().cache_of(CacheKind::Spare);
+        let prefix_bytes = row + preexisting_spare;
+        let keep_free = row + prefix_bytes + row / 4;
+        let filler_bytes = ledger.estimate().bank_free().saturating_sub(keep_free);
+        let filler = ledger
+            .change(|keeping| ledger.claim_at(&keeping.claims(), None, CommittedKind::Load, filler_bytes))
+            .expect("filler claim fits");
+        ledger
+            .change(|_| filler.entry().take(&filler.entry().change(), filler_bytes, seismic::memory::Wiring::Pageable))
+            .expect("filler allocates");
+        read_dev(start + Duration::from_millis(300));
+
+        let prefix = ledger
+            .cache(CacheKind::Prefix, prefix_bytes, Reclaim::Unbacked)
+            .expect("prefix fits");
+        prefix.value(crate::memory::ledger::Value::recompute(
+            0.000_001,
+            1,
+            std::num::NonZeroU64::new(prefix_bytes).unwrap(),
+        ));
+
+        domain.with_family_mut(|f| f.release_group_retired = true);
+        let idle_claim = ledger
+            .change(|keeping| ledger.claim_at(&keeping.claims(), None, CommittedKind::GroupClass, row))
+            .expect("idle graph slots fit");
+        ledger
+            .change(|_| idle_claim.entry().take(&idle_claim.entry().change(), row, seismic::memory::Wiring::Pageable))
+            .expect("idle graph slots allocate");
+        ledger.change(|_| {
+            domain
+                .idle_class
+                .idle(Some(std::num::NonZeroUsize::new(1).unwrap()), [idle_claim]);
+        });
+        domain.idle_class.record_rebuild(0.000_01, false);
+        read_dev(start + Duration::from_millis(400));
+
+        domain.value_cache(None).unwrap();
+        let est = ledger.estimate();
+        assert!(
+            est.graph_slots_yield_to_bank(),
+            "{backend:?}: coalition pricing must yield cold GraphSlots to unlock whole bank"
+        );
+        assert!(
+            est.prefix_yields_to_bank(),
+            "{backend:?}: coalition pricing must yield cold Prefix to unlock whole bank"
+        );
+
+        // Now add a second GraphSlots claim so GraphSlots alone (`2 * row`)
+        // unlocks `whole` (`prefix_needed == 0`), and make `Prefix` warm enough
+        // to beat its own non-whole marginal value: coalition must NOT falsely
+        // elevate `prefix_val` when `GraphSlots` alone already reaches `whole`.
+        let extra_gs = ledger
+            .change(|keeping| ledger.claim_at(&keeping.claims(), None, CommittedKind::GroupClass, row))
+            .expect("second idle graph slots claim fits");
+        ledger
+            .change(|_| extra_gs.entry().take(&extra_gs.entry().change(), row, seismic::memory::Wiring::Pageable))
+            .expect("second idle graph slots allocate");
+        ledger.change(|_| {
+            domain.idle_class.idle(None, [extra_gs]);
+        });
+        // Warm Prefix beats its own 1-slot streamed marginal gain; if coalition
+        // wrongly credited `Streamed -> Resident` to Prefix despite
+        // `prefix_needed == 0`, this assertion would fail.
+        prefix.value(crate::memory::ledger::Value::recompute(
+            100.0,
+            1,
+            std::num::NonZeroU64::new(prefix_bytes).unwrap(),
+        ));
+        read_dev(start + Duration::from_millis(500));
+        domain.value_cache(None).unwrap();
+        let est_gs_alone = ledger.estimate();
+        assert!(
+            est_gs_alone.graph_slots_yield_to_bank(),
+            "{backend:?}: GraphSlots alone unlocking whole must still yield"
+        );
+        assert!(
+            !est_gs_alone.prefix_yields_to_bank(),
+            "{backend:?}: warm Prefix must NOT be elevated by coalition when GraphSlots alone unlocks whole"
+        );
+
+        drop(prefix);
+        drop(filler);
+    }
+}
+
 #[test]
 fn growth_releases_idle_class_ignores_state_pool_spare() {
     use crate::domain::BankHolding;
@@ -3619,4 +3749,406 @@ fn vision_graph_pool_releases_prior_classes_and_reclaims_idle_slots_without_idle
 
     drop(domain);
     let _ = std::fs::remove_dir_all(directory);
+}
+
+/// Regression for Fix 2: parking the drafter for `ParkReason::Prefill` reserves
+/// its footprint (`parked_bytes() > 0`) from elastic expert-bank growth, while
+/// `ParkReason::RuntimeYield` (`yield_drafter_for_bank`) reserves `0` bytes so
+/// the elastic bank immediately grows into the freed VRAM/UMA.
+#[test]
+fn runtime_yield_park_reserves_zero_vram_unlike_prefill_park() {
+    use super::ParkReason;
+    use crate::domain::ReservationLane;
+
+    let (directory, _, mut domain, mut bindings) =
+        crate::domain::fixtures::loaded::drafted_with_vision("runtime-yield-park-reason");
+
+    domain.bind_component(ReservationLane::Head).unwrap();
+    let head_bytes = domain.head_component.own_bytes().unwrap();
+    assert!(head_bytes > 0, "bound drafter must report non-zero weight bytes");
+    assert_eq!(domain.head_component.parked_bytes(), 0);
+
+    // Park with `ParkReason::Prefill`: must reserve the drafter's footprint.
+    let parked = domain
+        .head_component
+        .park_to_host(None, ParkReason::Prefill)
+        .unwrap();
+    assert!(parked.is_some());
+    assert_eq!(
+        domain.head_component.parked_bytes(),
+        head_bytes,
+        "Prefill park must reserve drafter bytes from elastic bank growth"
+    );
+
+    // Re-park with `ParkReason::RuntimeYield`: must reserve 0 bytes so the
+    // elastic bank can grow into the freed device memory immediately.
+    let (parked_comp, reason) = domain.head_component.take_parked().expect("parked head");
+    assert_eq!(reason, ParkReason::Prefill);
+    domain
+        .head_component
+        .put_parked(parked_comp, ParkReason::RuntimeYield);
+    assert!(domain.head_component.is_parked());
+    assert_eq!(
+        domain.head_component.parked_bytes(),
+        0,
+        "RuntimeYield park must reserve 0 bytes so expert bank expands immediately"
+    );
+
+    // Restoring from `RuntimeYield` park returns the head to bound cleanly.
+    let (restored_comp, reason) = domain.head_component.take_parked().expect("parked head");
+    assert_eq!(reason, ParkReason::RuntimeYield);
+    domain
+        .head_component
+        .put_parked(restored_comp, ParkReason::RuntimeYield);
+    let _ = &mut bindings;
+
+    drop(domain);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+/// Regression for Fix 1/2 pipelining: `plain_continuation_blocked` must NEVER
+/// consult `TwoRowPricing` on a non-fronting load (`!self.fronts()`, e.g.
+/// DFlash2 or adaptive non-fronting MTP), even when `head_store.is_some()`.
+#[test]
+fn plain_continuation_not_blocked_on_non_fronting_drafter() {
+    let (directory, _, domain, _bindings) =
+        crate::domain::fixtures::loaded::drafted_with_vision("non-fronting-continuation");
+    assert!(domain.head_store.is_some(), "fixture has an attached drafter head");
+    assert!(!domain.fronts(), "fixture is a non-fronting load");
+    assert!(
+        !domain.plain_continuation_blocked(1).unwrap(),
+        "non-fronting load must never block pipelined plain decode continuations"
+    );
+
+    drop(domain);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+/// Regression for #517: runtime drafter Trigger A (sustained plain decode) must
+/// also fire on dense models (`expert_bank().is_none()`), parking/unloading the
+/// drafter so subsequent prefills skip target feature fusion and head KV
+/// injection, and re-opening at idle once the backed-off re-probe interval
+/// elapses.
+#[test]
+fn dense_model_trigger_a_yields_drafter_and_reprobes_at_idle() {
+    use super::{DrafterYieldSignal, RUNTIME_YIELD_PLAIN_STREAK, RUNTIME_YIELD_REPROBE_BASE_STEPS};
+    use crate::domain::{ProgramFamily, ReservationLane};
+
+    let (directory, _, mut domain, mut bindings) =
+        crate::domain::fixtures::loaded::drafted_with_vision("dense-trigger-a-yield");
+
+    assert!(domain.family.expert_bank().is_none(), "fixture must be a dense model without an expert bank");
+    domain.bind_component(ReservationLane::Head).unwrap();
+    assert!(domain.head_component.is_bound_or_idle());
+    assert!(!domain.drafter_is_runtime_yielded());
+
+    // Below the streak threshold, the drafter stays resident.
+    domain.served.borrow_mut().decode_steps = RUNTIME_YIELD_PLAIN_STREAK;
+    let below = DrafterYieldSignal {
+        plain_streak: RUNTIME_YIELD_PLAIN_STREAK - 1,
+        draft_streak: 0,
+        draft_tps: None,
+        plain_seconds: None,
+    };
+    assert!(
+        !domain.evaluate_drafter_yield(&mut bindings, Some(below), None).unwrap(),
+        "plain streak below threshold must not yield drafter"
+    );
+    assert!(domain.head_component.is_bound_or_idle());
+
+    // Sustained plain decode yields the drafter on dense models too.
+    let sustained = DrafterYieldSignal {
+        plain_streak: RUNTIME_YIELD_PLAIN_STREAK,
+        draft_streak: 0,
+        draft_tps: None,
+        plain_seconds: None,
+    };
+    assert!(
+        domain.evaluate_drafter_yield(&mut bindings, Some(sustained), None).unwrap(),
+        "Trigger A must yield the drafter on dense models once plain_streak reaches threshold"
+    );
+    assert!(domain.drafter_is_runtime_yielded());
+    assert!(
+        !domain.head_component.is_bound_or_idle(),
+        "yielded drafter must be parked or unloaded, not resident"
+    );
+    assert_eq!(domain.head_component.parked_bytes(), 0);
+
+    // Before the re-probe interval elapses, idle check keeps the drafter yielded.
+    domain.maybe_open_drafter_reprobe_at_idle();
+    assert!(domain.drafter_is_runtime_yielded());
+
+    // Once `decode_steps` reaches the backed-off re-probe window at idle, the
+    // yield clears so the next request can re-probe drafting.
+    domain.served.borrow_mut().decode_steps += RUNTIME_YIELD_REPROBE_BASE_STEPS;
+    domain.maybe_open_drafter_reprobe_at_idle();
+    assert!(
+        !domain.drafter_is_runtime_yielded(),
+        "idle re-probe window must clear runtime yield once decode_steps elapses"
+    );
+
+    drop(domain);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+/// Regression for #532 / #383: partial `BankHolding::Table` growth (`to < sat`)
+/// must gain at least `max(table_block_bytes, est.block_unit())` so ±2–20 MiB
+/// wired jitter never fires synchronous `resize_table` calls (`28 -> 29`),
+/// while full table saturation (`to == sat`) or gains `>= block_unit` admit
+/// immediately.
+#[test]
+fn partial_table_growth_requires_store_block_unit_while_saturation_admits() {
+    use crate::domain::BankHolding;
+    use crate::experts::derived::{BankMove, BankShape, HoldingTarget};
+    use crate::memory::ledger::PoolClass;
+    use crate::planning::BankTier;
+
+    const MIB: u64 = 1 << 20;
+    const TABLE_BLOCK: u64 = 2 * MIB;
+    const STORE_UNIT: u64 = 72 * MIB;
+
+    let t0 = Instant::now();
+    let (device, host) = discrete_ledgers(t0);
+    let _pool = device.pool_block(
+        PoolClass::PRIMARY_RECORDS,
+        std::num::NonZeroU64::new(STORE_UNIT).unwrap(),
+    );
+    let t1 = t0 + Duration::from_millis(50);
+    device.read(device.sampled(t1), Reading::device(TOTAL, TOTAL / 2, NO_LAG));
+    assert_eq!(device.estimate().block_unit(), STORE_UNIT);
+
+    let ledger_of = |tier| match tier {
+        BankTier::Bank => &device,
+        BankTier::Host => &host,
+    };
+    let table_partial = HoldingTarget {
+        holding: BankHolding::Table { table: 0 },
+        tier: BankTier::Bank,
+        at: 28,
+        owed: 0,
+        prefill_reserve: 0,
+        device_headroom: None,
+        shape: BankShape::new(TABLE_BLOCK, 6, 224, 224),
+        charge: Box::new(|slots| slots * TABLE_BLOCK),
+    };
+    let no_refusal = [None; BankTier::COUNT];
+    let no_pause = [0.0; BankTier::COUNT];
+
+    // Active serving defers synchronous `Table` growth even when >= block_unit or saturating.
+    assert_eq!(
+        super::select_bank_move(&[(&table_partial, 64)], ledger_of, &no_refusal, &no_pause, 0, true, t1),
+        None,
+        "synchronous Table growth must be deferred while requests are actively serving"
+    );
+
+    // At idle (`serving = false`), sub-unit partial table growth (`28 -> 29`, `28 -> 35`) is suppressed.
+    assert_eq!(
+        super::select_bank_move(&[(&table_partial, 29)], ledger_of, &no_refusal, &no_pause, 0, false, t1),
+        None,
+        "2 MiB partial table growth below store block_unit must be suppressed"
+    );
+    assert_eq!(
+        super::select_bank_move(&[(&table_partial, 35)], ledger_of, &no_refusal, &no_pause, 0, false, t1),
+        None,
+        "14 MiB partial table growth below store block_unit must be suppressed"
+    );
+
+    // Partial table growth >= store block_unit (`28 -> 64` = 72 MiB) admits cleanly at idle.
+    assert_eq!(
+        super::select_bank_move(&[(&table_partial, 64)], ledger_of, &no_refusal, &no_pause, 0, false, t1),
+        Some((BankHolding::Table { table: 0 }, BankMove::Grow { to: 64 })),
+        "partial table growth >= store block_unit must admit at idle"
+    );
+
+    // Full saturation (`to == sat`, even with < block_unit remaining) admits cleanly at idle.
+    let table_near_sat = HoldingTarget {
+        holding: BankHolding::Table { table: 0 },
+        tier: BankTier::Bank,
+        at: 220,
+        owed: 0,
+        prefill_reserve: 0,
+        device_headroom: None,
+        shape: BankShape::new(TABLE_BLOCK, 6, 224, 224),
+        charge: Box::new(|slots| slots * TABLE_BLOCK),
+    };
+    assert_eq!(
+        super::select_bank_move(&[(&table_near_sat, 224)], ledger_of, &no_refusal, &no_pause, 0, false, t1),
+        Some((BankHolding::Table { table: 0 }, BankMove::Grow { to: 224 })),
+        "full table saturation must admit at idle even when remaining gap < store block_unit"
+    );
+}
+
+/// Regression test (#413): Trigger B memory-rent counterfactual must NEVER
+/// hallucinate faster plain decode from an uncalibrated `t_model_with` below
+/// `1 / draft_tps` for a negligible `+1 slot` growth (`192 -> 193`), must
+/// persist rejections across `bank_regime_epoch` changes caused by drafter
+/// park/restore (keying on `structural_epoch` + slot envelope), and must still
+/// admit genuine large bank-growth wins.
+#[test]
+fn counterfactual_rejects_uncalibrated_tiny_growth_and_persists_rejection() {
+    use super::{CounterfactualRejection, counterfactual_predicted_plain_tps};
+
+    // Exact #413 Req 5 failure: drafting at 85.4 tok/s (`t_draft = 11.71 ms`),
+    // `signal_plain_seconds = None`, uncalibrated `t_model_with = 10.98 ms`,
+    // `+1 slot` (`192 -> 193`) gives `t_model_without = 10.95 ms` (0.3% gain).
+    assert!(
+        counterfactual_predicted_plain_tps(1, 192, 193, 85.4, None, 0.01098, 0.01095, None).is_none(),
+        "tiny +1 slot modeled gain must never fire counterfactual when plain_seconds is unmeasured"
+    );
+
+    // Even with a stale `plain_seconds` faster than `t_draft_tok` from another
+    // workload, a tiny +1 slot modeled gain must not fire Trigger B (Trigger A
+    // owns plain-beats-draft at current_slots).
+    assert!(
+        counterfactual_predicted_plain_tps(1, 192, 193, 85.4, Some(0.0105), 0.01098, 0.01095, None).is_none(),
+        "tiny +1 slot modeled gain must not fire Trigger B even with stale plain_seconds"
+    );
+
+    // Genuine tight partial bank: freeing the drafter grows `20 -> 60` slots
+    // and cuts modeled step time by 30% (`0.050 -> 0.035`). Must fire!
+    let pred = counterfactual_predicted_plain_tps(1, 20, 60, 25.0, None, 0.050, 0.035, None);
+    assert!(pred.is_some(), "genuine 30% modeled bank-growth win must trigger counterfactual");
+    assert!(pred.unwrap() > 25.0 / 0.95);
+
+    // After a trial for `(structural_epoch=1, slots_before=20, target_slots=60)`
+    // reverts with measured plain = 20 tok/s (0.050 s), the same or smaller
+    // envelope MUST stay rejected in `structural_epoch = 1` (regardless of
+    // bank_regime_epoch bumps from park/restore).
+    let rejected = Some(CounterfactualRejection {
+        structural_epoch: 1,
+        slots_before: 20,
+        target_slots: 60,
+        measured_plain_seconds: 0.050,
+    });
+    assert!(
+        counterfactual_predicted_plain_tps(1, 20, 60, 25.0, None, 0.050, 0.035, rejected).is_none(),
+        "rejected counterfactual envelope must not re-fire in the same structural_epoch"
+    );
+    assert!(
+        counterfactual_predicted_plain_tps(1, 22, 60, 25.0, None, 0.050, 0.035, rejected).is_none(),
+        "narrower envelope within rejected structural_epoch must stay rejected"
+    );
+    // A structural regime transition (e.g. cold SSD -> warm RAM) clears the rejection.
+    assert!(
+        counterfactual_predicted_plain_tps(2, 20, 60, 25.0, None, 0.050, 0.035, rejected).is_some(),
+        "new structural_epoch must allow re-evaluation"
+    );
+}
+
+/// Regression for issue #382: `TwoRowPricing::built()` must honor
+/// `verify_reprobe` when `Regime::pass()` chooses `Form::Front(k >= 1)`,
+/// allowing a sustained multi-row front streak to reprobe `BuiltForm::Plain`
+/// and escape a stale cold-start `Plain(0)` baseline.
+#[test]
+fn front_depth_regime_honors_verify_reprobe_to_plain() {
+    use crate::RequestId;
+    use magnitude_cost_model::{Form, Needed, PathTerm, Terms, Waste};
+
+    let prices = crate::domain::fixtures::load_costs(None).prices;
+    let compute = |s: f64| Terms { compute: s, drive: 0.0, link: 0.0, cpu: 0.0, memory: 0.0 };
+    let path = PathTerm {
+        seconds: 0.0002,
+        wasted: Waste {
+            front: vec![Some(0.0); crate::experts::DEPTHS],
+            verify: vec![Some(0.0); crate::experts::DEPTHS],
+        },
+    };
+    let mut front_needed = [None; crate::experts::DEPTHS];
+    let mut verify_needed = [None; crate::experts::DEPTHS];
+    for d in 0..crate::experts::DEPTHS {
+        // Stale cold-start Front(0..3) = 150 misses vs warm Front(3) = 80 misses.
+        let m = if d < 3 { 150.0 } else { 80.0 };
+        front_needed[d] = Some(Needed::Executed(m));
+        verify_needed[d] = Some(Needed::Executed(m));
+    }
+    let mut terms = [None; crate::experts::DEPTHS];
+    terms[0] = Some(compute(0.008));
+    terms[3] = Some(compute(0.012));
+    let mut measured = crate::experts::Measured {
+        layers: 40,
+        depth: 3,
+        verifying: false,
+        terms,
+        verify_terms: [None; crate::experts::DEPTHS],
+        verify_samples: [0; crate::experts::DEPTHS],
+        plain_streak: 0,
+        plain_reprobe_interval: crate::experts::PLAIN_REPROBE_INTERVAL,
+        verify_streak: crate::experts::VERIFY_REPROBE_INTERVAL - 1,
+        verify_reprobe_interval: crate::experts::VERIFY_REPROBE_INTERVAL,
+        verify_reprobe_active: false,
+        paths: Some(vec![path]),
+        stall: Some(0.0),
+        front_stall: [Some(0.0); crate::experts::DEPTHS - 1],
+        verify_stall: [Some(0.0); crate::experts::DEPTHS - 1],
+        needed: [front_needed, verify_needed],
+        stand: Some(0.5),
+        accepts: [Some(0.2); crate::experts::DEPTHS - 1],
+        fresh: [Some(0.5); crate::experts::DEPTHS - 1],
+        held: Some(0.35),
+    };
+    let make_pricing = |m: crate::experts::Measured| super::TwoRowPricing {
+        measured: Some(m),
+        prices: prices.clone(),
+        depth: 0,
+        rows: 8,
+        whole: false,
+        verifies: 3,
+        overhead: Some(magnitude_cost_model::VerifyOverhead::fixed(0.015)),
+        yielded: false,
+    };
+    let requests = [RequestId(1)];
+
+    // Before reprobe threshold: regime selects Front(3) over stale Front(0).
+    let before = make_pricing(measured.clone());
+    assert_eq!(before.regime(1, 1).unwrap().unwrap().pass, Form::Front(3));
+    assert_eq!(
+        before.built(&requests, &requests).unwrap(),
+        crate::FrontPass::Built {
+            form: crate::BuiltForm::Front,
+            depths: std::collections::BTreeMap::from([(RequestId(1), 3)]),
+        }
+    );
+
+    // At VERIFY_REPROBE_INTERVAL: built() forces BuiltForm::Plain(0) to refresh Front(0).
+    measured.verify_streak = crate::experts::VERIFY_REPROBE_INTERVAL;
+    let reprobe = make_pricing(measured);
+    assert_eq!(
+        reprobe.built(&requests, &requests).unwrap(),
+        crate::FrontPass::Built {
+            form: crate::BuiltForm::Plain,
+            depths: std::collections::BTreeMap::new(),
+        }
+    );
+}
+
+/// Regression for issue #382: `DecodePriceCache` refreshes every step during
+/// warmup (`live_steps < 16`) and on any `measures_generation` or `bank_slots`
+/// change, while refreshing on a bounded logarithmic cadence in steady state.
+#[test]
+fn decode_price_cache_cadence_and_invalidation() {
+    use magnitude_cost_model::{DecodePrice, ExpertLines, FormSeconds, ReadLine, StreamedLayers};
+
+    let lines = ExpertLines::reference(4_000_000);
+    let streamed = StreamedLayers::new(vec![64; 4], 4, std::sync::Arc::from(vec![lines; 4]));
+    let read = ReadLine::new(1e-4, 1.0 / 4e9).unwrap();
+    let price = DecodePrice::prior(streamed, 1.0, read, FormSeconds { resident: 0.005, streamed: 0.007 });
+
+    let mut cache = super::super::DecodePriceCache {
+        measures_generation: 1,
+        bank_slots: 16,
+        live_steps: 4,
+        price: Some(price),
+        steps: Vec::new(),
+    };
+    assert!(cache.is_fresh(1, 16, 4));
+    assert!(!cache.is_fresh(1, 16, 5), "warmup steps < 16 must refresh immediately");
+    assert!(!cache.is_fresh(2, 16, 4), "measures_generation change must invalidate");
+    assert!(!cache.is_fresh(1, 17, 4), "bank_slots change must invalidate");
+
+    // Steady-state logarithmic cadence at live_steps = 100 (stride = (100 / 8).clamp(1, 16) = 12).
+    cache.live_steps = 100;
+    assert!(cache.is_fresh(1, 16, 100));
+    assert!(cache.is_fresh(1, 16, 111));
+    assert!(!cache.is_fresh(1, 16, 112), "must refresh once delta reaches stride");
+    assert!(!cache.is_fresh(1, 16, 50), "live_steps reset must invalidate");
 }

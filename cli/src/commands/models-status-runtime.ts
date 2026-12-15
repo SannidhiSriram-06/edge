@@ -1,5 +1,5 @@
 import {
-  catalogVariantOfName,
+  catalogVariantOfFamily,
   customModelDrafterOffer,
   drafterWithheldNote,
   missingModelPartOffers,
@@ -55,7 +55,7 @@ import {
   withResolvedModelId,
   type CliModelsClient,
 } from "./inference-client"
-import { formatContext } from "./inference-format"
+import { formatContext, formatContextArgument } from "./inference-format"
 import { LocalModelJsonSchema } from "./json-schemas"
 import {
   ensureTrailingNewline,
@@ -192,12 +192,12 @@ const modelStatus = (model: LocalModel): string => {
 
 const DRAFTER_TURNED_OFF = "Turned off"
 
-/** The recommended model this model is a variant of, by name when listed. */
+/** The recommended catalog family this model is a variant of, by name and base ID when listed. */
 const variantOfLabel = (model: LocalModel, models: readonly LocalModel[]): Option.Option<string> =>
   Option.isSome(model.explore) ? Option.none() : Option.map(model.presentation.variantOf, (variantOf) =>
-    Option.match(catalogVariantOfName(models, model.presentation.variantOf), {
+    Option.match(catalogVariantOfFamily(models, model.presentation.variantOf), {
       onNone: () => variantOf,
-      onSome: (name) => `${name} (${variantOf})`,
+      onSome: ({ displayName, groupId }) => `${displayName} (${groupId})`,
     }))
 
 /**
@@ -511,7 +511,7 @@ export const renderModelDetail = (view: ModelDetailView): string => {
           onNone: () => [],
           onSome: ({ tokens }) => [[
             "Context",
-            `Fits at ${formatContext(tokens)} - magnitude models context ${model.modelId} ${formatContext(tokens).toLowerCase()}`,
+            `Fits at ${formatContext(tokens)} - magnitude models context ${model.modelId} ${formatContextArgument(tokens)}`,
           ]] as const,
         },
       ),

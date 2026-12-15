@@ -15,9 +15,11 @@
 
 use super::{AssessmentFit, AssessmentFitVerdict, AssessmentMemoryCharge, ExecutionPlanDraft, PlannedDevice, StoreDemands};
 use crate::assessment::DomainFit;
-use crate::memory::headroom::{StoreHeadroomInput, StoreReservePolicy};
+use crate::memory::headroom::{
+    discrete_host_aperture, discrete_host_aperture_static, StoreHeadroomInput, StoreReservePolicy,
+};
 use crate::memory::ledger::{DeviceLedgers, DeviceReading};
-use crate::platform::{DomainRole, Fit, FitMode, SelectedDevice};
+use crate::platform::{DomainRole, Fit, FitMode, SelectedDevice, is_unified_host};
 use crate::PlanError;
 use seismic::{Contract, DeviceTopology, Executor, Status, StoreId};
 use serde::{Deserialize, Serialize};
@@ -66,6 +68,9 @@ pub struct WholeFit {
     pub limiting_required: u64,
     /// Available bytes in the limiting store (or device store when fitting).
     pub limiting_available: u64,
+    /// Whether `short` was caused by a single allocation exceeding
+    /// `max_allocation_bytes` rather than total store capacity/room.
+    pub single_allocation_short: bool,
 }
 
 /// The single memory budget owner shared by static assessment, device-free
@@ -171,7 +176,7 @@ impl MemoryBudget {
     ) -> Self {
         let at = reading.room_after(ledgers);
         let host_ram = topology.host_ram().id();
-        let unified_host = DomainRole::of(topology, executor, host_ram) == DomainRole::Allocation;
+        let unified_host = is_unified_host(topology, executor);
         let device_path = (!unified_host).then(|| {
             executor
                 .paths(Contract::DeviceOnly)
@@ -202,11 +207,19 @@ impl MemoryBudget {
                 .host
                 .as_ref()
                 .expect("invariant violated: split store demands require a host room reading");
+            let capacity = match discrete_host_aperture_static(topology, executor) {
+                Some(cap) => h.capacity().min(cap),
+                None => h.capacity(),
+            };
+            let mut available = h.pinned_room().min(capacity);
+            if let Some(live_aperture) = reading.host_aperture_room() {
+                available = available.min(live_aperture);
+            }
             Some(StoreBudget {
                 store: Some(host_ram),
                 role: DomainRole::Staging,
-                capacity: h.capacity(),
-                available: h.pinned_room(),
+                capacity,
+                available,
             })
         };
         let unified_host_ram = (unified_host && at.device.wired_limit().is_some()).then(|| {
@@ -383,7 +396,7 @@ impl MemoryBudget {
     ) -> Result<Self, PlanError> {
         let fit = Fit::new(topology, status);
         let host_ram = topology.host_ram().id();
-        let unified_host = DomainRole::of(topology, executor, host_ram) == DomainRole::Allocation;
+        let unified_host = is_unified_host(topology, executor);
         let device_placement = fit
             .placement(executor, Contract::DeviceOnly)
             .map_err(|error| PlanError::ResourcePlanning(error.to_string()))?;
@@ -399,14 +412,76 @@ impl MemoryBudget {
                     PlanError::ResourcePlanning("executor has no device storage path".into())
                 })?
         };
-        let (device_policy, dedicated) = StoreReservePolicy::from_executor(
+        let device_user_limit = status.sample.memory_limits.for_store(topology, device_store);
+        let device_user_cap = if unified_host {
+            status.sample.host.user_cap
+        } else {
+            device_user_limit.max_bytes
+        };
+        let os_ram = status
+            .sample
+            .host
+            .total
+            .min(topology.host_ram().capacity().value);
+        let (device_policy, dedicated) = StoreReservePolicy::from_executor_with_limits(
             topology,
             executor,
             &status.sample.host,
             device_placement.stable_bytes,
+            device_user_limit,
         );
-        let wired_reserve = device_policy.wired_execution_reserve();
-        let device_capacity = device_placement.stable_bytes.saturating_sub(wired_reserve);
+        // Physical/OS ceiling before applying `user_cap`, so `StoreReservePolicy::compute`
+        // deducts OS/driver scarcity reserves from physical/OS capacity and applies
+        // `user_cap` as a final upper bound without double-penalizing tight user caps.
+        let os_device_stable_bytes = if device_user_cap.is_some() {
+            let mut unclamped_status = status.clone();
+            unclamped_status.sample.host.user_cap = None;
+            unclamped_status.sample.memory_limits.host.max_bytes = None;
+            unclamped_status.sample.memory_limits.vram.max_bytes = None;
+            for lim in unclamped_status.sample.memory_limits.devices.values_mut() {
+                lim.max_bytes = None;
+            }
+            Fit::new(topology, &unclamped_status)
+                .placement(executor, Contract::DeviceOnly)
+                .map_or(device_placement.stable_bytes, |p| p.stable_bytes)
+        } else {
+            device_placement.stable_bytes
+        };
+        let os_device_ceiling_bytes = if mode == FitMode::Live && device_user_cap.is_some() {
+            let mut unclamped_status = status.clone();
+            unclamped_status.sample.host.user_cap = None;
+            unclamped_status.sample.memory_limits.host.max_bytes = None;
+            unclamped_status.sample.memory_limits.vram.max_bytes = None;
+            for lim in unclamped_status.sample.memory_limits.devices.values_mut() {
+                lim.max_bytes = None;
+            }
+            Fit::new(topology, &unclamped_status)
+                .placement(executor, Contract::DeviceOnly)
+                .map_or(device_placement.ceiling_bytes, |p| p.ceiling_bytes)
+        } else {
+            device_placement.ceiling_bytes
+        };
+        let pre_cache_capacity = device_policy.static_pre_cache_capacity_with_limits(
+            os_device_stable_bytes,
+            os_ram,
+            dedicated,
+            status.sample.host.user_reserve,
+            None,
+        );
+        let static_device_capacity = device_policy.static_capacity_with_limits(
+            os_device_stable_bytes,
+            os_ram,
+            dedicated,
+            status.sample.host.user_reserve,
+            device_user_cap,
+        );
+        let os_static_device_capacity = device_policy.static_capacity_with_limits(
+            os_device_stable_bytes,
+            os_ram,
+            dedicated,
+            status.sample.host.user_reserve,
+            None,
+        );
         let host_fit_opt = if !unified_host || device_policy.is_wired_unified() {
             Some(
                 fit.store(host_ram)
@@ -415,30 +490,31 @@ impl MemoryBudget {
         } else {
             None
         };
-        let host_immediate_supply = u64::try_from(
-            crate::memory::supply::Reading::host(&status.sample.host)
-                .with_dedicated(dedicated)
-                .immediate_supply()
-                .max(0),
-        )
-        .expect("a store's bytes fit u64");
         let device_headroom = match mode {
             FitMode::Stable => {
                 let immediate_budget = if device_policy.is_wired_unified() {
-                    host_fit_opt.map_or(device_capacity, |h| h.capacity_bytes)
+                    os_ram
                 } else {
-                    device_capacity
+                    pre_cache_capacity
+                };
+                let grant = if device_policy.is_unwired_unified() {
+                    Some(os_device_stable_bytes)
+                } else if unified_host {
+                    Some(pre_cache_capacity)
+                } else {
+                    None
                 };
                 device_policy.compute(StoreHeadroomInput {
-                    total: device_placement.stable_bytes,
-                    capacity: device_capacity,
-                    budget: device_capacity,
+                    total: os_device_stable_bytes,
+                    capacity: static_device_capacity,
+                    budget: pre_cache_capacity,
                     immediate_budget,
                     others: 0,
-                    grant: unified_host.then_some(device_capacity),
+                    grant,
                     unit: 0,
                     guarantee: 0,
                     cap: None,
+                    user_cap: device_user_cap,
                     pressure: None,
                     allow_critical_veto: false,
                 })
@@ -448,15 +524,15 @@ impl MemoryBudget {
                     Some(match status.sample.host.wired {
                         Some(wired) => {
                             let limit = match wired.limit {
-                                seismic::WiredLimit::OsDefault => device_placement.stable_bytes,
+                                seismic::WiredLimit::OsDefault => os_device_stable_bytes,
                                 seismic::WiredLimit::Set(bytes) => {
-                                    bytes.min(device_placement.stable_bytes)
+                                    bytes.min(os_device_stable_bytes)
                                 }
                             };
                             let reserve = status.sample.host.reclaim_band.min(limit);
                             limit.saturating_sub(wired.wire_count).saturating_sub(reserve)
                         }
-                        None => device_capacity,
+                        None => os_static_device_capacity,
                     })
                 } else if device_policy.is_unwired_unified() {
                     let grant_left = executor
@@ -472,12 +548,28 @@ impl MemoryBudget {
                             Some(left)
                         })
                         .fold(0u64, u64::saturating_add)
-                        .min(device_placement.stable_bytes);
+                        .min(os_device_stable_bytes);
                     Some(grant_left)
                 } else {
                     None
                 };
-                let mut live_budget = device_placement.ceiling_bytes.min(device_capacity);
+                let dedicated_free = match live_grant {
+                    Some(grant) if device_policy.is_unwired_unified() => dedicated.min(grant),
+                    _ => dedicated,
+                };
+                let host_immediate_supply = u64::try_from(
+                    crate::memory::supply::Reading::host(&status.sample.host)
+                        .with_dedicated_free(dedicated, dedicated_free)
+                        .immediate_supply()
+                        .max(0),
+                )
+                .expect("a store's bytes fit u64");
+                let live_ceiling_cap = if device_policy.is_unwired_unified() {
+                    os_device_stable_bytes
+                } else {
+                    os_static_device_capacity
+                };
+                let mut live_budget = os_device_ceiling_bytes.min(live_ceiling_cap);
                 if let Some(grant) = live_grant {
                     live_budget = live_budget.min(grant);
                 }
@@ -487,29 +579,28 @@ impl MemoryBudget {
                     live_budget
                 };
                 device_policy.compute(StoreHeadroomInput {
-                    total: device_capacity,
-                    capacity: device_capacity,
+                    total: live_ceiling_cap,
+                    capacity: static_device_capacity,
                     budget: live_budget,
                     immediate_budget,
-                    others: device_capacity.saturating_sub(live_budget),
+                    others: live_ceiling_cap.saturating_sub(live_budget),
                     grant: live_grant,
                     unit: 0,
                     guarantee: 0,
                     cap: None,
+                    user_cap: device_user_cap,
                     pressure: status.sample.host.pressure,
                     allow_critical_veto: false,
                 })
             }
         };
-        let device_available = match mode {
-            FitMode::Stable => device_headroom.resident_budget,
-            FitMode::Live => {
-                if device_policy.is_unwired_unified() {
-                    device_headroom.elastic_bank_budget
-                } else {
-                    device_headroom.resident_budget
-                }
+        let device_available = device_headroom.resident_budget;
+        let device_capacity = match mode {
+            FitMode::Stable => static_device_capacity,
+            FitMode::Live if device_policy.is_unwired_unified() => {
+                static_device_capacity.max(device_available)
             }
+            FitMode::Live => static_device_capacity,
         };
         let device = StoreBudget {
             store: Some(device_store),
@@ -521,12 +612,17 @@ impl MemoryBudget {
             None
         } else {
             let host_fit = host_fit_opt.expect("invariant violated: split topology has host_fit");
+            let host_aperture = discrete_host_aperture(topology, executor, status, mode);
+            let host_capacity = match host_aperture {
+                Some(aperture) => host_fit.capacity_bytes.min(aperture.static_usable),
+                None => host_fit.capacity_bytes,
+            };
             let host_available = match mode {
-                FitMode::Stable => host_fit.capacity_bytes,
+                FitMode::Stable => host_capacity,
                 FitMode::Live => {
                     let host_policy = StoreReservePolicy::host(
                         status.sample.host.reclaim_band,
-                        host_fit.capacity_bytes,
+                        host_capacity,
                     );
                     let host_imm = u64::try_from(
                         crate::memory::supply::Reading::host(&status.sample.host)
@@ -537,7 +633,7 @@ impl MemoryBudget {
                     host_policy
                         .compute(StoreHeadroomInput {
                             total: status.sample.host.total,
-                            capacity: host_fit.capacity_bytes,
+                            capacity: host_capacity,
                             budget: host_fit.headroom_bytes,
                             immediate_budget: host_imm,
                             others: status
@@ -545,20 +641,22 @@ impl MemoryBudget {
                                 .host
                                 .total
                                 .saturating_sub(host_fit.headroom_bytes),
-                            grant: None,
+                            grant: host_aperture.map(|aperture| aperture.live_usable),
                             unit: 0,
                             guarantee: 0,
                             cap: None,
+                            user_cap: status.sample.host.user_cap,
                             pressure: status.sample.host.pressure,
                             allow_critical_veto: false,
                         })
                         .pinned_budget
+                        .min(host_capacity)
                 }
             };
             Some(StoreBudget {
                 store: Some(host_ram),
                 role: DomainRole::Staging,
-                capacity: host_fit.capacity_bytes,
+                capacity: host_capacity,
                 available: host_available,
             })
         };
@@ -836,6 +934,7 @@ impl MemoryBudget {
             fit.limiting = Some(DomainRole::Allocation);
             fit.limiting_required = charge.largest_single_allocation_bytes;
             fit.limiting_available = self.max_allocation_bytes;
+            fit.single_allocation_short = true;
         }
         fit
     }
@@ -952,6 +1051,7 @@ impl MemoryBudget {
                                 limiting: short.map(|_| DomainRole::Allocation),
                                 limiting_required: device,
                                 limiting_available: device_avail,
+                                single_allocation_short: false,
                             }
                         } else {
                             let short = NonZeroU64::new(ram_short);
@@ -962,6 +1062,7 @@ impl MemoryBudget {
                                 limiting: short.map(|_| DomainRole::Allocation),
                                 limiting_required: total,
                                 limiting_available: ram.available,
+                                single_allocation_short: false,
                             }
                         }
                     }
@@ -974,6 +1075,7 @@ impl MemoryBudget {
                             limiting: short.map(|_| DomainRole::Allocation),
                             limiting_required: total,
                             limiting_available: device_avail,
+                            single_allocation_short: false,
                         }
                     }
                 }
@@ -993,6 +1095,7 @@ impl MemoryBudget {
                         limiting: short.map(|_| DomainRole::Allocation),
                         limiting_required: device,
                         limiting_available: device_avail,
+                        single_allocation_short: false,
                     }
                 } else {
                     let short = NonZeroU64::new(host_short);
@@ -1003,6 +1106,7 @@ impl MemoryBudget {
                         limiting: short.map(|_| DomainRole::Staging),
                         limiting_required: host,
                         limiting_available: host_avail,
+                        single_allocation_short: false,
                     }
                 }
             }
@@ -1307,9 +1411,10 @@ mod elastic_bank_budget_tests {
     /// VRAM capacity (`16 GiB`) while `MemoryBudget::live_status` tracks live
     /// dynamic `DxgiLocalBudget` (recovering when a low startup dip lifts) and
     /// bounds `for_elastic_bank()` via `DiscreteCacheReservePolicy::WddmLocal`;
-    /// Linux discrete CUDA leaves `for_elastic_bank()` unchanged.
+    /// Linux discrete CUDA applies `discrete_cuda_elastic_headroom` to
+    /// `for_elastic_bank()` while keeping full physical VRAM for resident plans.
     #[test]
-    fn memory_budget_for_elastic_bank_matches_wddm_policy_and_leaves_linux_cuda_full() {
+    fn memory_budget_for_elastic_bank_matches_wddm_and_linux_cuda_policies() {
         const MIB: u64 = 1 << 20;
         const GIB: u64 = 1 << 30;
         let luid = [0x40, 0x80, 0x16, 0x00, 0, 0, 0, 0];
@@ -1324,6 +1429,7 @@ mod elastic_bank_budget_tests {
         let mut adapter = seismic::fixtures::lunar_lake_windows().adapters.remove(0);
         adapter.luid = luid;
         adapter.dedicated = 16 * GIB;
+        adapter.shared = 32 * GIB;
         reports.adapters.push(adapter);
         let topology = seismic::fixtures::topology(&reports);
         let cuda = topology
@@ -1351,10 +1457,13 @@ mod elastic_bank_budget_tests {
             wired: None,
             harm: None,
             pressure: None,
+            psi_stall_us: None,
             lag: seismic::Lag {
                 release: std::time::Duration::ZERO,
                 growth: std::time::Duration::ZERO,
             },
+            user_reserve: 0,
+            user_cap: None,
         };
         let status_with = |live_dxgi: u64| seismic::Status {
             sample: seismic::Sample {
@@ -1366,6 +1475,7 @@ mod elastic_bank_budget_tests {
                     path_id,
                     Ok(seismic::Reported::new(live_dxgi, seismic::ReportedBy::DxgiLocalBudget)),
                 )],
+                memory_limits: seismic::MemoryLimits::default(),
             },
             runtime: seismic::RuntimeStatus::default(),
         };
@@ -1399,7 +1509,9 @@ mod elastic_bank_budget_tests {
             "elastic bank live budget applies WddmLocal reserve to live DXGI budget"
         );
 
-        // Linux discrete CUDA (`!is_wddm()`): `for_elastic_bank()` keeps full budget.
+        // Linux discrete CUDA (`!is_wddm()`, `DiscreteCacheReservePolicy::Fixed`):
+        // `for_elastic_bank()` applies `discrete_cuda_elastic_headroom` while
+        // `device.available` keeps full physical VRAM for resident plans.
         let linux_top = seismic::fixtures::recorded::rtx3090();
         let linux_cuda = linux_top
             .executors()
@@ -1414,11 +1526,17 @@ mod elastic_bank_budget_tests {
                 volumes: Vec::new(),
                 executors: vec![linux_cuda.id()],
                 grants: Vec::new(),
+                memory_limits: seismic::MemoryLimits::default(),
             },
             runtime: seismic::RuntimeStatus::default(),
         };
         let linux_stable = MemoryBudget::stable(&linux_top, linux_cuda, &linux_status).expect("linux stable");
-        assert_eq!(linux_stable.for_elastic_bank().device.available, linux_stable.device.available);
+        assert_eq!(
+            linux_stable.for_elastic_bank().device.available,
+            linux_stable.device.available
+                - crate::memory::supply::discrete_cuda_elastic_headroom(linux_stable.device.available),
+            "Linux discrete CUDA elastic bank budget applies discrete_cuda_elastic_headroom"
+        );
     }
 
     /// Workstream 4.1 parity proof: `MemoryBudget::stable`, `MemoryBudget::live_status`,
@@ -1456,7 +1574,10 @@ mod elastic_bank_budget_tests {
             wired: None,
             harm: Some(seismic::Harm { machine: 0, own: 0 }),
             pressure: Some(seismic::PressureLevel::Normal),
+            psi_stall_us: None,
             lag: seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO },
+            user_reserve: 0,
+            user_cap: None,
         };
         let make_status = |host: seismic::HostSample, exec_id: seismic::ExecutorId, grants| {
             seismic::Status {
@@ -1466,6 +1587,7 @@ mod elastic_bank_budget_tests {
                     volumes: Vec::new(),
                     executors: vec![exec_id],
                     grants,
+                    memory_limits: seismic::MemoryLimits::default(),
                 },
                 runtime: seismic::RuntimeStatus::default(),
             }
@@ -1488,11 +1610,18 @@ mod elastic_bank_budget_tests {
         assert!(expected_uma_reserve > 0);
 
         let gb10_stable = MemoryBudget::stable(&gb10, gb10_cuda, &gb10_status).unwrap();
+        let gb10_os_ram = (128 * GIB).min(gb10.host_ram().capacity().value);
+        let gb10_os_reserve = crate::memory::headroom::unwired_uma_os_reserve(gb10_os_ram);
+        let expected_gb10_static = gb10_os_ram
+            .saturating_sub(gb10_os_reserve)
+            .saturating_sub(expected_uma_reserve);
+        assert_eq!(gb10_stable.device.capacity, expected_gb10_static);
         assert_eq!(gb10_stable.device.available, gb10_stable.device.capacity);
+        assert!(!gb10_stable.live_below_capacity());
         assert_eq!(
             gb10_stable.for_elastic_bank().device.available,
-            gb10_stable.device.capacity - expected_uma_reserve,
-            "Unwired UMA stable.for_elastic_bank must deduct unified_gpu_bank_reserve"
+            expected_gb10_static,
+            "Unwired UMA stable budget already deducts OS headroom + unified_gpu_bank_reserve"
         );
 
         let gb10_live_status = MemoryBudget::live_status(&gb10, gb10_cuda, &gb10_status).unwrap();
@@ -1514,19 +1643,25 @@ mod elastic_bank_budget_tests {
             "Unwired UMA live_status.for_elastic_bank and Estimate::bank_budget must agree byte-for-byte"
         );
 
-        // Critical pressure vetoes optional unwired UMA elastic growth while
-        // keeping mandatory settlement room intact.
+        // An instantaneous Critical PSI tick with abundant free RAM does NOT
+        // collapse unwired UMA admissible capacity to 0 (sustained stalls are
+        // confirmed separately in `experts::bank::resize`, while scarcity/cap
+        // remain owned by `Boundary`).
         let mut crit_host = gb10_host;
         crit_host.pressure = Some(seismic::PressureLevel::Critical);
         let crit_sample = Sample::scripted(scope.changes(), crit_host);
         let (crit_ledgers, _) = DeviceLedgers::unified_in(&scope, shape())
             .read_granted(&crit_sample, DeviceGrant::HostLimit { limit: 120 * GIB, dedicated: 0 });
         let crit_est = crit_ledgers.device().estimate();
-        assert_eq!(crit_est.unwired_uma_import_room(0, 0), 0, "Critical pressure vetoes optional UMA growth");
+        assert_eq!(
+            crit_est.unwired_uma_import_room(0, 0),
+            30 * GIB - expected_uma_reserve,
+            "instantaneous Critical tick does not zero unwired UMA import capacity"
+        );
         assert_eq!(
             crit_est.unwired_uma_settlement_room(),
             30 * GIB - expected_uma_reserve,
-            "Critical pressure does not zero mandatory settlement room"
+            "instantaneous Critical tick does not zero settlement room"
         );
 
         // 2. Wired Unified (Apple Silicon M4 Pro Metal): live_status, live_ledger,
@@ -1745,5 +1880,642 @@ mod elastic_bank_budget_tests {
         assert_eq!(fit.verdict, AssessmentFitVerdict::Fits);
         // VRAM remains completely untouched by host credit.
         assert_eq!(split.credited_for(&charge).device.available, 24 * GIB);
+    }
+
+    /// Issue #492 regressions (Bug 1 + Bug 3):
+    /// 1. Static `MemoryBudget::stable` on unwired APUs deducts OS headroom +
+    ///    `cache_reserve`, respects Linux `amdgpu` DRM `vram_total + gtt_total`,
+    ///    preserves BIOS carve-outs (never clamping 64 GiB carve-out to MemTotal),
+    ///    and keeps `UnwiredUnified` structural even when `reclaim_band == 0`.
+    /// 2. Windows APU with `dedicated >= raw_total` (only a `DeviceMemory` path
+    ///    in `host_class_paths`) stays structurally unified across `StoreReservePolicy`,
+    ///    `MemoryBudget::stable`, and `AssessmentMemoryCharge::store_demands` with
+    ///    zero split-brain against `DeviceLedgers`.
+    #[test]
+    fn issue_492_apu_static_headroom_drm_aperture_and_windows_dedicated_ge_total_stay_unified() {
+        use std::time::{Duration, Instant, SystemTime};
+        const MIB: u64 = 1 << 20;
+        const GIB: u64 = 1 << 30;
+        let now = Instant::now();
+        let make_status = |total: u64, free: u64, exec_id: seismic::ExecutorId| seismic::Status {
+            sample: seismic::Sample {
+                taken: SystemTime::now(),
+                host: seismic::HostSample {
+                    at: now,
+                    page_bytes: 4096,
+                    total,
+                    supply: seismic::Supply {
+                        free_beyond_target: i64::try_from(free).unwrap(),
+                        clean_cache: 0,
+                        cold_reclaimable: 0,
+                    },
+                    reclaim_band: 0, // zero reclaim_band must still classify as UnwiredUnified!
+                    counted: seismic::Counted { at: now, lag: Duration::ZERO },
+                    cold: seismic::ColdPages::default(),
+                    evicted_anon: 0,
+                    own_reclaimed: None,
+                    wired: None,
+                    harm: None,
+                    pressure: None,
+                    psi_stall_us: None,
+                    lag: seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO },
+                    user_reserve: 0,
+                    user_cap: None,
+                },
+                volumes: Vec::new(),
+                executors: vec![exec_id],
+                grants: Vec::new(),
+                memory_limits: seismic::MemoryLimits::default(),
+            },
+            runtime: seismic::RuntimeStatus::default(),
+        };
+
+        // 1. 32 GiB Linux APU with 512 MiB BIOS carve-out + 15.75 GiB GTT aperture:
+        //    stable budget must stay below 16.25 GiB (minus cache_reserve), NOT 31.5 GiB!
+        let os_ram_32 = 31 * GIB + 512 * MIB;
+        let mut r32 = seismic::fixtures::linux_host(os_ram_32);
+        let mut vk32 = seismic::fixtures::strix_halo_linux_vulkan();
+        vk32.memory.drm = Some(seismic::DrmMemory {
+            vram_total: 512 * MIB,
+            gtt_total: 15 * GIB + 768 * MIB,
+        });
+        r32.vulkan.push(vk32);
+        let topo32 = seismic::fixtures::topology(&r32);
+        let exec32 = topo32.executors().iter().find(|e| e.backend() == BackendName::Vulkan).unwrap();
+        let status32 = make_status(os_ram_32, 24 * GIB, exec32.id());
+        let (policy32, ded32) = StoreReservePolicy::from_executor(
+            &topo32,
+            exec32,
+            &status32.sample.host,
+            16 * GIB + 256 * MIB,
+        );
+        assert!(policy32.is_unwired_unified(), "reclaim_band == 0 must stay UnwiredUnified");
+        assert_eq!(ded32, 512 * MIB);
+        let stable32 = MemoryBudget::stable(&topo32, exec32, &status32).unwrap();
+        assert!(stable32.host.is_none(), "APU stays unified");
+        assert!(!stable32.live_below_capacity(), "stable budget has available == capacity");
+        assert!(
+            stable32.device.capacity < 16 * GIB + 256 * MIB,
+            "32 GiB APU with 16.25 GiB DRM aperture must deduct cache_reserve below 16.25 GiB (got {})",
+            stable32.device.capacity
+        );
+        assert!(
+            stable32.device.capacity >= 15 * GIB,
+            "32 GiB APU with 16.25 GiB DRM aperture must keep >= 15 GiB usable (got {})",
+            stable32.device.capacity
+        );
+
+        // 2. 128 GiB Linux Strix Halo with 64 GiB BIOS carve-out + 64 GiB MemTotal + 32 GiB GTT:
+        //    stable budget preserves the 64 GiB carve-out + 32 GiB GTT minus cache_reserve (~94 GiB),
+        //    NOT clamped to 64 GiB MemTotal!
+        let mut r_halo = seismic::fixtures::linux_host(64 * GIB);
+        let mut vk_halo = seismic::fixtures::strix_halo_linux_vulkan();
+        vk_halo.memory.drm = Some(seismic::DrmMemory {
+            vram_total: 64 * GIB,
+            gtt_total: 32 * GIB,
+        });
+        r_halo.vulkan.push(vk_halo);
+        let topo_halo = seismic::fixtures::topology(&r_halo);
+        let exec_halo = topo_halo.executors().iter().find(|e| e.backend() == BackendName::Vulkan).unwrap();
+        let status_halo = make_status(64 * GIB, 50 * GIB, exec_halo.id());
+        let stable_halo = MemoryBudget::stable(&topo_halo, exec_halo, &status_halo).unwrap();
+        assert!(stable_halo.host.is_none());
+        assert!(
+            stable_halo.device.capacity > 90 * GIB && stable_halo.device.capacity < 96 * GIB,
+            "Strix Halo 64G carve-out + 32G GTT must budget ~94 GiB, got {}",
+            stable_halo.device.capacity
+        );
+
+        // 3. Windows Strix Halo where BIOS dedicated (96 GB) >= Vulkan heap sum (80 GB):
+        //    `host_class_paths` omits HostRam, yet `is_unified_host`, `StoreReservePolicy`,
+        //    `MemoryBudget::stable`, and `StoreDemands::from_claim_demand` MUST stay unified!
+        let mut r_win = seismic::fixtures::strix_halo_windows();
+        r_win.vulkan[0].memory.heaps[0].bytes = 20 * seismic::fixtures::GB;
+        r_win.vulkan[0].memory.heaps[1].bytes = 60 * seismic::fixtures::GB;
+        let topo_win = seismic::fixtures::topology(&r_win);
+        let exec_win = topo_win.executors().iter().find(|e| e.backend() == BackendName::Vulkan).unwrap();
+        assert_eq!(exec_win.paths(Contract::DeviceOnly).len(), 1, "dedicated >= raw_total emits 1 DeviceMemory path");
+        assert!(
+            crate::platform::is_unified_host(&topo_win, exec_win),
+            "Windows APU with dedicated >= raw_total must still be unified host"
+        );
+        let status_win = make_status(
+            seismic::fixtures::STRIX_HALO_WINDOWS_HOST,
+            20 * seismic::fixtures::GB,
+            exec_win.id(),
+        );
+        let (policy_win, ded_win) = StoreReservePolicy::from_executor(
+            &topo_win,
+            exec_win,
+            &status_win.sample.host,
+            80 * seismic::fixtures::GB,
+        );
+        assert!(policy_win.is_unwired_unified(), "must not misclassify as Discrete");
+        assert_eq!(ded_win, 80 * seismic::fixtures::GB);
+        let stable_win = MemoryBudget::stable(&topo_win, exec_win, &status_win).unwrap();
+        assert!(stable_win.host.is_none(), "must NOT split into separate host store");
+        let demands = crate::planning::StoreDemands::from_claim_demand(
+            &topo_win,
+            exec_win,
+            crate::memory::ClaimDemand {
+                device: 10 * GIB,
+                host: 2 * GIB,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            matches!(demands, crate::planning::StoreDemands::Unified { .. }),
+            "must classify StoreDemands as Unified, not Split"
+        );
+    }
+
+    /// Windows WDDM `NON_LOCAL` (Shared GPU Memory) ceiling and single-owner
+    /// reserve (`wddm_non_local_reserve`) bound `MemoryBudget::stable`,
+    /// `MemoryBudget::live_status`, and `MemoryBudget::live_ledger` identically
+    /// for both CUDA and Vulkan discrete GPUs, while leaving Linux CUDA and
+    /// unified memory completely untouched.
+    #[test]
+    fn wddm_non_local_host_aperture_bounds_stable_live_status_and_live_ledger() {
+        use crate::memory::ledger::{DeviceGrant, DeviceLedgers, Ledgers, LoadShape, Sample};
+        use crate::memory::headroom::DiscreteCacheReservePolicy;
+        use std::sync::Arc;
+
+        const MIB: u64 = 1 << 20;
+        const GIB: u64 = 1 << 30;
+        let now = std::time::Instant::now();
+        let make_host = |total: u64, free: u64| seismic::HostSample {
+            at: now,
+            page_bytes: 4096,
+            total,
+            supply: seismic::Supply {
+                free_beyond_target: free as i64,
+                clean_cache: 0,
+                cold_reclaimable: 0,
+            },
+            reclaim_band: 0,
+            counted: seismic::Counted { at: now, lag: std::time::Duration::ZERO },
+            cold: seismic::ColdPages::default(),
+            evicted_anon: 0,
+            own_reclaimed: None,
+            wired: None,
+            harm: None,
+            pressure: None,
+            psi_stall_us: None,
+            lag: seismic::Lag {
+                release: std::time::Duration::ZERO,
+                growth: std::time::Duration::ZERO,
+            },
+            user_reserve: 0,
+            user_cap: None,
+        };
+        let build_wddm = |vram: u64, ram: u64, shared: u64| {
+            let uuid = seismic::fixtures::rtx3090_uuid();
+            let luid = [0x40, 0x60, (ram / GIB) as u8, 0, 0, 0, 0, 0];
+            let mut reports =
+                seismic::fixtures::windows_host(ram, seismic::fixtures::STRIX_HALO_WINDOWS_OS);
+            let mut cuda = seismic::fixtures::rtx3090_cuda(uuid);
+            cuda.luid = Some(luid);
+            cuda.total = vram;
+            cuda.max_allocation = vram;
+            cuda.memory = seismic::fixtures::CudaMemory::Own {
+                usable: Ok(vram),
+            };
+            reports.cuda.push(cuda);
+            reports.vulkan.push(seismic::fixtures::vulkan(
+                uuid,
+                "NVIDIA GeForce RTX Discrete",
+                seismic::fixtures::RTX3090_VULKAN_DRIVER,
+                false,
+                &[(vram, true), (shared, false)],
+                seismic::fixtures::RTX4070_LAYOUT,
+                seismic::fixtures::NVIDIA_VULKAN_MAX_ALLOCATION,
+                Some(luid),
+            ));
+            reports.adapters.push(seismic::fixtures::AdapterReport {
+                luid,
+                dedicated: vram,
+                shared,
+            });
+            seismic::fixtures::topology(&reports)
+        };
+
+        // 1. Static ceilings across 16 GiB / 32 GiB / 64 GiB Windows WDDM systems (CUDA & Vulkan parity).
+        for (vram, ram, shared, expected_usable) in [
+            (8 * GIB, 16 * GIB, 8 * GIB, 7 * GIB + 512 * MIB),
+            (16 * GIB, 32 * GIB, 16 * GIB, 15 * GIB),
+            (16 * GIB, 64 * GIB, 32 * GIB, 31 * GIB),
+        ] {
+            let topo = build_wddm(vram, ram, shared);
+            for backend in [BackendName::Cuda, BackendName::Vulkan] {
+                let exec = topo.executors().iter().find(|e| e.backend() == backend).unwrap();
+                let dev_path = exec.paths(Contract::DeviceOnly)[0];
+                let shared_path = exec.paths(Contract::Shared)[0];
+                let status = seismic::Status {
+                    sample: seismic::Sample {
+                        taken: std::time::SystemTime::now(),
+                        host: make_host(ram, ram - 2 * GIB),
+                        volumes: Vec::new(),
+                        executors: vec![exec.id()],
+                        grants: vec![
+                            (dev_path, Ok(seismic::Reported::new(vram, seismic::ReportedBy::DxgiLocalBudget))),
+                            (shared_path, Ok(seismic::Reported::new(shared, seismic::ReportedBy::DxgiNonLocalBudget))),
+                        ],
+                        memory_limits: seismic::MemoryLimits::default(),
+                    },
+                    runtime: seismic::RuntimeStatus::default(),
+                };
+                let stable = MemoryBudget::stable(&topo, exec, &status).unwrap();
+                let host = stable.host.expect("discrete GPU has split host budget");
+                assert_eq!(host.capacity, expected_usable, "{backend:?} {ram}B RAM stable capacity");
+                assert_eq!(host.available, expected_usable, "{backend:?} {ram}B RAM stable available");
+            }
+        }
+
+        // 2. FitMode::Live takes min(OS pinned supply, live WDDM NON_LOCAL usable).
+        let topo16 = build_wddm(8 * GIB, 16 * GIB, 8 * GIB);
+        let cuda16 = topo16.executors().iter().find(|e| e.backend() == BackendName::Cuda).unwrap();
+        let dev_path = cuda16.paths(Contract::DeviceOnly)[0];
+        let shared_path = cuda16.paths(Contract::Shared)[0];
+        let status_of = |free_ram: u64, live_non_local: u64| seismic::Status {
+            sample: seismic::Sample {
+                taken: std::time::SystemTime::now(),
+                host: make_host(16 * GIB, free_ram),
+                volumes: Vec::new(),
+                executors: vec![cuda16.id()],
+                grants: vec![
+                    (dev_path, Ok(seismic::Reported::new(7 * GIB, seismic::ReportedBy::DxgiLocalBudget))),
+                    (shared_path, Ok(seismic::Reported::new(live_non_local, seismic::ReportedBy::DxgiNonLocalBudget))),
+                ],
+                memory_limits: seismic::MemoryLimits::default(),
+            },
+            runtime: seismic::RuntimeStatus::default(),
+        };
+        // 2a. Idle RAM (12 GiB free) > WDDM NON_LOCAL (8 GiB - 512 MiB = 7.5 GiB) -> bounded by 7.5 GiB.
+        let live_idle = MemoryBudget::live_status(&topo16, cuda16, &status_of(12 * GIB, 8 * GIB)).unwrap();
+        assert_eq!(live_idle.host.unwrap().available, 7 * GIB + 512 * MIB);
+        // 2b. Busy RAM (5 GiB free) < WDDM NON_LOCAL (7.5 GiB) -> bounded by 5 GiB OS RAM.
+        let live_busy_ram = MemoryBudget::live_status(&topo16, cuda16, &status_of(5 * GIB, 8 * GIB)).unwrap();
+        assert_eq!(live_busy_ram.host.unwrap().available, 5 * GIB);
+        // 2c. Competing GPU app shrinks live WDDM NON_LOCAL to 6 GiB -> 6 GiB - 384 MiB = 5.625 GiB.
+        let live_gpu_pressure = MemoryBudget::live_status(&topo16, cuda16, &status_of(12 * GIB, 6 * GIB)).unwrap();
+        assert_eq!(live_gpu_pressure.host.unwrap().available, 6 * GIB - 384 * MIB);
+
+        // 3. MemoryBudget::live_ledger respects both static aperture cap and live host_aperture_room.
+        let scope = Ledgers::new();
+        let sample = Sample::scripted(scope.changes(), make_host(16 * GIB, 12 * GIB));
+        let (ledgers, reading) = DeviceLedgers::discrete_in(
+            &scope,
+            Arc::new(LoadShape { stores: Vec::new() }),
+        )
+        .read_granted(
+            &sample,
+            DeviceGrant::Own {
+                capacity: 8 * GIB,
+                free: 7 * GIB,
+                cache_reserve: 0,
+                reserve_policy: DiscreteCacheReservePolicy::WddmLocal,
+            },
+        );
+        let ledger_static = MemoryBudget::live_ledger(&topo16, cuda16, &reading, &ledgers, 0);
+        assert_eq!(ledger_static.host.unwrap().capacity, 7 * GIB + 512 * MIB);
+        assert_eq!(ledger_static.host.unwrap().available, 7 * GIB + 512 * MIB);
+        let tightened_reading = reading.with_host_aperture_room(5 * GIB + 256 * MIB);
+        let ledger_live = MemoryBudget::live_ledger(&topo16, cuda16, &tightened_reading, &ledgers, 0);
+        assert_eq!(ledger_live.host.unwrap().available, 5 * GIB + 256 * MIB);
+
+        // 4. Negative control: Linux CUDA discrete keeps full 16 GiB host RAM (ungranted).
+        let mut linux_reports = seismic::fixtures::linux_host(16 * GIB);
+        let mut linux_cuda_rep = seismic::fixtures::rtx3090_cuda(seismic::fixtures::rtx3090_uuid());
+        linux_cuda_rep.luid = None;
+        linux_cuda_rep.total = 8 * GIB;
+        linux_cuda_rep.max_allocation = 8 * GIB;
+        linux_cuda_rep.memory = seismic::fixtures::CudaMemory::Own { usable: Ok(8 * GIB) };
+        linux_reports.cuda.push(linux_cuda_rep);
+        let linux_topo = seismic::fixtures::topology(&linux_reports);
+        let linux_exec = linux_topo.executors().iter().find(|e| e.backend() == BackendName::Cuda).unwrap();
+        let linux_status = seismic::Status {
+            sample: seismic::Sample {
+                taken: std::time::SystemTime::now(),
+                host: make_host(16 * GIB, 12 * GIB),
+                volumes: Vec::new(),
+                executors: vec![linux_exec.id()],
+                grants: Vec::new(),
+                memory_limits: seismic::MemoryLimits::default(),
+            },
+            runtime: seismic::RuntimeStatus::default(),
+        };
+        let linux_stable = MemoryBudget::stable(&linux_topo, linux_exec, &linux_status).unwrap();
+        assert_eq!(linux_stable.host.unwrap().capacity, 16 * GIB);
+        assert_eq!(linux_stable.host.unwrap().available, 16 * GIB);
+
+        // 5. UI / hardware snapshot invariant: `Fit::store(host_ram)` and
+        //    `topology.host_ram().capacity()` still report full 16 GiB System RAM
+        //    even when the discrete GPU's `HostRam` access path carries an 8 GiB
+        //    WDDM `DiscreteHostAperture` grant!
+        let status16 = status_of(10 * GIB, 8 * GIB);
+        assert_eq!(topo16.host_ram().capacity().value, 16 * GIB);
+        let host_store_fit = Fit::new(&topo16, &status16)
+            .store(topo16.host_ram().id())
+            .expect("host store fit");
+        assert_eq!(host_store_fit.capacity_bytes, 16 * GIB);
+        assert_eq!(host_store_fit.headroom_bytes, 10 * GIB);
+    }
+
+    /// Issue #511: Linux discrete Vulkan (e.g. RADV RX 7900 XTX with 24 GiB VRAM,
+    /// 62 GiB RAM, and a ~31 GiB GTT host-visible heap) exposes its full GTT
+    /// aperture minus `vulkan_non_device_local_submit_reserve` across `stable`,
+    /// `live_status`, and `live_ledger` (never clamped to POSIX `RLIMIT_MEMLOCK`
+    /// 8 MiB).
+    #[test]
+    fn linux_discrete_vulkan_gtt_host_aperture_preserves_full_gtt_room() {
+        use crate::memory::headroom::DiscreteCacheReservePolicy;
+        use crate::memory::ledger::{DeviceGrant, DeviceLedgers, Ledgers, LoadShape, Sample};
+        use std::sync::Arc;
+
+        const GIB: u64 = 1 << 30;
+        let vram = 24 * GIB;
+        let ram = 62 * GIB;
+        let gtt = 31 * GIB;
+        let now = std::time::Instant::now();
+        let make_host = |total: u64, free: u64| seismic::HostSample {
+            at: now,
+            page_bytes: 4096,
+            total,
+            supply: seismic::Supply {
+                free_beyond_target: free as i64,
+                clean_cache: 0,
+                cold_reclaimable: 0,
+            },
+            reclaim_band: 0,
+            counted: seismic::Counted { at: now, lag: std::time::Duration::ZERO },
+            cold: seismic::ColdPages::default(),
+            evicted_anon: 0,
+            own_reclaimed: None,
+            wired: None,
+            harm: None,
+            pressure: None,
+            psi_stall_us: None,
+            lag: seismic::Lag {
+                release: std::time::Duration::ZERO,
+                growth: std::time::Duration::ZERO,
+            },
+            user_reserve: 0,
+            user_cap: None,
+        };
+
+        let mut reports = seismic::fixtures::linux_host(ram);
+        reports.vulkan.push(seismic::fixtures::vulkan(
+            seismic::fixtures::rtx3090_uuid(),
+            "AMD Radeon RX 7900 XTX (RADV NAVI31)",
+            "Mesa 25.0 RADV",
+            false,
+            &[(vram, true), (gtt, false)],
+            seismic::fixtures::RTX4070_LAYOUT,
+            seismic::fixtures::NVIDIA_VULKAN_MAX_ALLOCATION,
+            None,
+        ));
+        let topo = seismic::fixtures::topology(&reports);
+        let vk = topo
+            .executors()
+            .iter()
+            .find(|e| e.backend() == BackendName::Vulkan)
+            .expect("discrete Linux Vulkan executor");
+        assert!(!vk.is_wddm());
+        let expected_usable = seismic::discrete_host_aperture_usable(
+            false,
+            gtt,
+            vram,
+            Some(vk.limits().allocations().least),
+        );
+        // Reserve is only ~96 MiB (4 * 24 MiB staging/upload/cmd headroom), so usable > 30.8 GiB.
+        assert!(expected_usable > 30 * GIB, "expected >30 GiB GTT usable, got {expected_usable}");
+
+        let dev_path = vk.paths(Contract::DeviceOnly)[0];
+        let shared_path = vk.paths(Contract::Shared)[0];
+        let status = seismic::Status {
+            sample: seismic::Sample {
+                taken: std::time::SystemTime::now(),
+                host: make_host(ram, 48 * GIB),
+                volumes: Vec::new(),
+                executors: vec![vk.id()],
+                grants: vec![
+                    (dev_path, Ok(seismic::Reported::new(23 * GIB, seismic::ReportedBy::VulkanHeapBudget))),
+                    (shared_path, Ok(seismic::Reported::new(gtt, seismic::ReportedBy::VulkanHeapBudget))),
+                ],
+                memory_limits: seismic::MemoryLimits::default(),
+            },
+            runtime: seismic::RuntimeStatus::default(),
+        };
+
+        let stable = MemoryBudget::stable(&topo, vk, &status).unwrap();
+        assert_eq!(stable.host.unwrap().capacity, expected_usable);
+        assert_eq!(stable.host.unwrap().available, expected_usable);
+
+        let live_status = MemoryBudget::live_status(&topo, vk, &status).unwrap();
+        assert_eq!(live_status.host.unwrap().available, expected_usable);
+
+        let scope = Ledgers::new();
+        let sample = Sample::scripted(scope.changes(), make_host(ram, 48 * GIB));
+        let (ledgers, reading) = DeviceLedgers::discrete_in(
+            &scope,
+            Arc::new(LoadShape { stores: Vec::new() }),
+        )
+        .read_granted(
+            &sample,
+            DeviceGrant::Own {
+                capacity: vram,
+                free: 23 * GIB,
+                cache_reserve: 0,
+                reserve_policy: DiscreteCacheReservePolicy::TtmSpill,
+            },
+        );
+        let reading = reading.with_host_aperture_room(expected_usable);
+        let live_ledger = MemoryBudget::live_ledger(&topo, vk, &reading, &ledgers, 0);
+        assert_eq!(live_ledger.host.unwrap().capacity, expected_usable);
+        assert_eq!(live_ledger.host.unwrap().available, expected_usable);
+    }
+
+    #[test]
+    fn memory_limits_unified_discrete_per_gpu_and_mesh_split() {
+        use seismic::{MemoryLimits, PhysicalIdentity, StoreMemoryLimit};
+        use std::collections::BTreeMap;
+
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let make_host = |total: u64, free: u64, limit: &StoreMemoryLimit| -> seismic::HostSample {
+            let mut h = crate::memory::ledger::tests::host_sample(total, free);
+            let extra = limit.reserve_bytes.unwrap_or(0).min(total);
+            h.total = total.saturating_sub(extra);
+            h.supply.free_beyond_target = h.supply.free_beyond_target.saturating_sub(extra as i64);
+            h.user_reserve = extra;
+            h.user_cap = limit.max_bytes;
+            h
+        };
+
+        // 1. Apple Silicon unified memory: host.max_bytes caps budget below OS wired limit,
+        //    never overrides a tighter OS wired limit, and leaves topology physical RAM untouched.
+        let mac_reports = seismic::fixtures::m4_pro();
+        let mac_phys_ram = mac_reports.host.value;
+        let mac_topo = seismic::fixtures::topology(&mac_reports);
+        let mac_exec = mac_topo
+            .executors()
+            .iter()
+            .find(|e| e.backend() == BackendName::Metal)
+            .unwrap();
+        let mac_free = mac_phys_ram.saturating_sub(8 * GIB);
+
+        let auto_status = seismic::Status {
+            sample: seismic::Sample {
+                taken: std::time::SystemTime::now(),
+                host: make_host(mac_phys_ram, mac_free, &StoreMemoryLimit::default()),
+                volumes: Vec::new(),
+                executors: vec![mac_exec.id()],
+                grants: Vec::new(),
+                memory_limits: MemoryLimits::default(),
+            },
+            runtime: seismic::RuntimeStatus::default(),
+        };
+        let auto_stable = MemoryBudget::stable(&mac_topo, mac_exec, &auto_status).unwrap();
+        assert_eq!(mac_topo.host_ram().capacity().value, mac_phys_ram);
+
+        let tight_cap = 20 * GIB;
+        let tight_mac_limits = MemoryLimits {
+            host: StoreMemoryLimit {
+                max_bytes: Some(tight_cap),
+                reserve_bytes: None,
+            },
+            ..Default::default()
+        };
+        let tight_mac_status = seismic::Status {
+            sample: seismic::Sample {
+                taken: std::time::SystemTime::now(),
+                host: make_host(mac_phys_ram, mac_free, &tight_mac_limits.host),
+                volumes: Vec::new(),
+                executors: vec![mac_exec.id()],
+                grants: Vec::new(),
+                memory_limits: tight_mac_limits,
+            },
+            runtime: seismic::RuntimeStatus::default(),
+        };
+        let tight_stable = MemoryBudget::stable(&mac_topo, mac_exec, &tight_mac_status).unwrap();
+        let tight_live = MemoryBudget::live_status(&mac_topo, mac_exec, &tight_mac_status).unwrap();
+        assert!(tight_stable.device.capacity <= tight_cap);
+        assert!(tight_stable.device.capacity < auto_stable.device.capacity);
+        assert!(tight_live.device.available <= tight_cap);
+        assert_eq!(mac_topo.host_ram().capacity().value, mac_phys_ram);
+
+        // User cap above OS wired ceiling never overrides OS wired ceiling.
+        let loose_mac_limits = MemoryLimits {
+            host: StoreMemoryLimit {
+                max_bytes: Some(mac_phys_ram),
+                reserve_bytes: None,
+            },
+            ..Default::default()
+        };
+        let loose_mac_status = seismic::Status {
+            sample: seismic::Sample {
+                taken: std::time::SystemTime::now(),
+                host: make_host(mac_phys_ram, mac_free, &loose_mac_limits.host),
+                volumes: Vec::new(),
+                executors: vec![mac_exec.id()],
+                grants: Vec::new(),
+                memory_limits: loose_mac_limits,
+            },
+            runtime: seismic::RuntimeStatus::default(),
+        };
+        let loose_stable = MemoryBudget::stable(&mac_topo, mac_exec, &loose_mac_status).unwrap();
+        assert_eq!(loose_stable.device.capacity, auto_stable.device.capacity);
+
+        // 2. Dual discrete GPUs: per-GPU override replaces global `vram` (never stacks)
+        //    and flows directly into asymmetric `MeshBudget` shares.
+        let uuid_a = [0x11u8; 16];
+        let uuid_b = [0x22u8; 16];
+        let mut gpu_reports = seismic::fixtures::linux_host(64 * GIB);
+        let mut cuda_a = seismic::fixtures::rtx3090_cuda(uuid_a);
+        cuda_a.luid = None;
+        cuda_a.total = 24 * GIB;
+        cuda_a.max_allocation = 24 * GIB;
+        cuda_a.memory = seismic::fixtures::CudaMemory::Own { usable: Ok(24 * GIB) };
+        let mut cuda_b = seismic::fixtures::rtx3090_cuda(uuid_b);
+        cuda_b.luid = None;
+        cuda_b.total = 24 * GIB;
+        cuda_b.max_allocation = 24 * GIB;
+        cuda_b.memory = seismic::fixtures::CudaMemory::Own { usable: Ok(24 * GIB) };
+        gpu_reports.cuda.push(cuda_a);
+        gpu_reports.cuda.push(cuda_b);
+        let gpu_topo = seismic::fixtures::topology(&gpu_reports);
+        let cuda_execs: Vec<_> = gpu_topo
+            .executors()
+            .iter()
+            .filter(|e| e.backend() == BackendName::Cuda)
+            .collect();
+        assert_eq!(cuda_execs.len(), 2);
+
+        let mut devices = BTreeMap::new();
+        devices.insert(
+            PhysicalIdentity::Uuid(uuid_a),
+            StoreMemoryLimit {
+                max_bytes: Some(8 * GIB),
+                reserve_bytes: None,
+            },
+        );
+        let mesh_limits = MemoryLimits {
+            host: StoreMemoryLimit {
+                max_bytes: Some(40 * GIB),
+                reserve_bytes: None,
+            },
+            vram: StoreMemoryLimit {
+                max_bytes: Some(16 * GIB),
+                reserve_bytes: None,
+            },
+            devices,
+        };
+        let gpu_status = seismic::Status {
+            sample: seismic::Sample {
+                taken: std::time::SystemTime::now(),
+                host: make_host(64 * GIB, 56 * GIB, &mesh_limits.host),
+                volumes: Vec::new(),
+                executors: cuda_execs.iter().map(|e| e.id()).collect(),
+                grants: Vec::new(),
+                memory_limits: mesh_limits,
+            },
+            runtime: seismic::RuntimeStatus::default(),
+        };
+        let budget_a = MemoryBudget::stable(&gpu_topo, cuda_execs[0], &gpu_status).unwrap();
+        let budget_b = MemoryBudget::stable(&gpu_topo, cuda_execs[1], &gpu_status).unwrap();
+        assert!(budget_a.device.capacity <= 8 * GIB);
+        assert!(budget_b.device.capacity <= 16 * GIB);
+        assert!(budget_b.device.capacity > budget_a.device.capacity);
+        assert_eq!(budget_a.host.unwrap().capacity, 40 * GIB);
+        assert_eq!(budget_b.host.unwrap().capacity, 40 * GIB);
+
+        let mesh = MeshBudget::from_budgets(vec![budget_a, budget_b]).unwrap();
+        assert!(mesh.devices[1].available > mesh.devices[0].available);
+        assert!(mesh.devices.iter().map(|d| d.available).sum::<u64>() <= 24 * GIB);
+
+        // 3. `Reading::device_with_limits` preserves exact `used = total - supply`
+        //    under both `reserve_bytes` and `max_bytes`.
+        let raw_free = 18 * GIB;
+        let physical = 24 * GIB;
+        let lag = seismic::Lag {
+            release: std::time::Duration::ZERO,
+            growth: std::time::Duration::ZERO,
+        };
+        let baseline_r = crate::memory::supply::Reading::device(physical, raw_free, lag);
+        let limited_r = crate::memory::supply::Reading::device_with_limits(
+            physical,
+            raw_free,
+            lag,
+            StoreMemoryLimit {
+                max_bytes: Some(12 * GIB),
+                reserve_bytes: Some(4 * GIB),
+            },
+        );
+        let baseline_used = i128::from(baseline_r.total()) - baseline_r.supply().signed_total();
+        let limited_used = i128::from(limited_r.total()) - limited_r.supply().signed_total();
+        assert_eq!(limited_used, baseline_used);
+        assert_eq!(limited_r.total(), 20 * GIB);
+        assert_eq!(limited_r.capacity(), 12 * GIB);
+        assert_eq!(limited_r.supply().total(), 14 * GIB);
     }
 }

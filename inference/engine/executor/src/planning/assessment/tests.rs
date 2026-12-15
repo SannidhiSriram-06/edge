@@ -1451,6 +1451,7 @@ fn checked_vision_family_bounds_exact_patch_classes() {
         merger: VisionMerger {
             norm: Some(layer_norm("post", 128)),
             reduction: CellReduction::Concatenate,
+            padding: Default::default(),
             standardize: None,
             projection_norm: None,
             stages: vec![
@@ -1467,6 +1468,7 @@ fn checked_vision_family_bounds_exact_patch_classes() {
             ],
             feed_forward: None,
             output_norm: None,
+            framing: None,
         },
     };
     // A C-RADIO-shaped tower: three register rows ahead of the patches
@@ -1491,6 +1493,7 @@ fn checked_vision_family_bounds_exact_patch_classes() {
     radio.merger = VisionMerger {
         norm: None,
         reduction: CellReduction::Concatenate,
+        padding: Default::default(),
         standardize: None,
         projection_norm: Some(VisionNorm::Rms {
             weight: Some(stored("mm.norm.weight", &[512])),
@@ -1516,6 +1519,7 @@ fn checked_vision_family_bounds_exact_patch_classes() {
         ],
         feed_forward: None,
         output_norm: None,
+        framing: None,
     };
     radio.validate().unwrap();
     for description in [description, radio] {
@@ -2174,6 +2178,7 @@ fn unopened(topology: &DeviceTopology) -> Status {
                 .map(|executor| executor.id())
                 .collect(),
             grants: Vec::new(),
+            memory_limits: seismic::MemoryLimits::default(),
         },
         runtime: Default::default(),
     }
@@ -4454,58 +4459,47 @@ fn idle_class_demand_deducts_prefill_arena_covered_by_shared_startup_arena() {
         "prefill_arena ({prefill_ws}) > shared arena ({readout_ws_smaller}) must demand full prefill_arena"
     );
 
-    // Context-specific override: a native 262K prefill arena (1.23 GB) exceeds
-    // the 494 MB shared startup arena, but overriding with the 64K arena
-    // (383 MB <= 494 MB) reduces demand to 0, while a 128K arena (664 MB >
-    // 494 MB) charges exactly 664 MB.
+    // Context-resolved bounds: a native 262K prefill arena (1.23 GB) exceeds
+    // the 494 MB shared startup arena, while a 64K context bound (383 MB <=
+    // 494 MB) reduces demand to 0 and a 128K context bound (664 MB > 494 MB)
+    // charges exactly 664 MB.
     let native_262k_ws = 1_227_442_688u64;
     let ctx_128k_ws = 664_000_000u64;
-    let mut native_bounds = make_bounds(readout_ws_covering);
-    native_bounds.target.prefill_arena =
-        crate::planning::ByPass::of(pass, |_| Ok::<_, String>(native_262k_ws)).unwrap();
-    native_bounds.target.group_demand = crate::planning::ByPass::of(pass, |_| {
-        Ok::<_, String>(ClaimDemand {
-            device: native_262k_ws,
-            ..Default::default()
+    let make_ctx_bounds = |arena: u64| {
+        let mut bounds = make_bounds(readout_ws_covering);
+        bounds.target.prefill_arena =
+            crate::planning::ByPass::of(pass, |_| Ok::<_, String>(arena)).unwrap();
+        bounds.target.group_demand = crate::planning::ByPass::of(pass, |_| {
+            Ok::<_, String>(ClaimDemand {
+                device: arena,
+                ..Default::default()
+            })
         })
-    })
-    .unwrap();
+        .unwrap();
+        bounds
+    };
     assert_eq!(
-        native_bounds
+        make_ctx_bounds(native_262k_ws)
             .idle_class_demand(pass, limits, &load, true, seismic::GraphCost::None)
             .unwrap()
             .device,
         native_262k_ws
     );
     assert_eq!(
-        native_bounds
-            .idle_class_demand_with_prefill_arena(
-                pass,
-                limits,
-                &load,
-                true,
-                seismic::GraphCost::None,
-                Some(prefill_ws),
-            )
+        make_ctx_bounds(prefill_ws)
+            .idle_class_demand(pass, limits, &load, true, seismic::GraphCost::None)
             .unwrap()
             .device,
         0,
-        "64K prefill_arena override ({prefill_ws}) <= shared arena ({readout_ws_covering}) must demand 0"
+        "64K prefill_arena ({prefill_ws}) <= shared arena ({readout_ws_covering}) must demand 0"
     );
     assert_eq!(
-        native_bounds
-            .idle_class_demand_with_prefill_arena(
-                pass,
-                limits,
-                &load,
-                true,
-                seismic::GraphCost::None,
-                Some(ctx_128k_ws),
-            )
+        make_ctx_bounds(ctx_128k_ws)
+            .idle_class_demand(pass, limits, &load, true, seismic::GraphCost::None)
             .unwrap()
             .device,
         ctx_128k_ws,
-        "128K prefill_arena override ({ctx_128k_ws}) > shared arena ({readout_ws_covering}) must demand exact override"
+        "128K prefill_arena ({ctx_128k_ws}) > shared arena ({readout_ws_covering}) must demand exact arena"
     );
 }
 
@@ -5005,5 +4999,71 @@ fn phase_b2_vision_prices_max_of_upload_and_runtime_graph_storage() {
             upload_region_bytes: 12_000_000,
             recorded_upload_bytes: 0,
         }
+    );
+}
+
+#[test]
+fn short_context_decode_steady_bytes_strips_unallocated_kv_and_adds_extra_bank_bytes() {
+    let weight_demand = ClaimDemand {
+        device: 10 * GIB,
+        host: 6 * GIB,
+        ..ClaimDemand::default()
+    };
+    let bounds = AssessmentMemoryBounds {
+        graph_bytes: 2 * GIB - AttestedPrograms::DEVICE_BYTES,
+        graph_upload_bytes: 0,
+        recorded_graph_bytes: 0,
+        recorded_graph_upload_bytes: 0,
+        qualification_peak_bytes: 4 * GIB,
+        target_upload_peak_bytes: 256 << 20,
+        head_upload_peak_bytes: 0,
+        component_upload_bytes: 0,
+        vision_runtime_graph: VisionGraphRuntimeBounds::default(),
+        sealed_graph_host_bytes: SealedGraphHostBytes {
+            at_most: 0,
+            at_least: 0,
+        },
+        bound_graph_host_bytes: 0,
+        drafter_graph_host_bytes: 0,
+        host_process: NO_HOST_PROCESS,
+        device_process: NO_DEVICE_PROCESS,
+    };
+    let full_state = 4 * GIB;
+    let startup_state = 512 << 20;
+    let extra_bank = 3 * GIB;
+    let charge = AssessmentMemoryCharge::compose(
+        weight_demand.checked_bytes().unwrap(),
+        weight_demand,
+        bounds,
+        full_state,
+        startup_state,
+        0,
+        0,
+        crate::PassLaunches::FLOOR,
+    )
+    .unwrap();
+
+    // Split discrete GPU (RTX 3090): device steady = 10 GiB weights + 2 GiB
+    // prepared + 512 MiB startup_state + 3 GiB extra_bank (unallocated KV
+    // stripped, host weights excluded).
+    let split_topology = recorded::rtx3090();
+    let split_executor = executor(&split_topology, BackendName::Cuda);
+    assert_eq!(
+        charge
+            .short_context_decode_steady_bytes(extra_bank, &split_topology, split_executor)
+            .unwrap(),
+        10 * GIB + 2 * GIB + startup_state + extra_bank
+    );
+
+    // Unified memory (Apple M4 Pro): both device and host weights share the
+    // allocation store, so short-context steady = 16 GiB weights + 2 GiB
+    // prepared + 512 MiB startup_state + 3 GiB extra_bank.
+    let uma_topology = recorded::m4_pro();
+    let uma_executor = executor(&uma_topology, BackendName::Metal);
+    assert_eq!(
+        charge
+            .short_context_decode_steady_bytes(extra_bank, &uma_topology, uma_executor)
+            .unwrap(),
+        16 * GIB + 2 * GIB + startup_state + extra_bank
     );
 }

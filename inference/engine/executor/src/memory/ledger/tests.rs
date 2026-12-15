@@ -106,7 +106,10 @@ pub(crate) fn host_sample(total: u64, available: u64) -> seismic::HostSample {
         wired: None,
         harm: Some(seismic::Harm { machine: 0, own: 0 }),
         pressure: Some(seismic::PressureLevel::Normal),
+        psi_stall_us: None,
         lag: NOW,
+        user_reserve: 0,
+        user_cap: None,
     }
 }
 
@@ -224,7 +227,7 @@ fn a_free_the_driver_shows_late_stays_the_drivers_until_it_shows() {
                     *charged = (unheld > 0).then(|| seismic::memory::Charge::took(&driver.change(), &driver, unheld, Pageable));
                 });
             }
-            seismic::memory::Grant { left: TOTAL - usage }
+            seismic::memory::Grant::of(TOTAL - usage)
         };
         let (sampled, grant, ()) = Sampled::reconciled(&ledger.store.changes, &|| at, reconcile, &|| ()).expect("no change of another thread is beside it");
         ledger.read(sampled, device(TOTAL, grant.left));
@@ -1971,7 +1974,10 @@ fn linux_unified_host_prices_cuda_and_vulkan_grants_without_wired_figures() {
         wired: None,
         harm: None,
         pressure: None,
+        psi_stall_us: None,
         lag: seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO },
+        user_reserve: 0,
+        user_cap: None,
     };
 
     // Unified CUDA on GB10: `path.grant()` is `CudaTotalMemory` (`GB10_CUDA_TOTAL`), `wired` is `None`.
@@ -1989,22 +1995,48 @@ fn linux_unified_host_prices_cuda_and_vulkan_grants_without_wired_figures() {
         "without PSI harm monitoring, Linux retains clean page cache while withholding cold_reclaimable (#418)"
     );
 
-    // With PSI harm monitoring (`harm: Some(...)`, as on GB10 Linux), cold_reclaimable is also usable (`120 GB`).
+    // Issue #492: even with PSI harm monitoring (`harm: Some(...)`, as on GB10 Linux),
+    // unwired UMA (`HostLimit` / `HostBudget`) excludes swap-backed `cold_reclaimable`
+    // (`116 GB`, not `120 GB`) so mandatory admissions never push anonymous pages to
+    // swap and trigger TTM hangs, while plain CPU (`DeviceGrant::Host`) still includes
+    // monitored `cold_reclaimable` (`120 GB`).
     let mut monitored_gb10 = linux_gb10.clone();
     monitored_gb10.harm = Some(seismic::Harm { machine: 0, own: 0 });
     let monitored_scope = Ledgers::new();
-    let monitored_sample = Sample::scripted(monitored_scope.changes(), monitored_gb10);
-    let (_, monitored_reading) = DeviceLedgers::unified_in(&monitored_scope, shape())
+    let monitored_sample = Sample::scripted(monitored_scope.changes(), monitored_gb10.clone());
+    let (monitored_ledgers, monitored_reading) = DeviceLedgers::unified_in(&monitored_scope, shape())
         .read_granted(&monitored_sample, DeviceGrant::HostLimit { limit: seismic::fixtures::GB10_CUDA_TOTAL, dedicated: 0 });
     assert_eq!(monitored_reading.device.wired_limit(), None);
-    assert_eq!(monitored_reading.device.budget(), 120 * GB, "monitored Linux host supply includes clean cache and cold_reclaimable");
+    assert_eq!(
+        monitored_reading.device.budget(),
+        116 * GB,
+        "unwired UMA excludes swap-backed cold_reclaimable even when PSI harm is monitored (#492)"
+    );
+    // Mandatory Load admission must refuse bytes that would consume swap-backed cold_reclaimable.
+    assert!(
+        monitored_ledgers
+            .device()
+            .change(|keeping| monitored_ledgers.device().claim_at(&keeping.claims(), None, CommittedKind::Load, 118 * GB))
+            .is_err(),
+        "unwired UMA mandatory Load must not admit into swap-backed cold_reclaimable"
+    );
+
+    let monitored_cpu_scope = Ledgers::new();
+    let monitored_cpu_sample = Sample::scripted(monitored_cpu_scope.changes(), monitored_gb10);
+    let (_, monitored_cpu_reading) = DeviceLedgers::unified_in(&monitored_cpu_scope, shape())
+        .read_granted(&monitored_cpu_sample, DeviceGrant::Host);
+    assert_eq!(
+        monitored_cpu_reading.device.budget(),
+        120 * GB,
+        "monitored plain CPU host supply still includes clean cache and cold_reclaimable"
+    );
 
     // Unified Vulkan on GB10: `path.grant()` is `VulkanHeaps` (`GB10_VULKAN_HEAP` < `112 GB` supply).
     let vulkan_scope = Ledgers::new();
     let vulkan_sample = Sample::scripted(vulkan_scope.changes(), linux_gb10.clone());
     let vulkan_left = seismic::fixtures::GB10_VULKAN_HEAP - 4 * GB;
     let (_, vulkan_reading) = DeviceLedgers::unified_in(&vulkan_scope, shape())
-        .read_granted(&vulkan_sample, DeviceGrant::HostBudget { capacity: seismic::fixtures::GB10_VULKAN_HEAP, left: vulkan_left, dedicated: 0 });
+        .read_granted(&vulkan_sample, DeviceGrant::HostBudget { capacity: seismic::fixtures::GB10_VULKAN_HEAP, left: vulkan_left, dedicated: 0, dedicated_left: 0 });
     assert_eq!(vulkan_reading.device.wired_limit(), None);
     assert_eq!(vulkan_reading.device.budget(), vulkan_left, "bounded by the Vulkan heap budget left");
 
@@ -3088,8 +3120,8 @@ fn bank_growth_room_partial_prefix_boundary_and_unwired_uma_zero_growth() {
         "7 x 1 MiB prefix units at 3 MiB below reserve fund 4 MiB growth and must charge all 7 MiB"
     );
 
-    // Unwired UMA store: nominal free supply exists via `cold_reclaimable`
-    // (8 GB), while `immediate_supply` is 0 and `cache_reserve` is 2 GB.
+    // Unwired UMA store: `cold_reclaimable` (8 GB) is excluded even for mandatory
+    // admission (#492), while `immediate_supply` is 0 and `cache_reserve` is 2 GB.
     let (_uma_scope, uma, _uma_pool) = host();
     let mut uma_clock = Clock::new();
     let base = host_sample(64 * GB, 0);
@@ -3109,7 +3141,7 @@ fn bank_growth_room_partial_prefix_boundary_and_unwired_uma_zero_growth() {
     );
     let uma_est = uma.estimate();
     assert!(uma_est.is_unwired_unified_host(), "configured as unwired unified host");
-    assert!(uma_est.free() > 0, "nominal free() is non-zero via cold_reclaimable");
+    assert_eq!(uma_est.free(), 0, "unwired UMA free() excludes swap-backed cold_reclaimable (#492)");
     assert_eq!(
         uma_est.bank_growth_room(0, false, 0),
         0,
@@ -3260,9 +3292,10 @@ fn bank_growth_room_partial_prefix_boundary_and_unwired_uma_zero_growth() {
         "GraphSlots release still yields 0 net gain under competing unbacked commitments"
     );
 
-    // `PressureLevel::Critical` vetoes optional bank growth in both
-    // `unwired_uma_grow_room` and `bank_growth_room` even with abundant
-    // immediate supply and victim caches.
+    // An instantaneous `PressureLevel::Critical` tick with abundant immediate
+    // supply (and no standing `Boundary` cap) does NOT collapse unwired UMA
+    // admissible capacity to 0; sustained host stalls are confirmed in the
+    // resize guard while `Boundary` owns scarcity + `cap` + `admits_growth`.
     let t4 = t3 + Duration::from_secs(1);
     let crit_sample = seismic::HostSample {
         at: t4,
@@ -3277,23 +3310,28 @@ fn bank_growth_room_partial_prefix_boundary_and_unwired_uma_zero_growth() {
     let u2_crit = uma2.estimate();
     assert_eq!(
         u2_crit.unwired_uma_grow_room(prefill_reserve, 0).saturating_sub(10 * GB),
-        0,
-        "Critical pressure vetoes unwired_uma_grow_room"
+        uma_grow_comp,
+        "instantaneous Critical tick with abundant supply does not zero unwired_uma_grow_room"
     );
     assert_eq!(
         u2_crit.bank_growth_room(0, false, prefill_reserve),
-        0,
-        "Critical pressure vetoes base bank_growth_room"
+        uma_grow_comp,
+        "instantaneous Critical tick with abundant supply preserves base bank_growth_room"
     );
     assert_eq!(
         u2_crit.bank_growth_room(GB, false, prefill_reserve),
-        0,
-        "Critical pressure vetoes Prefix-victim bank_growth_room"
+        uma_grow_comp + GB,
+        "instantaneous Critical tick with abundant supply preserves Prefix-victim bank_growth_room"
     );
+    // Live swap-out (`newly_evicted`) reduces live unwired UMA immediate-supply
+    // headroom byte-for-byte: here immediate-supply headroom is `24 - 2 - 1 - 3 = 18 GB`
+    // (grant-clamped to 5 GB), so 15 GB of live swap-out pulls headroom down to 3 GB.
+    let mut swapped_sample = crit_sample.clone();
+    swapped_sample.evicted_anon = 15 * GB;
     assert_eq!(
-        u2_crit.bank_growth_room(2 * GB, true, prefill_reserve),
-        0,
-        "Critical pressure vetoes GraphSlots-victim bank_growth_room"
+        u2_crit.live_uma_bank_headroom(&swapped_sample, prefill_reserve, 0, 0),
+        3 * GB,
+        "live swap-out (newly_evicted) must deduct from live_uma_bank_headroom byte-for-byte"
     );
 }
 
@@ -5382,7 +5420,10 @@ fn wired_metal_prefix_and_bank_caches_exclude_cold_reclaimable() {
         }),
         harm: Some(seismic::Harm { machine: 0, own: 0 }),
         pressure: Some(seismic::PressureLevel::Normal),
+        psi_stall_us: None,
         lag: seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO },
+        user_reserve: 0,
+        user_cap: None,
     };
     ledger.read(ledger.sampled(at), Reading::unified(&sample, 48 * GB));
 
@@ -5958,4 +5999,328 @@ fn take_unclaimed_never_yields_bank_or_starves_committed_group_class_claim() {
         load.entry().freed(&load.entry().change(), load_bytes, Pageable);
         drop(load);
     });
+}
+
+/// Regression: `Ledger::cache_in_pool(CacheKind::Prefix, PoolClass::HistoryState, ...)`
+/// (used by `StateSlabs::settle`) may freely occupy already-allocated spare
+/// granules of its own state pool, but any excess beyond pool spare MUST stay
+/// strictly within `bank_free()` — never raiding the discrete `cache_reserve`
+/// band (`budget() - bank_budget()`), which would inflate `held()` above
+/// physical `allocated()` and trigger sawtooth bank eviction.
+#[test]
+fn cache_in_pool_prefix_respects_bank_budget_without_raiding_reserve() {
+    const MIB: u64 = 1 << 20;
+    const VRAM: u64 = 24 * GB;
+    const RESERVE: u64 = 512 * MIB;
+
+    let (_scope, ledger, pools) = host();
+    let mut clock = Clock::new();
+    ledger.read(
+        ledger.sampled(clock.next()),
+        Reading::device(VRAM, VRAM, NOW)
+            .with_cache_reserve(RESERVE)
+            .with_reserve_policy(crate::memory::supply::DiscreteCacheReservePolicy::Fixed),
+    );
+    let bank_budget = ledger.estimate().bank_budget();
+    assert_eq!(bank_budget, VRAM - RESERVE);
+
+    // Physically allocate one 1 GiB state pool block (`HistoryState`), holding
+    // a 512 MiB `RequestSlot` inside it so 512 MiB remains as spare granules.
+    ledger.change(|_| {
+        pools.state.took(&pools.state.change(), GB, Pageable);
+    });
+    let slot = ledger
+        .change(|keeping| ledger.claim_at(&keeping.claims(), None, CommittedKind::RequestSlot, 512 * MIB))
+        .expect("RequestSlot fits in HistoryState pool");
+    let bank_bytes = bank_budget - GB;
+    let bank = ledger
+        .cache(CacheKind::Bank, bank_bytes, Reclaim::Unbacked)
+        .expect("bank fills up to bank_budget");
+    assert_eq!(ledger.estimate().bank_free(), 0);
+    assert_eq!(ledger.estimate().free(), RESERVE);
+
+    // 1. Prefix fitting inside the state pool's already-allocated 512 MiB spare
+    //    granules admits cleanly even when `bank_free == 0`, with zero change
+    //    to `held()`!
+    let p1 = ledger
+        .cache_in_pool(CacheKind::Prefix, PoolClass::HistoryState, 512 * MIB, Reclaim::Unbacked)
+        .expect("prefix within spare pool granules must admit even when bank_free == 0");
+    assert_eq!(ledger.estimate().held(), bank_budget);
+    assert_eq!(ledger.estimate().cache_of(CacheKind::Prefix), 512 * MIB);
+
+    // 2. Additional prefix exceeding spare pool granules when `bank_free == 0`
+    //    MUST be refused instead of raiding the 512 MiB `budget - bank_budget`
+    //    CUDA reserve band.
+    assert!(
+        ledger
+            .cache_in_pool(CacheKind::Prefix, PoolClass::HistoryState, 160 * MIB, Reclaim::Unbacked)
+            .is_err(),
+        "cache_in_pool(Prefix) beyond pool spare must not raid budget - bank_budget reserve"
+    );
+    assert_eq!(ledger.estimate().held(), bank_budget);
+    assert_eq!(ledger.estimate().cache_of(CacheKind::Prefix), 512 * MIB);
+
+    ledger.change(|_| {
+        drop(p1);
+        drop(bank);
+        drop(slot);
+        pools.state.freed(&pools.state.change(), GB, Pageable);
+    });
+}
+
+/// Issue #421 regression: on a discrete GPU's `HostRam` ledger, `CacheKind::Table`
+/// holds pageable `HostOverflow` (`HostOverflowReclaimer`). When driver host
+/// aperture (e.g. Vulkan GTT) frees room and pinned `HostTier` expands via
+/// `Ledger::backing_pinned`, `admit_records_backing` must synchronously reclaim
+/// `CacheKind::Table` instead of returning `Short` / stranding `HostTier` in
+/// `BankStep::Deferred`.
+#[test]
+fn backing_pinned_reclaims_host_overflow_table_cache_synchronously() {
+    use crate::experts::overflow::{HostOverflow, HostOverflowReclaimer};
+
+    let scope = Ledgers::new();
+    let total = 16 * GB;
+    let grant = DeviceGrant::Own {
+        capacity: 12 * GB,
+        free: 12 * GB,
+        cache_reserve: 0,
+        reserve_policy: crate::memory::supply::DiscreteCacheReservePolicy::TtmSpill,
+    };
+    let sample = Sample::scripted(scope.changes(), host_sample(total, 8 * GB));
+    let (ledgers, _) = DeviceLedgers::discrete_in(&scope, shape()).read_granted(&sample, grant);
+    let host = ledgers.host();
+    let _pool = host.pool_block(PoolClass::PRIMARY_RECORDS, NonZeroU64::new(GB).unwrap());
+    // Re-read after opening the records pool so `pinned_reserve` reflects the 1 GiB block unit.
+    ledgers.read_granted(&Sample::scripted(scope.changes(), host_sample(total, 8 * GB)), grant);
+    assert_eq!(host.estimate().pinned_budget(), 7 * GB);
+
+    // Fill 4 GiB with pinned HostTier (`CacheKind::Bank`) and the remaining
+    // ~3 GiB of `pinned_budget()` (8 GiB - 1 GiB unit = 7 GiB) with pageable
+    // `HostOverflow` (`CacheKind::Table`, `Reclaim::Backed`).
+    let pinned_claim = host
+        .change(|keeping| host.backing_pinned(&keeping.claims(), 4 * GB))
+        .expect("4 GiB pinned HostTier fits");
+    let pinned_bank = pinned_claim.into_backed_cache(CacheKind::Bank, Reclaim::Unbacked);
+
+    let ov = Arc::new(HostOverflow::new(&[3], &[0], &[GB]));
+    ov.set_capacities(&[3]);
+    let reclaimer = Arc::new(HostOverflowReclaimer::new(ov.clone()));
+    let dyn_reclaimer: Arc<dyn CacheReclaimer> = reclaimer.clone();
+    let overflow_cached = host
+        .cache(CacheKind::Table, 3 * GB, Reclaim::Backed(Arc::downgrade(&dyn_reclaimer)))
+        .expect("3 GiB pageable HostOverflow fits");
+    reclaimer.attach_claim(overflow_cached);
+    assert_eq!(host.estimate().pinned_free(), 0);
+    assert_eq!(host.estimate().cache_of(CacheKind::Table), 3 * GB);
+
+    // Pinned HostTier expands by 2 GiB into newly freed Vulkan GTT aperture:
+    // `backing_pinned` must synchronously shrink HostOverflow from 3 GiB to 1 GiB.
+    let grow_claim = host
+        .change(|keeping| host.backing_pinned(&keeping.claims(), 2 * GB))
+        .expect("backing_pinned must reclaim pageable HostOverflow (CacheKind::Table)");
+    assert_eq!(ov.capacity_bytes(), GB, "HostOverflow must yield 2 GiB synchronously");
+    assert_eq!(host.estimate().cache_of(CacheKind::Table), GB);
+
+    reclaimer.release_claim();
+    host.change(|_| {
+        drop(grow_claim);
+        drop(pinned_bank);
+    });
+}
+
+/// Regression (#556): `Ledger::cache_up_to_in_pool` (used by `StateSlabs::settle`)
+/// must transfer already-allocated pool spare granules into `CacheKind::Prefix`
+/// even when the total requested `referenced` bytes exceed `spare_of + bank_free`
+/// (e.g. when `RequestSlot` overlaps `referenced` and `bank_free == 0`), instead
+/// of failing all-or-nothing and stranding prefix slabs in `Holding::Pool` as
+/// un-reclaimable `CacheKind::Spare`.
+#[test]
+fn cache_up_to_in_pool_transfers_spare_granules_without_stranding_prefix() {
+    const MIB: u64 = 1 << 20;
+    const VRAM: u64 = 24 * GB;
+    const RESERVE: u64 = 512 * MIB;
+
+    let (_scope, ledger, pools) = host();
+    let mut clock = Clock::new();
+    ledger.read(
+        ledger.sampled(clock.next()),
+        Reading::device(VRAM, VRAM, NOW)
+            .with_cache_reserve(RESERVE)
+            .with_reserve_policy(crate::memory::supply::DiscreteCacheReservePolicy::Fixed),
+    );
+    let bank_budget = ledger.estimate().bank_budget();
+
+    // Physically allocate 1 GiB in `HistoryState` with a 256 MiB `RequestSlot`,
+    // leaving 768 MiB as `Holding::Pool(HistoryState)` spare granules, while
+    // `bank` fills the rest of `bank_budget` so `bank_free() == 0`.
+    ledger.change(|_| {
+        pools.state.took(&pools.state.change(), GB, Pageable);
+    });
+    let slot = ledger
+        .change(|keeping| ledger.claim_at(&keeping.claims(), None, CommittedKind::RequestSlot, 256 * MIB))
+        .expect("RequestSlot fits");
+    let bank = ledger
+        .cache(CacheKind::Bank, bank_budget - GB, Reclaim::Unbacked)
+        .expect("bank fills up to bank_budget");
+    assert_eq!(ledger.estimate().bank_free(), 0);
+    assert_eq!(ledger.estimate().cache_of(CacheKind::Spare), 768 * MIB);
+
+    // Asking for the full 1 GiB of `referenced` prefix slabs in one call MUST
+    // clamp to the 768 MiB of already-allocated `spare_of(HistoryState)`
+    // (preserving `held == bank_budget`) rather than returning `None` and
+    // leaving 768 MiB stranded in `CacheKind::Spare`.
+    let prefix = ledger
+        .cache_up_to_in_pool(CacheKind::Prefix, PoolClass::HistoryState, GB, Reclaim::Unbacked)
+        .expect("cache_up_to_in_pool must admit already-allocated spare granules");
+    assert_eq!(prefix.bytes(), 768 * MIB);
+    assert_eq!(ledger.estimate().held(), bank_budget);
+    assert_eq!(ledger.estimate().cache_of(CacheKind::Prefix), 768 * MIB);
+    assert_eq!(ledger.estimate().cache_of(CacheKind::Spare), 0);
+
+    // Calling again when `spare == 0 && bank_free == 0` admits 0 without
+    // raiding the `budget - bank_budget` reserve band.
+    assert!(ledger
+        .cache_up_to_in_pool(CacheKind::Prefix, PoolClass::HistoryState, 256 * MIB, Reclaim::Unbacked)
+        .is_none());
+    assert_eq!(ledger.estimate().held(), bank_budget);
+
+    ledger.change(|_| {
+        drop(prefix);
+        drop(bank);
+        drop(slot);
+        pools.state.freed(&pools.state.change(), GB, Pageable);
+    });
+}
+
+/// Issue #568 follow-up (Strix Halo Windows 11, 128 GiB RAM, AMD VGM = 64 GiB):
+/// `heap0` host-visible 37.22 GiB (budget 35.35 GiB) + `heap1` device-local 74.43 GiB
+/// (budget 70.71 GiB) minus ~6.2 GiB `dwm.exe`.
+///
+/// Once the 64 GiB dedicated carve-out is full (leaving only `1 GiB` of Vulkan
+/// grant headroom and `1 GiB` of Windows `ullAvailPhys`), `Reading::with_dedicated`
+/// MUST NOT add the entire 64 GiB carve-out back into `supply` / `immediate_supply`:
+/// - `others` must still reflect Windows OS + `dwm.exe` instead of collapsing to 0;
+/// - `live_uma_bank_headroom` must drop to 0 instead of seeing +64 GiB of phantom
+///   immediate supply and allowing bank growth to slam into `Vulkan allocation refused`.
+#[test]
+fn strix_halo_win11_vgm_64gb_dedicated_exhaustion_preserves_others_and_stops_phantom_growth() {
+    use crate::memory::supply::windows_uma_bank_reserve;
+
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+    let heap0_bytes: u64 = 39_964_672_000; // 37.22 GiB
+    let heap1_bytes: u64 = 79_918_604_288; // 74.43 GiB
+    let capacity: u64 = heap0_bytes + heap1_bytes; // 111.65 GiB
+    let windows_total_phys: u64 = 64 * GIB;
+    let dedicated_vgm: u64 = 64 * GIB;
+    let reserve_128 = windows_uma_bank_reserve(windows_total_phys + dedicated_vgm);
+    assert_eq!(reserve_128, 2 * GIB);
+
+    let (_scope, ledger, _pools) = host();
+    let mut clock = Clock::new();
+    let t0 = clock.next();
+    let win_sample = |at, avail_phys: u64| seismic::HostSample {
+        at,
+        counted: seismic::Counted { at, lag: Duration::ZERO },
+        supply: seismic::Supply {
+            free_beyond_target: i64::try_from(avail_phys).unwrap(),
+            clean_cache: 0,
+            cold_reclaimable: 0,
+        },
+        reclaim_band: 0,
+        wired: None,
+        ..host_sample(windows_total_phys, 0)
+    };
+
+    // Initial idle reading: Windows OS uses 18 GiB (46 GiB free), dwm.exe uses 6.2 GiB on heap1.
+    let idle_left: u64 = 99 * GIB;
+    ledger.read(
+        ledger.sampled(t0),
+        Reading::host_budget(&win_sample(t0, 46 * GIB), capacity, idle_left)
+            .with_dedicated(dedicated_vgm)
+            .with_cache_reserve(reserve_128),
+    );
+
+    // Model + bank allocate 64 GiB on heap1 (dedicated full!) + 30 GiB on heap0
+    // (shared Windows RAM), leaving 16 GiB of Windows `ullAvailPhys` and 5 GiB of
+    // Vulkan grant headroom (after dwm.exe's 6.2 GiB).
+    let _loaded = commit(&ledger, 94 * GIB);
+    let t1 = t0 + Duration::from_secs(5);
+    ledger.read(
+        ledger.sampled(t1),
+        Reading::host_budget(&win_sample(t1, 16 * GIB), capacity, 5 * GIB)
+            .with_dedicated(dedicated_vgm)
+            .with_cache_reserve(reserve_128),
+    );
+    let est1 = ledger.estimate();
+    assert!(
+        est1.others() >= 10 * GIB,
+        "Windows OS + dwm.exe occupancy must NOT be erased to 0 once dedicated VGM is allocated; got others={}",
+        est1.others()
+    );
+
+    // Now simulate heap0 & Windows RAM tightening to 1 GiB free while grant headroom
+    // is only 1 GiB (below 2 GiB cache_reserve + 1 GiB unit): `live_uma_bank_headroom`
+    // MUST return 0, never adding +64 GiB of phantom dedicated supply.
+    let t2 = t1 + Duration::from_secs(5);
+    ledger.read(
+        ledger.sampled(t2),
+        Reading::host_budget(&win_sample(t2, GIB), capacity, GIB)
+            .with_dedicated(dedicated_vgm)
+            .with_cache_reserve(reserve_128),
+    );
+    let est2 = ledger.estimate();
+    let live = est2.live_uma_bank_headroom(&win_sample(t2, GIB), 2 * GIB, 0, 0);
+    assert_eq!(
+        live, 0,
+        "live_uma_bank_headroom must be 0 when dedicated VGM is exhausted and only 1 GiB Windows RAM remains, got {live}"
+    );
+
+    // Even if `self.read.grant` were stale at 10 GiB while fresh `ullAvailPhys` just
+    // collapsed to 1 GiB after dedicated VGM was already exhausted (left = 1 GiB at read),
+    // fresh `immediate_supply` must NOT add +64 GiB phantom dedicated RAM.
+    assert!(
+        est2.unwired_uma_import_room(2 * GIB, 0) < 256 * MIB,
+        "unwired_uma_import_room must not admit another 256 MiB block when only 1 GiB remains"
+    );
+
+    // Live per-block Vulkan grant guard (`live_uma_bank_headroom_with_grant`):
+    // 1. Cross-heap fragmentation (`heap1 = 180 MiB`, `heap0 = 180 MiB` -> `left = 360 MiB`,
+    //    `max_block_left = 180 MiB`) on a healthy estimate MUST stop a 256 MiB block.
+    let frag_grant = seismic::memory::Grant {
+        left: 360 * MIB,
+        device_local_left: Some(180 * MIB),
+        max_block_left: Some(180 * MIB),
+    };
+    let frag_live = est1.live_uma_bank_headroom_with_grant(
+        &win_sample(t1, 16 * GIB),
+        Some(frag_grant),
+        0,
+        0,
+        0,
+    );
+    assert!(
+        frag_live < 256 * MIB,
+        "cross-heap fragmentation (max_block_left = 180 MiB) must stop a 256 MiB bank block, got {frag_live}"
+    );
+
+    // 2. Mid-growth WDDM budget snapback (`dwm.exe` 6.2 GiB) dropping live Vulkan grant
+    //    `left` to 1 GiB and `device_local_left` to 0 MUST immediately stop growth to 0
+    //    even while `est1`'s earlier `self.read.grant` was still 5 GiB above committed.
+    let snapped_grant = seismic::memory::Grant {
+        left: GIB,
+        device_local_left: Some(0),
+        max_block_left: Some(GIB),
+    };
+    let snapped_live = est1.live_uma_bank_headroom_with_grant(
+        &win_sample(t1, 16 * GIB),
+        Some(snapped_grant),
+        2 * GIB,
+        0,
+        0,
+    );
+    assert_eq!(
+        snapped_live, 0,
+        "mid-growth WDDM budget snapback must immediately stop bank growth with 0 overshoot, got {snapped_live}"
+    );
 }

@@ -53,11 +53,15 @@
 //   on the compute hosts.
 // - Vulkan: running work sees no host write (`SEISMIC_PARKS_IN_KERNELS` 0),
 //   so the park before the call opens once the slot is answered and every
-//   entry is already appended. Each threadgroup reads the final head count
-//   once into `STREAMING_GROUP(0)`, then walks every claim in a uniform
-//   scalar grid-stride loop (`claim = group_id; claim < total; claim += groups`)
-//   reading each entry directly from `landing` without `LAND_CLAIMS`,
-//   `LAND_LEAD`, `LAND_HEARD`, `LANDED`, spin-waiting, or `entries` caching.
+//   entry is already appended, and the host reads `LANDING_DONE` only after
+//   the submission (and its trailing command-buffer barrier) completes. Each
+//   invocation reads the final head count directly (no `STREAMING_GROUP`
+//   shared memory, no `barrier()`, no `Int64Atomics`), walks every claim in a
+//   uniform scalar grid-stride loop (`claim = group_id; claim < total;
+//   claim += groups`) reading each entry directly from `landing`, and
+//   workgroup 0 stamps `LANDING_DONE` for `0..known` with zero `LAND_CLAIMS`,
+//   `LAND_ARRIVALS`, `LAND_LEAD`, `LAND_HEARD`, `LAND_ITEMS`, device-scope
+//   memory barriers, or `entries` caching.
 // Correctness never depends on how many threadgroups are co-resident.
 //
 // The launch's `sync` scratch `counters` (its graph slot's own, zero when
@@ -120,7 +124,11 @@ STREAMING_FN void streaming_land_place(STREAMING_LAND_PARAM, u32 tensor, int fro
 // `stride`) holds for step `q`: its head's, read by one 64-bit acquire load,
 // where its low word is q's, else none.
 STREAMING_FN u32 streaming_land_count(STREAMING_SYSTEM_WORDS landing, u64 stride, u64 q) {
+#if SEISMIC_PARKS_IN_KERNELS
     const u64 head = streaming_load_u64_acquire(STREAMING_AT(landing, SEISMIC_CONST_LANDING_HEAD * stride));
+#else
+    const u64 head = streaming_load_u64(STREAMING_AT(landing, SEISMIC_CONST_LANDING_HEAD * stride));
+#endif
     return u32(head) == u32(q) ? u32(head >> 32) : 0u;
 }
 
@@ -305,17 +313,18 @@ STREAMING_FN void streaming_land_entry_cached(STREAMING_ATOMIC_WORDS entries, u3
 #else
 // Where parks are submission boundaries (Vulkan: `SEISMIC_PARKS_IN_KERNELS` 0),
 // every entry is already appended to `landing` before the launch starts. Read
-// the final entry count once (enforcing `capacity` and stamping `SLOT_VIOLATED`
-// on overflow); each threadgroup walks claims in a uniform scalar grid-stride
-// loop reading each entry directly from `landing` without `LAND_CLAIMS`,
-// `LAND_LEAD`/`LAND_HEARD` spin-waiting, or `entries` caching.
+// the final entry count once (enforcing `capacity`, with workgroup 0 thread 0
+// stamping `SLOT_VIOLATED` on overflow); each workgroup walks claims in a
+// uniform scalar grid-stride loop reading each entry directly from `landing`,
+// with zero shared memory, zero barriers, zero atomics, and zero `counters` /
+// `entries` scratch buffers.
 STREAMING_FN u32 streaming_land_final_count(STREAMING_SYSTEM_WORDS landing, u64 landing_stride,
-    STREAMING_SYSTEM_WORDS slot, u64 slot_stride, u64 q, u32 capacity) {
+    STREAMING_SYSTEM_WORDS slot, u64 slot_stride, u64 q, u32 capacity, bool stamp_violation) {
     u32 count = streaming_land_count(landing, landing_stride, q);
     if (count > capacity) {
-        streaming_store(STREAMING_AT(slot, SEISMIC_CONST_SLOT_VIOLATED * slot_stride),
-            int(u32(q) | u32(SEISMIC_CONST_VIOLATED_STAMP)));
-        streaming_system_fence();
+        if (stamp_violation)
+            streaming_store(STREAMING_AT(slot, SEISMIC_CONST_SLOT_VIOLATED * slot_stride),
+                int(u32(q) | u32(SEISMIC_CONST_VIOLATED_STAMP)));
         count = capacity;
     }
     return count;
@@ -457,22 +466,21 @@ STREAMING_FN void streaming_land(STREAMING_LAND_PARAM, STREAMING_SYSTEM_WORDS la
     }
 }
 #else
-// Uniform scalar grid-stride landing loop for backends where parks are
-// submission boundaries (`SEISMIC_PARKS_IN_KERNELS` 0, Vulkan): broadcasts
-// `known` once via `STREAMING_GROUP(0)` before the loop, then walks every
-// claim uniformly across all invocations of workgroup `group_id` with no
-// `LAND_CLAIMS` atomic contention, no two-phase `LANDED` state machine, and
-// no per-iteration shared-memory metadata broadcasts.
+// Barrier-free, atomic-free, shared-memory-free grid-stride landing loop for
+// backends where parks are submission boundaries (`SEISMIC_PARKS_IN_KERNELS` 0,
+// Vulkan, Issue #355). Every invocation converts disjoint output rows directly
+// through `streaming_land_place` (identical to `repack_weight.comp`). Because
+// the host reads `LANDING_DONE` only after the submission (and its trailing
+// command-buffer barrier) completes, workgroup 0 stamps every entry's `DONE`
+// without `LAND_ARRIVALS` atomics, `streaming_publish_barrier()`,
+// `streaming_system_fence()`, `STREAMING_GROUP` shared memory, or `barrier()`.
 STREAMING_FN void streaming_land(STREAMING_LAND_PARAM, STREAMING_SYSTEM_WORDS landing, u64 landing_stride,
-    STREAMING_SYSTEM_WORDS slot, u64 slot_stride, u64 q, STREAMING_ATOMIC_WORDS counters,
-    STREAMING_ATOMIC_WORDS entries, u32 capacity, u32 group_id, u32 groups, STREAMING_GROUP_PARAM, u32 tid) {
+    STREAMING_SYSTEM_WORDS slot, u64 slot_stride, u64 q, u32 capacity, u32 group_id, u32 groups, u32 tid) {
     const u32 gate = streaming_land_items(STREAMING_LAND_ARG, STREAMING_LAND_GATE);
     const u32 up = streaming_land_items(STREAMING_LAND_ARG, STREAMING_LAND_UP);
     const u32 per_entry = gate + up + streaming_land_items(STREAMING_LAND_ARG, STREAMING_LAND_DOWN);
-    if (tid == 0u)
-        STREAMING_GROUP(0) = int(streaming_land_final_count(landing, landing_stride, slot, slot_stride, q, capacity));
-    streaming_barrier();
-    const u32 known = u32(STREAMING_GROUP(0));
+    const u32 known = streaming_land_final_count(
+        landing, landing_stride, slot, slot_stride, q, capacity, group_id == 0u && tid == 0u);
     const u32 total = known * per_entry;
     for (u32 claim = group_id; claim < total; claim += groups) {
         const u32 entry = claim / per_entry;
@@ -486,35 +494,13 @@ STREAMING_FN void streaming_land(STREAMING_LAND_PARAM, STREAMING_SYSTEM_WORDS la
             : tensor == STREAMING_LAND_UP ? SEISMIC_CONST_LANDING_LEAD_UP
             : SEISMIC_CONST_LANDING_LEAD_DOWN;
         const u32 lead = u32(streaming_load(STREAMING_AT(landing, (words + lead_field) * landing_stride)));
-        streaming_land_load(STREAMING_LAND_ARG, tensor, from, to, lead, item);
-        streaming_land_stage(STREAMING_LAND_ARG, tensor, from, to, lead, item);
         streaming_land_place(STREAMING_LAND_ARG, tensor, from, to, lead, item);
-        // The item's stores, every thread's, before thread 0's device-scope
-        // count of it (`streaming_publish_barrier` issues the Release +
-        // MakeAvailable device barrier and workgroup barrier); only the
-        // entry's last item flushes to system scope before storing DONE.
-        streaming_publish_barrier();
-        if (tid == 0u) {
-            const int landed = streaming_atomic_add(STREAMING_AT(counters, STREAMING_LAND_ITEMS + int(entry)), 1);
-            if (landed + 1 == int(per_entry)) {
-                streaming_system_fence();
-                streaming_store(STREAMING_AT(landing, (words + SEISMIC_CONST_LANDING_DONE) * landing_stride),
-                    int(u32(q)));
-            }
-        }
     }
-    // Every thread has finished reading `STREAMING_GROUP(0)` before callers
-    // such as `streaming_tier_wait` reuse the same shared group words.
-    streaming_barrier();
-    // The arrival: the last restores every counter.
-    if (tid == 0u) {
-        streaming_system_fence();
-        if (streaming_atomic_add(STREAMING_AT(counters, STREAMING_LAND_ARRIVALS), 1) + 1 == int(groups)) {
-            streaming_system_fence();
-            streaming_atomic_store(STREAMING_AT(counters, STREAMING_LAND_ARRIVALS), 0);
-            for (u32 entry = 0u; entry < capacity; ++entry)
-                streaming_atomic_store(STREAMING_AT(counters, STREAMING_LAND_ITEMS + int(entry)), 0);
-            streaming_system_fence();
+    if (group_id == 0u) {
+        for (u32 entry = tid; entry < known; entry += u32(SEISMIC_CONST_WINDOW_THREADS)) {
+            const u64 words = SEISMIC_CONST_LANDING_ENTRY(u64(entry));
+            streaming_store(STREAMING_AT(landing, (words + SEISMIC_CONST_LANDING_DONE) * landing_stride),
+                int(u32(q)));
         }
     }
 }

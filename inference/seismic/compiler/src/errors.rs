@@ -293,6 +293,18 @@ impl ExecutionError {
             _ => None,
         }
     }
+
+    /// Whether this failure is a terminal logical-device loss
+    /// (`Self::DeviceLost`), either directly or inside a compound failure.
+    pub fn is_device_lost(&self) -> bool {
+        match self {
+            Self::DeviceLost(_) => true,
+            Self::IssueAndCompletionFailed { issue, completion } => {
+                issue.is_device_lost() || completion.is_device_lost()
+            }
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Display for RefusalReading {
@@ -481,6 +493,12 @@ impl fmt::Display for ExecutionError {
                 f,
                 "allocation requires {required} bytes; {available} bytes available"
             ),
+            Self::DeviceRefused { required: 0, reading } => {
+                write!(
+                    f,
+                    "the driver refused a device operation due to memory pressure: {reading}"
+                )
+            }
             Self::DeviceRefused { required, reading } => {
                 write!(f, "the driver refused an allocation of {required} bytes: {reading}")
             }
@@ -575,6 +593,19 @@ mod tests {
         assert!(
             reserve_tight.to_string().contains("shared heap 0"),
             "{reserve_tight}"
+        );
+
+        let unsized_submit = ExecutionError::DeviceRefused {
+            required: 0,
+            reading: RefusalReading::HeapBudget {
+                budget: 11_895_214_080,
+                usage: 10_456_383_488,
+            },
+        };
+        assert_eq!(unsized_submit.capacity_refusal(), Some((0, 0)));
+        assert!(
+            !unsized_submit.to_string().contains("0 bytes"),
+            "unsized driver refusal must not claim 0 bytes: {unsized_submit}"
         );
     }
 }

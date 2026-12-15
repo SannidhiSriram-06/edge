@@ -180,6 +180,36 @@ it("explains an unused GPU from its own reason, then the backend diagnostic, and
   expect(reason([gpu.executors[0]], { backend_diagnostics: [diagnostic] })).toEqual(Option.some("cuda: no driver"))
   expect(reason([gpu.executors[0]])).toEqual(Option.some("cuda: not selected"))
 })
+it("surfaces rejected higher-priority backend reason when Vulkan falls back on the same GPU (#549)", () => {
+  const cudaRejected = "NVIDIA GB10: NVRTC is unavailable: missing libnvrtc.so.12"
+  const fallbackSnapshot = snapshot({
+    physical_devices: [
+      cpu,
+      {
+        ...gpu,
+        executors: [
+          executor("cuda:0", "cuda", [], cudaRejected),
+          executor("vulkan:0", "vulkan", [1]),
+        ],
+      },
+    ],
+    selected_executor: "vulkan:0",
+    access_paths: [paths[1]],
+  })
+  expect(Effect.runSync(projectInferenceHardware(fallbackSnapshot, none)).gpuUnusedReason)
+    .toBe(`cuda: ${cudaRejected}`)
+  expect(Effect.runSync(summarizeInferenceHardware(fallbackSnapshot, none)).gpuUnusedReason)
+    .toEqual(Option.some(`cuda: ${cudaRejected}`))
+
+  // Healthy CUDA selection produces no unused reason.
+  const healthySnapshot = snapshot({
+    physical_devices: [cpu, gpu],
+    selected_executor: "cuda:0",
+    access_paths: paths,
+  })
+  expect(Effect.runSync(projectInferenceHardware(healthySnapshot, none)).gpuUnusedReason)
+    .toBeUndefined()
+})
 it("falls back to non-CPU backend diagnostics when no physical GPU executor is present", () => {
   const withDiagnostics = snapshot({
     backend_diagnostics: [
@@ -205,4 +235,60 @@ it("reports no GPU fields on a CPU-only machine", () => {
   const summary = Effect.runSync(summarizeInferenceHardware(snapshot({ cpu_model: null }), none))
   expect(summary).toEqual({ backend: "cpu", gpuName: Option.none(), gpuKind: Option.none(), gpuMemoryBytes: Option.none(),
     gpuCount: 0, gpuUnusedReason: Option.none(), cpuModel: Option.none(), cpuPoolCores: 2, logicalCpus: 4, memoryBytes: 64 })
+})
+it("folds APU BIOS carve-out into one UnifiedMemory domain and projects unifiedGpuCapacityBytes (#492)", () => {
+  // Windows Strix Halo: 32 GB WindowsTotalPhys + 96 GB BIOS carve-out, 110 GB stable Vulkan aperture.
+  const apuExec = {
+    ...executor("vulkan:0", "vulkan", [0, 1]),
+    name: "AMD Radeon(TM) 8060S Graphics",
+    availability: { type: "available", stable_capacity_bytes: 110 },
+  }
+  const apuDevice = { id: "uuid:strix", kind: "integrated_gpu", executors: [apuExec] }
+  const projected = Effect.runSync(projectInferenceHardware(snapshot({
+    platform: "windows",
+    host_ram: { store: { ...store("system"), total_capacity_bytes: 32, allocation_capacity_bytes: 32 }, current_free_bytes: 20 },
+    device_memory: [{
+      physical_device_id: "uuid:strix",
+      store: { ...store("uuid:strix"), total_capacity_bytes: 96, allocation_capacity_bytes: 96, capacity_basis: "dxgi_dedicated_memory" },
+      current_free_bytes: null,
+    }],
+    physical_devices: [cpu, apuDevice],
+    selected_executor: "vulkan:0",
+    access_paths: [
+      { id: 0, executor: "vulkan:0", store: "uuid:strix", grant: { bytes: 96, basis: "dxgi_dedicated_memory", remaining_bytes: null } },
+      { id: 1, executor: "vulkan:0", store: "system", grant: { bytes: 14, basis: "vulkan_heaps_beyond_dedicated", remaining_bytes: null } },
+    ],
+  }), none))
+  expect(projected.totalSystemMemoryBytes).toBe(128)
+  expect(projected.unifiedGpuCapacityBytes).toBe(110)
+  // Must NOT double-list UnifiedMemory + PhysicalDevice for the same APU!
+  expect(projected.memoryDomains).toEqual([
+    { memoryDomainId: "system", kind: "UnifiedMemory", totalBytes: 128, availableBytes: Option.some(116) },
+  ])
+  expect(projected.accelerators[0]?.executors[0]?.memoryDomainIds).toEqual(["system"])
+})
+it("excludes integrated GPU BIOS carve-out from PhysicalDevice domains on hybrid iGPU + dGPU laptops", () => {
+  const igpu = { id: "uuid:igpu", kind: "integrated_gpu", executors: [executor("vulkan:0", "vulkan", [0, 1])] }
+  const dgpu = { id: "uuid:dgpu", kind: "gpu", executors: [{ ...executor("cuda:0", "cuda", [2]), name: "RTX 4060" }] }
+  const projected = Effect.runSync(projectInferenceHardware(snapshot({
+    platform: "linux",
+    host_ram: { store: { ...store("system"), total_capacity_bytes: 31, allocation_capacity_bytes: 31 }, current_free_bytes: 20 },
+    device_memory: [
+      { physical_device_id: "uuid:igpu", store: { ...store("uuid:igpu"), total_capacity_bytes: 1, allocation_capacity_bytes: 1 }, current_free_bytes: null },
+      { physical_device_id: "uuid:dgpu", store: { ...store("uuid:dgpu"), total_capacity_bytes: 8, allocation_capacity_bytes: 8 }, current_free_bytes: 7 },
+    ],
+    physical_devices: [cpu, igpu, dgpu],
+    selected_executor: "cuda:0",
+    access_paths: [
+      { id: 0, executor: "vulkan:0", store: "uuid:igpu", grant: null },
+      { id: 1, executor: "vulkan:0", store: "system", grant: null },
+      { id: 2, executor: "cuda:0", store: "uuid:dgpu", grant: null },
+    ],
+  }), none))
+  expect(projected.totalSystemMemoryBytes).toBe(32)
+  expect(projected.unifiedGpuCapacityBytes).toBeUndefined()
+  expect(projected.memoryDomains.map(d => [d.memoryDomainId, d.kind, d.totalBytes])).toEqual([
+    ["system", "System", 32],
+    ["uuid:dgpu", "PhysicalDevice", 8],
+  ])
 })

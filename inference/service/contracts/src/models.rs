@@ -28,7 +28,7 @@ pub use schema::{
     LocalModelFile, LocalModelHash, LocalModelLabel, LocalModelOrigin, LocalModelPart,
     LocalModelRemoval, LocalModelState, LocalModelsConfiguration, LocalModelsResponse,
     MeasurementPhase, MeasurementProgress, MeasurementState, MemoryAssessment, MemoryBreakdown,
-    MemoryShortage, ModelAssessment, ModelAssessmentDomainSnapshot, ModelAssessmentEntry,
+    MemoryShortage, MemoryShortageDomain, ModelAssessment, ModelAssessmentDomainSnapshot, ModelAssessmentEntry,
     ModelAssessmentEntryState, ModelAssessmentId, ModelAssessmentProfile, ModelAssessmentSubject,
     ModelAssessmentsSnapshot, ModelBundleInput, ModelCandidate, ModelCapabilities, ModelDeveloper,
     ModelDownload, ModelDownloadId, ModelDownloadState, ModelDownloadsResponse, ModelFailure,
@@ -299,6 +299,19 @@ mod schema {
         },
     }
 
+    /// Which memory domain could not admit a model load.
+    #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum MemoryShortageDomain {
+        /// Dedicated GPU memory (VRAM).
+        GpuMemory,
+        /// Host system RAM (or unified memory).
+        SystemMemory,
+        /// Local storage volume.
+        Storage,
+    }
+
     /// Why a model that fits the machine could not be given its memory.
     #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,6 +324,9 @@ mod schema {
         Blocked {
             required_bytes: u64,
             available_bytes: u64,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[cfg_attr(feature = "openapi", schema(nullable = false))]
+            domain: Option<MemoryShortageDomain>,
         },
     }
 
@@ -1081,14 +1097,10 @@ mod schema {
         /// The model does not fit this computer with its automatic drafter (or does not fit
         /// plain).
         DoesNotFit,
-        /// Measured decode-speed estimates show the drafter does not improve decode speed enough
-        /// on this machine to justify its memory, download, or context-tier cost.
-        NotFasterOnThisMachine,
     }
 
     /// One drafter a model may use. `automatic` says whether automatic choice may take it: the engine
-    /// binds it, the user didn't enter it, with it the model still fits when it fits without one, and
-    /// when measured decode speeds are available it meaningfully speeds up decoding on this machine.
+    /// binds it, the user didn't enter it, and with it the model still fits when it fits without one.
     /// `withheld_reason` names why an eligible bound candidate was not marked `automatic`.
     /// The first automatic candidate, in order, is the preselected drafter.
     #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -3601,10 +3613,6 @@ mod custom_model_wire_tests {
             serde_json::to_value(DrafterWithheldReason::DoesNotFit).expect("serialize"),
             json!("DoesNotFit")
         );
-        assert_eq!(
-            serde_json::to_value(DrafterWithheldReason::NotFasterOnThisMachine).expect("serialize"),
-            json!("NotFasterOnThisMachine")
-        );
         let candidate = DrafterCandidate {
             category: DrafterCategory::CuratedDrafter,
             reference: DrafterReference::Embedded,
@@ -3617,12 +3625,12 @@ mod custom_model_wire_tests {
                 memory_bytes: 790_000_000,
             },
             automatic: false,
-            withheld_reason: Some(DrafterWithheldReason::NotFasterOnThisMachine),
+            withheld_reason: Some(DrafterWithheldReason::DoesNotFit),
             on_this_computer: false,
             method: Some(SpeculativeMethod::DFlash2),
         };
         let encoded = serde_json::to_value(&candidate).expect("serialize candidate");
-        assert_eq!(encoded["withheldReason"], "NotFasterOnThisMachine");
+        assert_eq!(encoded["withheldReason"], "DoesNotFit");
         assert_eq!(
             serde_json::from_value::<DrafterCandidate>(encoded).expect("round trip"),
             candidate

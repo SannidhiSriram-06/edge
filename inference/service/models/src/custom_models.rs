@@ -2131,11 +2131,19 @@ impl ManagedLocalModels {
         }
     }
 
+    async fn rewatch_async(&self) {
+        if let Some(models) = self.this.upgrade() {
+            let _ = tokio::task::spawn_blocking(move || models.rewatch()).await;
+        } else {
+            self.rewatch();
+        }
+    }
+
     async fn rescan_after_change(self: Arc<Self>, affected: BTreeSet<PathBuf>) {
         if let Err(error) = self.inventory().rescan_model_roots(affected).await {
             tracing::warn!(%error, "model location rescan failed");
         }
-        self.rewatch();
+        self.rewatch_async().await;
     }
 
     fn snapshot(&self) -> Result<LocalModelsResponse, InventoryError> {
@@ -2177,7 +2185,7 @@ impl LocalModels for ManagedLocalModels {
                     .fetch_add(1, Ordering::AcqRel);
                 self.resolver.publish_local_change();
                 self.resolver.upstream.wake();
-                self.rewatch();
+                self.rewatch_async().await;
             }
             Ok(configuration)
         })
@@ -2190,7 +2198,7 @@ impl LocalModels for ManagedLocalModels {
     fn refresh_local(&self) -> BoxFuture<'_, Result<LocalModelsResponse, InventoryError>> {
         Box::pin(async move {
             self.inventory().rescan_model_inventory().await?;
-            self.rewatch();
+            self.rewatch_async().await;
             self.snapshot()
         })
     }
@@ -8216,13 +8224,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn speed_withheld_drafter_reports_reason_and_preserves_manual_override() {
-        struct WithheldNotFaster(DrafterReference);
+    async fn withheld_drafter_reports_reason_and_preserves_manual_override() {
+        struct WithheldDoesNotFit(DrafterReference);
 
-        impl CustomModelEnrichment for WithheldNotFaster {
+        impl CustomModelEnrichment for WithheldDoesNotFit {
             fn enrich(&self, _model: &CustomModelFacts<'_>) -> CustomModelEnrichmentResult {
                 CustomModelEnrichmentResult {
-                    drafter_withheld_reason: Some(DrafterWithheldReason::NotFasterOnThisMachine),
+                    drafter_withheld_reason: Some(DrafterWithheldReason::DoesNotFit),
                     chosen: Some(bound(self.0.clone(), SpeculativeMethod::DFlash2)),
                     ..CustomModelEnrichmentResult::default()
                 }
@@ -8241,7 +8249,7 @@ mod tests {
         };
         fixture
             .resolver
-            .set_custom_model_enrichment(Arc::new(WithheldNotFaster(reference.clone())));
+            .set_custom_model_enrichment(Arc::new(WithheldDoesNotFit(reference.clone())));
 
         let listed = fixture
             .apply(roots(vec![root(ModelRootKind::Folder, &folder)]))
@@ -8254,12 +8262,12 @@ mod tests {
         assert!(model.drafter_withheld);
         assert_eq!(
             model.drafter_withheld_reason,
-            Some(DrafterWithheldReason::NotFasterOnThisMachine)
+            Some(DrafterWithheldReason::DoesNotFit)
         );
         assert!(model.drafter.is_none());
         assert_eq!(
             fixture.resolver.model_drafter_withheld_reason(&id),
-            Some(DrafterWithheldReason::NotFasterOnThisMachine)
+            Some(DrafterWithheldReason::DoesNotFit)
         );
         assert!(matches!(
             fixture.resolver.serving_configuration(&id).unwrap().bundle,

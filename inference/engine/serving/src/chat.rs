@@ -20,7 +20,7 @@ use magnitude_chat::request::{
 };
 use magnitude_chat::schema::JsonSchema;
 use magnitude_chat::{
-    ChatInput, EndOfGeneration, GenerationRequest, ReasoningIntent, ToolChoice,
+    ChatInput, EndOfGeneration, GenerationRequest, ReasoningIntent, TokenId, ToolChoice,
     reasoning::normalize_effort,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -34,10 +34,14 @@ use utoipa::{PartialSchema, ToSchema};
 use crate::error::{ApiError, ApiErrorBody, ErrorResponse, ServingError};
 use crate::sampling::{SamplingRequest, sampling};
 use crate::source::{
-    GenerationEvent, GenerationStream, LoadProgress, ModelLoadDetails, ModelLoadProgress, ModelLoadStage,
+    GenerationEvent, GenerationStream, LoadProgress, ModelLoadDetails, ModelLoadProgress,
+    ModelLoadStage, ModelLookup, normalize_model,
 };
 use magnitude_engine::chat::AppliedTemplate;
-use crate::{Serving, include_progress, media, unix_timestamp, wire, with_request_id};
+use crate::{
+    Serving, include_progress, media, or_shutdown, shutdown_triggered, unix_timestamp,
+    until_shutdown, wire, with_request_id,
+};
 
 fn deserialize_bool_or_false<'de, D>(deserializer: D) -> Result<bool, D::Error>
 where
@@ -146,6 +150,10 @@ mod schema {
         pub frequency_penalty: Option<f32>,
         #[schema(nullable = false)]
         pub seed: Option<i64>,
+        /// Token ids the model never selects, mapped to `-100`. No other bias
+        /// value is supported.
+        #[schema(nullable = false)]
+        pub logit_bias: Option<BTreeMap<String, f32>>,
         /// Only one choice is generated.
         #[serde(default = "wire::one", deserialize_with = "wire::null_as_one")]
         #[schema(default = 1)]
@@ -925,6 +933,7 @@ pub(crate) fn validate_apply_template_request(
         presence_penalty: None,
         frequency_penalty: None,
         seed: None,
+        logit_bias: None,
         n: 1,
         tools: request.tools,
         tool_choice: request.tool_choice,
@@ -1003,24 +1012,21 @@ pub(crate) struct ValidatedChatRequest {
     stop: Vec<String>,
     max_tokens: Option<NonZeroU32>,
     sampling: SamplingControls,
+    suppressed_tokens: BTreeSet<TokenId>,
     prompt_cache: PromptCache,
     ignore_eos: bool,
     pub(crate) delivery: ChatDelivery,
 }
 
 pub(crate) struct AdaptedChatRequest {
-    pub(crate) model: String,
+    pub(crate) model: Option<String>,
     pub(crate) request: GenerationRequest,
     pub(crate) delivery: ChatDelivery,
 }
 
 pub(crate) fn adapt_request(request: ChatCompletionRequest) -> Result<AdaptedChatRequest, ApiError> {
     let validated = validate_request(request)?;
-    let model = validated
-        .model
-        .clone()
-        .filter(|model| !model.is_empty())
-        .ok_or_else(|| ApiError::invalid("model is required"))?;
+    let model = normalize_model(validated.model.clone());
     let delivery = validated.delivery;
     let request = finalize_request(validated)?;
     Ok(AdaptedChatRequest {
@@ -1049,9 +1055,6 @@ pub(crate) fn validate_request(
     if request.messages.is_empty() {
         return Err(ApiError::invalid("messages must not be empty"));
     }
-    if request.model.as_deref().is_some_and(str::is_empty) {
-        return Err(ApiError::invalid("model must not be empty"));
-    }
     if request.max_tokens.is_some() && request.max_completion_tokens.is_some() {
         return Err(ApiError::invalid(
             "max_tokens and max_completion_tokens cannot both be set",
@@ -1075,6 +1078,7 @@ pub(crate) fn validate_request(
         frequency_penalty: request.frequency_penalty,
         seed: request.seed,
     })?;
+    let suppressed_tokens = suppressed_tokens(request.logit_bias.unwrap_or_default())?;
     // A request that does not cache its prompt shares nothing, so its salt
     // is moot once validated.
     let partition = cache_salt(request.cache_salt)?;
@@ -1121,10 +1125,30 @@ pub(crate) fn validate_request(
         stop,
         max_tokens,
         sampling,
+        suppressed_tokens,
         prompt_cache,
         ignore_eos: request.ignore_eos,
         delivery,
     })
+}
+
+/// The tokens a `logit_bias` map forbids. Only `-100` is supported: it is the
+/// one bias that excludes a token outright.
+fn suppressed_tokens(logit_bias: BTreeMap<String, f32>) -> Result<BTreeSet<TokenId>, ApiError> {
+    logit_bias
+        .into_iter()
+        .map(|(key, bias)| {
+            let token = key.parse().map(TokenId).map_err(|_| {
+                ApiError::invalid(format!("logit_bias key {key:?} is not a token id"))
+            })?;
+            if bias != -100.0 {
+                return Err(ApiError::invalid(format!(
+                    "logit_bias only supports -100, got {bias} for token {key}"
+                )));
+            }
+            Ok(token)
+        })
+        .collect()
 }
 
 pub(crate) fn finalize_request(
@@ -1164,6 +1188,7 @@ pub(crate) fn finalize_request(
                 EndOfGeneration::Stop
             },
             reasoning_budget: budget,
+            suppressed_tokens: validated.suppressed_tokens,
             prompt_cache: validated.prompt_cache,
         },
     })
@@ -1750,15 +1775,20 @@ pub async fn chat_completions(
     let created = unix_timestamp();
     let span = tracing::Span::current();
     span.record("completion.id", id.as_str());
-    span.record("model.id", adapted.model.as_str());
+    if let Some(model) = adapted.model.as_deref() {
+        span.record("model.id", model);
+    }
     match adapted.delivery.with_progress(include_progress(&headers)) {
         ChatDelivery::Stream(plan) if plan.include_progress => {
+            if state.is_shutting_down() {
+                return Err(ApiError::shutting_down());
+            }
             // The stream commits before the model is bound so loading progress
             // reaches the client; every later failure is an in-stream error.
             let (sender, receiver) = mpsc::channel::<Result<Event, Infallible>>(16);
             let progress_sender = sender.clone();
             let progress_id = id.clone();
-            let progress_model = adapted.model.clone();
+            let progress_model = adapted.model.clone().unwrap_or_default();
             let progress: LoadProgress = std::sync::Arc::new(move |load| {
                 let chunk = ChatCompletionChunk {
                     progress: Some(ChatCompletionProgress::model_loading(load)),
@@ -1768,45 +1798,52 @@ pub async fn chat_completions(
                     let _ = progress_sender.try_send(Ok(Event::default().data(data)));
                 }
             });
-            let frame = Frame {
-                id: id.clone(),
-                created,
-                model: adapted.model.clone(),
-            };
+            let stream_id = id.clone();
+            let sse_shutdown = state.shutdown();
+            let mut task_shutdown = state.shutdown();
             tokio::spawn(async move {
-                let invocation = tokio::select! {
-                    result = state.models.invoke(&adapted.model, Some(progress)) => result,
-                    _ = sender.closed() => return,
+                let bound = tokio::select! {
+                    biased;
+                    () = shutdown_triggered(&mut task_shutdown) => return,
+                    result = state.models.invoke(adapted.model.as_deref(), Some(progress)) => result,
+                    () = sender.closed() => return,
                 };
-                match invocation {
-                    Ok(invocation) => {
-                        let stream = invocation.generate(adapted.request);
-                        stream_chat(stream, Vec::new(), frame, sender, plan).await;
+                match bound {
+                    Ok(bound) => {
+                        let frame = Frame {
+                            id: stream_id,
+                            created,
+                            model: bound.model,
+                        };
+                        let stream = bound.invocation.generate(adapted.request);
+                        stream_chat(stream, Vec::new(), frame, sender, plan, task_shutdown).await;
                     }
                     Err(error) => emit_error(&sender, ApiError::from(error).body).await,
                 }
             });
-            let response = Sse::new(ReceiverStream::new(receiver))
+            let response = Sse::new(until_shutdown(ReceiverStream::new(receiver), sse_shutdown))
                 .keep_alive(KeepAlive::default())
                 .into_response();
             Ok(with_request_id(response, &id))
         }
         delivery => {
-            let invocation = state
-                .models
-                .invoke(&adapted.model, None)
-                .await
-                .map_err(|error| ApiError::from(error).with_param("model"))?;
-            let mut stream = invocation.generate(adapted.request);
+            let bound = or_shutdown(
+                state.shutdown(),
+                state.models.invoke(adapted.model.as_deref(), None),
+            )
+            .await?
+            .map_err(|error| ApiError::from(error).with_param("model"))?;
+            span.record("model.id", bound.model.as_str());
+            let mut stream = bound.invocation.generate(adapted.request);
             match delivery {
                 ChatDelivery::Complete => {
-                    let (output, completion) = collect(stream)
-                        .await
+                    let (output, completion) = or_shutdown(state.shutdown(), collect(stream))
+                        .await?
                         .map_err(|error| ApiError::from(error).with_param("messages"))?;
                     let response = Json(chat_completion_response(
                         id.clone(),
                         created,
-                        adapted.model,
+                        bound.model,
                         output,
                         &completion,
                     ))
@@ -1816,19 +1853,29 @@ pub async fn chat_completions(
                 ChatDelivery::Stream(plan) => {
                     // An ordinary stream commits only once the engine admitted the request,
                     // so preparation and admission failures keep their HTTP status.
-                    let (_, before) = admitted(&mut stream)
-                        .await
+                    let (_, before) = or_shutdown(state.shutdown(), admitted(&mut stream))
+                        .await?
                         .map_err(|error| ApiError::from(error).with_param("messages"))?;
                     let (sender, receiver) = mpsc::channel::<Result<Event, Infallible>>(16);
                     let frame = Frame {
                         id: id.clone(),
                         created,
-                        model: adapted.model,
+                        model: bound.model,
                     };
-                    tokio::spawn(stream_chat(stream, before, frame, sender, plan));
-                    let response = Sse::new(ReceiverStream::new(receiver))
-                        .keep_alive(KeepAlive::default())
-                        .into_response();
+                    let sse_shutdown = state.shutdown();
+                    let task_shutdown = state.shutdown();
+                    tokio::spawn(stream_chat(
+                        stream,
+                        before,
+                        frame,
+                        sender,
+                        plan,
+                        task_shutdown,
+                    ));
+                    let response =
+                        Sse::new(until_shutdown(ReceiverStream::new(receiver), sse_shutdown))
+                            .keep_alive(KeepAlive::default())
+                            .into_response();
                     Ok(with_request_id(response, &id))
                 }
             }
@@ -1843,13 +1890,14 @@ struct Frame {
 }
 
 /// Frame one generation as Chat Completions chunks. A disconnected client
-/// drops the stream, which cancels the request.
+/// or server shutdown drops the stream, which cancels the request.
 async fn stream_chat(
     mut stream: GenerationStream,
     before: Vec<GenerationEvent>,
     frame: Frame,
     sender: SseSender,
     plan: StreamPlan,
+    mut shutdown: Option<tokio::sync::watch::Receiver<bool>>,
 ) {
     let Frame { id, created, model } = frame;
     let mut pending = before.into_iter();
@@ -1857,6 +1905,8 @@ async fn stream_chat(
         let event = match pending.next() {
             Some(event) => Some(event),
             None => tokio::select! {
+                biased;
+                () = shutdown_triggered(&mut shutdown) => return,
                 event = stream.next() => event,
                 () = sender.closed() => return,
             },
@@ -1958,7 +2008,7 @@ pub async fn count_chat_tokens(
     let adapted = adapt_request(request)?;
     let host = state
         .models
-        .host(&adapted.model)
+        .host(ModelLookup::Inference(adapted.model.as_deref()))
         .await
         .map_err(ApiError::from)?;
     let input = adapted.request.input;
@@ -1997,7 +2047,11 @@ pub async fn apply_template(
         .ok_or_else(|| ApiError::invalid("model is required"))?;
     tracing::Span::current().record("model.id", model.as_str());
     let input = validate_apply_template_request(request)?;
-    let host = state.models.host(&model).await.map_err(ApiError::from)?;
+    let host = state
+        .models
+        .host(ModelLookup::Exact(&model))
+        .await
+        .map_err(ApiError::from)?;
     let applied = magnitude_service_utils::blocking::run(move || host.apply_template(&input))
         .await
         .map_err(ApiError::from)?;
@@ -2015,7 +2069,7 @@ mod tests {
     use http_body_util::BodyExt;
     use magnitude_chat::output::{GenerationTimings, TokenUsage};
 
-    use crate::source::{HostChat, ModelInvocation, ServedModels};
+    use crate::source::{BoundInvocation, HostChat, ModelInvocation, ModelLookup, ServedModels};
 
     struct NonStreamingInvocation;
 
@@ -2066,17 +2120,26 @@ mod tests {
     impl ServedModels for AssertNoProgressSource {
         fn invoke(
             &self,
-            _model: &str,
+            model: Option<&str>,
             progress: Option<LoadProgress>,
-        ) -> BoxFuture<'_, Result<Box<dyn ModelInvocation>, ServingError>> {
+        ) -> BoxFuture<'_, Result<BoundInvocation, ServingError>> {
             assert!(
                 progress.is_none(),
                 "non-streaming chat completion must not attach a load-progress callback"
             );
-            Box::pin(async { Ok(Box::new(NonStreamingInvocation) as Box<dyn ModelInvocation>) })
+            let model = model.unwrap_or("test-model").to_owned();
+            Box::pin(async move {
+                Ok(BoundInvocation {
+                    model,
+                    invocation: Box::new(NonStreamingInvocation) as Box<dyn ModelInvocation>,
+                })
+            })
         }
 
-        fn host(&self, _model: &str) -> BoxFuture<'_, Result<Arc<dyn HostChat>, ServingError>> {
+        fn host(
+            &self,
+            _lookup: ModelLookup<'_>,
+        ) -> BoxFuture<'_, Result<Arc<dyn HostChat>, ServingError>> {
             Box::pin(async { Err(ServingError::Internal("unused".into())) })
         }
     }

@@ -194,13 +194,121 @@ impl HeadGraphClass {
     }
 }
 
+/// Maximum rows a causal head's drafting pass may run: capped at
+/// [`VERIFY_ROWS`] when the head's routed FFN streams through the expert bank
+/// so every drafting pass uses the streamed decode path.
+pub(crate) fn head_draft_row_bound(limits: ResourceLimits, banked: bool) -> Option<u64> {
+    let max_rows = row_class(limits.max_launch_rows)? as u64;
+    Some(if banked {
+        max_rows.min(VERIFY_ROWS)
+    } else {
+        max_rows
+    })
+}
+
+/// Entry-row class upper bound for a drafting causal head class of `slots_class`
+/// slots, or `None` if `slots_class` is not admitted for drafting under
+/// `limits`, `max_proposals`, and `banked`.
+pub(crate) fn head_draft_entry_bound(
+    limits: ResourceLimits,
+    max_proposals: usize,
+    banked: bool,
+    slots_class: u64,
+) -> Option<u64> {
+    let draft_row_bound = head_draft_row_bound(limits, banked)?;
+    if slots_class == 0 || slots_class > (limits.max_drafting_slots as u64).min(draft_row_bound) {
+        return None;
+    }
+    let raw = (slots_class as usize)
+        .saturating_mul(max_proposals + 1)
+        .min(draft_row_bound as usize);
+    row_class(raw).map(|rows| rows as u64)
+}
+
+/// Whether a `(slots_class, entry_rows_class, steps)` causal head transaction
+/// class is prepared under `limits`, `max_proposals`, and `banked`.
+pub(crate) fn head_class_admits(
+    limits: ResourceLimits,
+    max_proposals: usize,
+    banked: bool,
+    slots_class: u64,
+    entry_rows_class: u64,
+    steps: u64,
+) -> bool {
+    let Some(max_rows) = row_class(limits.max_launch_rows).map(|rows| rows as u64) else {
+        return false;
+    };
+    let Some(max_slot_class) =
+        row_class(limits.max_launch_slots.min(limits.max_launch_rows)).map(|slots| slots as u64)
+    else {
+        return false;
+    };
+    if slots_class == 0
+        || slots_class > max_slot_class
+        || entry_rows_class == 0
+        || entry_rows_class > max_rows
+        || entry_rows_class < slots_class
+    {
+        return false;
+    }
+    if steps == 0 {
+        return true;
+    }
+    if steps > max_proposals as u64 {
+        return false;
+    }
+    let Some(entry_bound) = head_draft_entry_bound(limits, max_proposals, banked, slots_class) else {
+        return false;
+    };
+    entry_rows_class <= entry_bound
+}
+
+/// Single-owner launch-fit predicate for an embedded causal head (MTP):
+/// whether a launch of `actual_slots` requests entering `entry_tokens` total
+/// rows and chaining `steps` proposals per slot (`0` for causal-only) fits
+/// both the launch bounds and a prepared [`HeadGraphClass`].
+pub(crate) fn head_admits_launch(
+    limits: ResourceLimits,
+    max_proposals: usize,
+    banked: bool,
+    actual_slots: usize,
+    entry_tokens: usize,
+    steps: usize,
+) -> bool {
+    if actual_slots == 0
+        || actual_slots > limits.max_launch_slots
+        || entry_tokens == 0
+        || entry_tokens > limits.max_launch_rows
+    {
+        return false;
+    }
+    if steps > 0 && actual_slots > limits.max_drafting_slots {
+        return false;
+    }
+    let Some(slots_class) = row_class(actual_slots).map(|slots| slots as u64) else {
+        return false;
+    };
+    let Some(entry_rows_class) = row_class(entry_tokens).map(|rows| rows as u64) else {
+        return false;
+    };
+    head_class_admits(
+        limits,
+        max_proposals,
+        banked,
+        slots_class,
+        entry_rows_class,
+        steps as u64,
+    )
+}
+
 /// The admitted head classes used by both prepared formation and metadata
 /// assessment. A causal head has one pass, conditioned by host rows or, for
 /// one slot, by the target's features on the device. A drafting head chains
 /// up to the method's proposal bound. A load that `fronts`
 /// (`ModelLoadPlan::fronts`) runs both of a pass's forms (§7.1): its head
 /// selects in front launches behind front passes, and drafts in
-/// transactions the proposals a verify pass runs on.
+/// transactions the proposals a verify pass runs on. Transaction admissibility
+/// is governed by [`head_class_admits`], shared with [`head_admits_launch`].
 pub(crate) fn head_graph_classes(
     limits: ResourceLimits,
     history: HeadHistoryGeometry,
@@ -212,12 +320,12 @@ pub(crate) fn head_graph_classes(
         .into_iter()
         .map(|rows| rows as u64)
         .collect::<Vec<_>>();
-    let max_rows = *row_classes.last().ok_or_else(|| {
-        format!(
+    if row_classes.is_empty() {
+        return Err(format!(
             "launch row bound {} has no row class",
             limits.max_launch_rows
-        )
-    })?;
+        ));
+    }
     let slot_bound = limits.max_launch_slots.min(limits.max_launch_rows);
     let slot_classes = magnitude_batching::row_classes(slot_bound)
         .into_iter()
@@ -230,7 +338,9 @@ pub(crate) fn head_graph_classes(
         launch: HeadLaunchClass::Transaction { slots, steps, shaped, scored, device, prefix },
     };
     for &entry_rows in &row_classes {
-        for &slots in slot_classes.iter().filter(|slots| **slots <= entry_rows) {
+        for &slots in slot_classes.iter().filter(|&&slots| {
+            head_class_admits(limits, proposals, banked, slots, entry_rows, 0)
+        }) {
             classes.push(transaction(entry_rows, slots, 0, (false, false), false, false));
         }
         for prefix in [false, true] {
@@ -262,29 +372,11 @@ pub(crate) fn head_graph_classes(
         }
     }
     // Drafting passes project the draft vocabulary per slot: their slots are
-    // bounded by the selection bound, not the launch's request slots. When
-    // the head's routed FFN streams through the expert bank, drafting rows
-    // stay within the decode form (`VERIFY_ROWS`) so every drafting pass runs
-    // through the streamed decode path.
-    let draft_row_bound = if banked {
-        max_rows.min(VERIFY_ROWS)
-    } else {
-        max_rows
-    };
-    for &slots in slot_classes
-        .iter()
-        .filter(|slots| **slots <= (limits.max_drafting_slots as u64).min(draft_row_bound))
-    {
-        let entry_bound = row_class(
-            (slots as usize)
-                .saturating_mul(proposals + 1)
-                .min(draft_row_bound as usize),
-        )
-        .ok_or("head entry row bound has no class")? as u64;
-        for &entry_rows in row_classes
-            .iter()
-            .filter(|rows| **rows >= slots && **rows <= entry_bound)
-        {
+    // bounded by the selection bound, not the launch's request slots.
+    for &slots in &slot_classes {
+        for &entry_rows in row_classes.iter().filter(|&&entry_rows| {
+            proposals > 0 && head_class_admits(limits, proposals, banked, slots, entry_rows, 1)
+        }) {
             for steps in 1..=(proposals as u64) {
                 for &selection in &selecting {
                     classes.push(transaction(entry_rows, slots, steps, selection, false, false));
@@ -1904,6 +1996,7 @@ fn head_feed_forward<'a, G: GraphDraft + 'a>(
                 rows,
                 epsilon,
                 None,
+                None,
             )?;
             if let Some(inputs) = step {
                 step_inputs.push(inputs);
@@ -2231,8 +2324,14 @@ struct HeadGroupKey {
     prefix_tail: bool,
     history: HeadHistoryGeometry,
     entry_form: RowForm,
+    /// Structural sparse-indexer row-tile tag (`0` when untiled or not scoring,
+    /// `chunks > 1` when row-tiled) for the entry pass (`pass == 0`).
+    entry_indexer_tile: u64,
     certified: bool,
     slot_form: Option<RowForm>,
+    /// Structural sparse-indexer row-tile tag for chained passes (`pass > 0`,
+    /// `rows == slots`), `None` when `steps <= 1`.
+    slot_indexer_tile: Option<u64>,
 }
 
 impl HeadGroupKey {
@@ -2240,18 +2339,31 @@ impl HeadGroupKey {
         let passes = HeadPasses::of(class.launch);
         let steps = class.steps();
         let slots = class.slots();
+        let scored = class.scored();
+        let tile_tag = |rows: u64| {
+            if scored {
+                split.selection.map_or(0, |(shape, _)| {
+                    operators::attention::selection::IndexerRowTiling::of_selection(shape)
+                        .tile_tag(rows)
+                })
+            } else {
+                0
+            }
+        };
         Self {
             front: passes.front,
             steps,
             shaped: passes.shaped,
-            scored: class.scored(),
+            scored,
             device: passes.device,
             prefix: passes.prefix,
             prefix_tail: passes.prefix && class.entry_rows > 1,
             history: class.history,
             entry_form: RowForm::of(class.entry_rows),
+            entry_indexer_tile: tile_tag(class.entry_rows),
             certified: steps > 0 && split.plans.certifies(slots),
             slot_form: (steps > 1).then(|| RowForm::of(slots)),
+            slot_indexer_tile: (steps > 1).then(|| tile_tag(slots)),
         }
     }
 }
@@ -3814,5 +3926,324 @@ mod composition_tests {
                 binding.attention.as_key_value_only(binding.attention.norm)
             )
         );
+    }
+
+    #[test]
+    fn head_admits_launch_matches_head_graph_classes_for_banked_and_unbanked_mtp() {
+        let limits = ResourceLimits {
+            max_launch_rows: 512,
+            max_prefill_rows: 512,
+            max_launch_slots: 32,
+            max_selected_rows: 32,
+            max_drafting_slots: 32,
+            exported_logits_rows: 0,
+            max_images_per_request: 1,
+            max_image_cells: 0,
+            lookahead: false,
+            chain_capacity: std::num::NonZeroUsize::MIN,
+            conversations: std::num::NonZeroUsize::MIN,
+        };
+        let geometry = HeadHistoryGeometry {
+            tokens: DomainRows {
+                read: 0,
+                rows: 64,
+                slab_rows: 16,
+            },
+            indexer: None,
+            span_limit: 4,
+        };
+        let proposals = 3usize;
+        for banked in [false, true] {
+            let classes = head_graph_classes(limits, geometry, proposals, false, banked).unwrap();
+            let set: std::collections::BTreeSet<_> = classes.iter().copied().collect();
+            for actual_slots in [1usize, 2, 3, 4, 8, 16, 17, 32, 33] {
+                for entry_tokens in [1usize, 2, 4, 8, 16, 17, 32, 64, 512, 513] {
+                    for steps in [0usize, 1, 2, 3, 4] {
+                        let admitted = head_admits_launch(
+                            limits,
+                            proposals,
+                            banked,
+                            actual_slots,
+                            entry_tokens,
+                            steps,
+                        );
+                        let within_raw = actual_slots <= limits.max_launch_slots
+                            && entry_tokens <= limits.max_launch_rows
+                            && (steps == 0 || actual_slots <= limits.max_drafting_slots);
+                        let has_class = within_raw
+                            && row_class(actual_slots).is_some()
+                            && row_class(entry_tokens).is_some()
+                            && set.contains(&HeadGraphClass {
+                                entry_rows: row_class(entry_tokens).unwrap() as u64,
+                                history: geometry,
+                                launch: HeadLaunchClass::Transaction {
+                                    slots: row_class(actual_slots).unwrap() as u64,
+                                    steps: steps as u64,
+                                    shaped: false,
+                                    scored: false,
+                                    device: false,
+                                    prefix: false,
+                                },
+                            });
+                        assert_eq!(
+                            admitted, has_class,
+                            "head divergence banked={banked} slots={actual_slots} entry={entry_tokens} steps={steps}"
+                        );
+                    }
+                }
+            }
+        }
+        // Sibling 2: banked embedded causal MTP head caps drafting entry_rows & slots at VERIFY_ROWS (16),
+        // while causal-only (steps = 0) still admits up to max_launch_rows (512).
+        assert!(head_admits_launch(limits, proposals, true, 4, 16, 3));
+        assert!(!head_admits_launch(limits, proposals, true, 4, 17, 3));
+        assert!(!head_admits_launch(limits, proposals, true, 17, 17, 3));
+        assert!(head_admits_launch(limits, proposals, true, 16, 512, 0));
+        assert!(!head_admits_launch(limits, proposals, true, 16, 513, 0));
+    }
+
+    /// Regression for issue #604: a selected-read MTP head at 262K context
+    /// crosses `INDEXER_SCORE_TILE_BUDGET_BYTES` (128 MiB) within the prefill
+    /// `RowForm` (`entry_rows = 256` untiled vs `entry_rows = 512` row-tiled),
+    /// and chained passes (`steps > 1`) can likewise cross the tile budget on
+    /// `slots` within the same `slot_form`. `HeadGroupKey` must separate tiled
+    /// and untiled (and distinct chunk-count) classes on both entry and chained
+    /// passes so assessment (`SizingOutline`) and native load (`NativeGraphLayout`)
+    /// certify cleanly without port divergence.
+    #[test]
+    fn selected_mtp_head_certifies_across_indexer_row_tile_boundaries() {
+        let (mut definition, manifest) = crate::planning::fixtures::glm_slice_b_mtp_fixture();
+        // With GLM_SLICE_B_RATE = 4, context_limit = 262_144 yields
+        // words = 262_144 / 4 / 32 + 1 = 2049, units = 65_568 (262_272 B/row):
+        // entry_rows = 256 fits in 1 chunk (~67 MiB <= 128 MiB), while
+        // entry_rows = 512 crosses 128 MiB (~134.3 MiB) into 2 row-tiled chunks.
+        definition.decoder.context_limit = 262_144;
+        let method = crate::PlannedMethod::Mtp {
+            greedy_proposals: 15,
+            sampled_proposals: 15,
+            widths: crate::DraftWidths::Adaptive,
+        };
+        let limits = ResourceLimits {
+            max_launch_rows: 512,
+            max_prefill_rows: 512,
+            max_launch_slots: 32,
+            max_selected_rows: 32,
+            max_drafting_slots: 32,
+            exported_logits_rows: 0,
+            max_images_per_request: 1,
+            max_image_cells: 0,
+            lookahead: false,
+            chain_capacity: std::num::NonZeroUsize::MIN,
+            conversations: std::num::NonZeroUsize::MIN,
+        };
+        for backend in [BackendName::Cuda, BackendName::Vulkan] {
+            let layout = crate::resident_layout(crate::ExecutionPath::Native, backend);
+            let load = ModelLoadPlan::derive(
+                &manifest,
+                &definition,
+                crate::ComponentSelection { head: true, vision: false },
+                layout,
+                method,
+                limits,
+            )
+            .unwrap();
+            let state = crate::ResourcePlanner::state_plan(
+                &definition,
+                &load,
+                method,
+                magnitude_state::KvCodec::AffineK8V4,
+                limits,
+                crate::ResourceCapacity {
+                    domain_bytes: 4 * 1024 * 1024 * 1024,
+                    tensor_operations: crate::TensorOperations::Absent,
+                    allocations: seismic::NativeAllocations::EXACT,
+                },
+            )
+            .unwrap();
+            let plan = load
+                .program_plan(&definition, magnitude_state::KvCodec::AffineK8V4)
+                .unwrap();
+            let head = definition.head.clone().unwrap();
+            let head_block = CausalHeadBlock::of(&head, &head.blocks[0]).unwrap();
+            let geometry = state.head_state().unwrap().head_geometry().unwrap();
+            assert!(geometry.indexer.is_some(), "selected-read MTP head has indexer state");
+            let binding = plan.head().unwrap().blocks()[0];
+            let classes = head_graph_classes(
+                limits,
+                geometry,
+                method.draft_rows(),
+                load.chains_front(),
+                plan.head().unwrap().has_bank(),
+            )
+            .unwrap()
+            .into_iter()
+            .filter(|class| class.steps() <= 1)
+            .collect::<Vec<_>>();
+            let untiled_small = HeadGraphClass {
+                entry_rows: 128,
+                history: geometry,
+                launch: HeadLaunchClass::Transaction {
+                    slots: 32,
+                    steps: 1,
+                    shaped: false,
+                    scored: true,
+                    device: false,
+                    prefix: false,
+                },
+            };
+            let untiled = HeadGraphClass {
+                entry_rows: 256,
+                ..untiled_small
+            };
+            let tiled = HeadGraphClass {
+                entry_rows: 512,
+                ..untiled_small
+            };
+            assert!(
+                classes.contains(&untiled_small)
+                    && classes.contains(&untiled)
+                    && classes.contains(&tiled)
+            );
+            assert_eq!(RowForm::of(untiled.entry_rows), RowForm::of(tiled.entry_rows));
+            let checked = CheckedHeadEntries::new(binding, backend, &load).unwrap();
+            let split = HeadSplit::of(
+                &load,
+                &definition.decoder,
+                head_block,
+                binding.feed_forward,
+                checked.bank.as_ref(),
+            )
+            .unwrap();
+            let untiled_small_key = HeadGroupKey::of(untiled_small, &split);
+            let untiled_key = HeadGroupKey::of(untiled, &split);
+            let tiled_key = HeadGroupKey::of(tiled, &split);
+            assert_eq!(untiled_small_key, untiled_key);
+            assert_eq!(untiled_key.entry_indexer_tile, 0);
+            assert_eq!(tiled_key.entry_indexer_tile, 2);
+            assert_ne!(untiled_key, tiled_key);
+
+            let (composed, _, _) = HeadFamilyComposition::evaluate(
+                backend,
+                &load,
+                &definition.decoder,
+                head_block,
+                binding,
+                &classes,
+            )
+            .unwrap_or_else(|error| panic!("{backend:?} assessment evaluation failed: {error}"));
+            assert!(composed.storage.workspace > 0, "{backend:?}");
+            verify_head_family_certificates(
+                backend,
+                &load,
+                &definition.decoder,
+                head_block,
+                binding,
+                &[untiled_small, untiled, tiled],
+            )
+            .unwrap_or_else(|error| panic!("{backend:?} native certificate failed: {error}"));
+        }
+
+        // Chained pass (`steps = 2`) slot-tiling boundary: at 2M context with
+        // rate = 4 (words = 16_385, units = 524_320, align_rows = 64,
+        // chunk_m = 64), `slots = 64` is untiled (1 chunk, tag 0) while
+        // `slots = 128` is row-tiled (2 chunks, tag 2), even though both share
+        // `RowForm::of(64) == RowForm::of(128)` and the same `entry_rows = 128`.
+        definition.decoder.context_limit = 2_097_152;
+        let chained_method = crate::PlannedMethod::Mtp {
+            greedy_proposals: 2,
+            sampled_proposals: 2,
+            widths: crate::DraftWidths::Adaptive,
+        };
+        let chained_limits = ResourceLimits {
+            max_launch_rows: 128,
+            max_prefill_rows: 128,
+            max_launch_slots: 128,
+            max_selected_rows: 128,
+            max_drafting_slots: 128,
+            ..limits
+        };
+        let backend = BackendName::Cuda;
+        let layout = crate::resident_layout(crate::ExecutionPath::Native, backend);
+        let load = ModelLoadPlan::derive(
+            &manifest,
+            &definition,
+            crate::ComponentSelection { head: true, vision: false },
+            layout,
+            chained_method,
+            chained_limits,
+        )
+        .unwrap();
+        let plan = load
+            .program_plan(&definition, magnitude_state::KvCodec::AffineK8V4)
+            .unwrap();
+        let head = definition.head.clone().unwrap();
+        let head_block = CausalHeadBlock::of(&head, &head.blocks[0]).unwrap();
+        let binding = plan.head().unwrap().blocks()[0];
+        let geometry = HeadHistoryGeometry {
+            tokens: DomainRows { read: 0, rows: 16_384, slab_rows: 1024 },
+            indexer: Some([
+                DomainRows { read: 1, rows: 65_536, slab_rows: 1024 },
+                DomainRows { read: 2, rows: 16_384, slab_rows: 1024 },
+            ]),
+            span_limit: 8,
+        };
+        let chained_classes = vec![
+            HeadGraphClass {
+                entry_rows: 128,
+                history: geometry,
+                launch: HeadLaunchClass::Transaction {
+                    slots: 64,
+                    steps: 2,
+                    shaped: false,
+                    scored: true,
+                    device: false,
+                    prefix: false,
+                },
+            },
+            HeadGraphClass {
+                entry_rows: 128,
+                history: geometry,
+                launch: HeadLaunchClass::Transaction {
+                    slots: 128,
+                    steps: 2,
+                    shaped: false,
+                    scored: true,
+                    device: false,
+                    prefix: false,
+                },
+            },
+        ];
+        assert_eq!(RowForm::of(64), RowForm::of(128));
+        let checked = CheckedHeadEntries::new(binding, backend, &load).unwrap();
+        let split = HeadSplit::of(
+            &load,
+            &definition.decoder,
+            head_block,
+            binding.feed_forward,
+            checked.bank.as_ref(),
+        )
+        .unwrap();
+        assert_eq!(HeadGroupKey::of(chained_classes[0], &split).entry_indexer_tile, 2);
+        assert_eq!(HeadGroupKey::of(chained_classes[1], &split).entry_indexer_tile, 2);
+        assert_eq!(HeadGroupKey::of(chained_classes[0], &split).slot_indexer_tile, Some(0));
+        assert_eq!(HeadGroupKey::of(chained_classes[1], &split).slot_indexer_tile, Some(2));
+        HeadFamilyComposition::evaluate(
+            backend,
+            &load,
+            &definition.decoder,
+            head_block,
+            binding,
+            &chained_classes,
+        )
+        .unwrap_or_else(|error| panic!("chained slot-tiling assessment failed: {error}"));
+        verify_head_family_certificates(
+            backend,
+            &load,
+            &definition.decoder,
+            head_block,
+            binding,
+            &chained_classes,
+        )
+        .unwrap_or_else(|error| panic!("chained slot-tiling certificate failed: {error}"));
     }
 }

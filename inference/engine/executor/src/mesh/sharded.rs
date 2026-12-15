@@ -116,15 +116,23 @@ pub const fn sharded_mesh_unsupported_output_form_for(output: &OutputForm) -> Op
 }
 
 /// Returns `Some(label)` when `definition` contains a decoder residual,
-/// sublayer, output form, or attention feature not yet supported by
+/// sublayer, output form, attention, or draft feature not yet supported by
 /// [`ShardedMeshExecutor`], so multi-device assessment, planning, preview,
 /// search, and execution all collapse cleanly to `P = 1`.
 pub fn sharded_mesh_unsupported_feature(definition: &ModelDefinition) -> Option<&'static str> {
     use magnitude_family_contracts::{
-        HistoryReads, HistoryRows, IndexerKeys, RowProducer, Selection,
+        HistoryReads, HistoryRows, IndexerKeys, RowProducer, Selection, TapPoint,
     };
     if definition.decoder.entry.per_layer.is_some() {
         return Some("PerLayerEmbedding");
+    }
+    if matches!(definition.decoder.residual, ResidualForm::HyperConnections(_))
+        && definition
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.taps.iter().any(|t| matches!(t, TapPoint::Sublayer(_))))
+    {
+        return Some("MultiStreamSublayerDraftTaps");
     }
     for block in &definition.decoder.blocks {
         for sublayer in &block.sublayers {
@@ -818,17 +826,84 @@ fn make_shared_slot(
     }
 }
 
+fn make_shared_outputs(
+    plan: &NativeGraphPlan,
+    arena: &seismic::NativeExecutionArena,
+    label: &str,
+) -> Result<NativeGraphOutputs, String> {
+    plan.new_outputs_in(arena)
+        .map_err(|e| format!("{label} shared outputs: {e}"))
+}
+
+/// Bounded pool of colored output arenas shared across all sequential sublayers
+/// in one [`ShardedRowClassGraphs`].
+///
+/// Eliminates `O(L)` redundant per-layer output allocations (e.g. `48 × 4`
+/// separate `20 MiB` buffers ≈ `2.8 GiB` on deep HyperConnections models at
+/// `M = 512`) while guaranteeing non-aliasing across every active dataflow
+/// edge (`residual_t`, `pre_t`, `join_out`, `shared_input_out`, `partial_out`,
+/// and `logits_out`).
+struct RowClassOutputArenas {
+    streams: Vec<seismic::NativeExecutionArena>,
+    sublayers: [seismic::NativeExecutionArena; 2],
+    combine: seismic::NativeExecutionArena,
+    readout: seismic::NativeExecutionArena,
+}
+
+impl RowClassOutputArenas {
+    fn bytes(&self) -> u64 {
+        self.streams
+            .iter()
+            .map(seismic::NativeExecutionArena::bytes)
+            .fold(0u64, u64::saturating_add)
+            .saturating_add(self.sublayers[0].bytes())
+            .saturating_add(self.sublayers[1].bytes())
+            .saturating_add(self.combine.bytes())
+            .saturating_add(self.readout.bytes())
+    }
+}
+
+struct OutputArenaCursor {
+    stream_slots: usize,
+    stream_next: usize,
+    sublayer_next: usize,
+}
+
+impl OutputArenaCursor {
+    fn new(stream_slots: usize) -> Self {
+        Self {
+            stream_slots: stream_slots.max(2),
+            stream_next: 0,
+            sublayer_next: 0,
+        }
+    }
+
+    fn next_stream(&mut self) -> usize {
+        let idx = self.stream_next;
+        self.stream_next = (self.stream_next + 1) % self.stream_slots;
+        idx
+    }
+
+    fn next_sublayer(&mut self) -> usize {
+        let idx = self.sublayer_next;
+        self.sublayer_next = 1 - self.sublayer_next;
+        idx
+    }
+}
+
 fn materialize_post_norm(
     pn: ShardedPostNormGraph<()>,
     charges: &Charges,
-    arena: &seismic::NativeExecutionArena,
+    workspace_arena: &seismic::NativeExecutionArena,
+    output_arena: &seismic::NativeExecutionArena,
 ) -> Result<ShardedPostNormGraph, String> {
-    let slot = make_shared_slot(&pn.plan, charges, arena, "post norm")?;
+    let slot = make_shared_slot(&pn.plan, charges, workspace_arena, "post norm")?;
+    let outputs = make_shared_outputs(&pn.plan, output_arena, "post norm")?;
     Ok(ShardedPostNormGraph {
         plan: pn.plan,
         bound: pn.bound,
         slot,
-        outputs: pn.outputs,
+        outputs: Some(outputs),
         residual_in: pn.residual_in,
         residual_out: pn.residual_out,
     })
@@ -837,14 +912,16 @@ fn materialize_post_norm(
 fn materialize_hc_join(
     j: ShardedHcJoinGraph<()>,
     charges: &Charges,
-    arena: &seismic::NativeExecutionArena,
+    workspace_arena: &seismic::NativeExecutionArena,
+    output_arena: &seismic::NativeExecutionArena,
 ) -> Result<ShardedHcJoinGraph, String> {
-    let slot = make_shared_slot(&j.plan, charges, arena, "hc join")?;
+    let slot = make_shared_slot(&j.plan, charges, workspace_arena, "hc join")?;
+    let outputs = make_shared_outputs(&j.plan, output_arena, "hc join")?;
     Ok(ShardedHcJoinGraph {
         plan: j.plan,
         bound: j.bound,
         slot,
-        outputs: j.outputs,
+        outputs: Some(outputs),
         streams_in: j.streams_in,
         join_in: j.join_in,
         streams_out: j.streams_out,
@@ -854,15 +931,17 @@ fn materialize_hc_join(
 fn materialize_grouped_stage(
     s: ShardedGroupedStage<()>,
     charges: &Charges,
-    arena: &seismic::NativeExecutionArena,
+    workspace_arena: &seismic::NativeExecutionArena,
+    output_arena: &seismic::NativeExecutionArena,
     label: &str,
 ) -> Result<ShardedGroupedStage, String> {
-    let slot = make_shared_slot(&s.plan, charges, arena, label)?;
+    let slot = make_shared_slot(&s.plan, charges, workspace_arena, label)?;
+    let outputs = make_shared_outputs(&s.plan, output_arena, label)?;
     Ok(ShardedGroupedStage {
         plan: s.plan,
         bound: s.bound,
         slot,
-        outputs: s.outputs,
+        outputs: Some(outputs),
         bank_ports: s.bank_ports,
     })
 }
@@ -873,6 +952,8 @@ fn materialize_layer_mixer(
     mixer: ShardedMixerGraph<()>,
     charges: &Charges,
     workspace_arena: &seismic::NativeExecutionArena,
+    output_arenas: &RowClassOutputArenas,
+    cursor: &mut OutputArenaCursor,
 ) -> Result<ShardedMixerGraph, String> {
     match mixer {
         ShardedMixerGraph::Attention {
@@ -881,7 +962,7 @@ fn materialize_layer_mixer(
             plan,
             bound,
             slot: (),
-            outputs,
+            outputs: _,
             hidden_in,
             pre_in,
             planes,
@@ -898,11 +979,27 @@ fn materialize_layer_mixer(
                 workspace_arena,
                 &format!("block {block_idx} mixer"),
             )?;
+            let mixer_out_arena = if sharded {
+                &output_arenas.sublayers[cursor.next_sublayer()]
+            } else {
+                &output_arenas.streams[cursor.next_stream()]
+            };
+            let outputs = Some(make_shared_outputs(
+                &plan,
+                mixer_out_arena,
+                &format!("block {block_idx} mixer"),
+            )?);
             let hc_join = hc_join
-                .map(|j| materialize_hc_join(j, charges, workspace_arena))
+                .map(|j| {
+                    let arena = &output_arenas.streams[cursor.next_stream()];
+                    materialize_hc_join(j, charges, workspace_arena, arena)
+                })
                 .transpose()?;
             let post_norm = post_norm
-                .map(|pn| materialize_post_norm(pn, charges, workspace_arena))
+                .map(|pn| {
+                    let arena = &output_arenas.streams[cursor.next_stream()];
+                    materialize_post_norm(pn, charges, workspace_arena, arena)
+                })
                 .transpose()?;
             Ok(ShardedMixerGraph::Attention {
                 block_index,
@@ -928,7 +1025,7 @@ fn materialize_layer_mixer(
             plan,
             bound,
             slot: (),
-            outputs,
+            outputs: _,
             hidden_in,
             pre_in,
             state_ports,
@@ -943,8 +1040,21 @@ fn materialize_layer_mixer(
                 workspace_arena,
                 &format!("block {block_idx} recurrent mixer"),
             )?;
+            let mixer_out_arena = if sharded {
+                &output_arenas.sublayers[cursor.next_sublayer()]
+            } else {
+                &output_arenas.streams[cursor.next_stream()]
+            };
+            let outputs = Some(make_shared_outputs(
+                &plan,
+                mixer_out_arena,
+                &format!("block {block_idx} recurrent mixer"),
+            )?);
             let hc_join = hc_join
-                .map(|j| materialize_hc_join(j, charges, workspace_arena))
+                .map(|j| {
+                    let arena = &output_arenas.streams[cursor.next_stream()];
+                    materialize_hc_join(j, charges, workspace_arena, arena)
+                })
                 .transpose()?;
             Ok(ShardedMixerGraph::Recurrent {
                 component_offset,
@@ -972,6 +1082,9 @@ fn materialize_whole_ffn(
     w: Box<ShardedWholeFfn<()>>,
     charges: &Charges,
     workspace_arena: &seismic::NativeExecutionArena,
+    output_arenas: &RowClassOutputArenas,
+    cursor: &mut OutputArenaCursor,
+    keep_dedicated_outputs: bool,
 ) -> Result<Box<ShardedWholeFfn>, String> {
     let w = *w;
     let slot = make_shared_slot(
@@ -980,19 +1093,39 @@ fn materialize_whole_ffn(
         workspace_arena,
         &format!("block {block_idx} ffn"),
     )?;
+    let outputs = if keep_dedicated_outputs {
+        Some(make_reusable_outputs(&w.plan, charges)?)
+    } else {
+        let ffn_out_arena = if w.sharded {
+            &output_arenas.sublayers[cursor.next_sublayer()]
+        } else {
+            &output_arenas.streams[cursor.next_stream()]
+        };
+        Some(make_shared_outputs(
+            &w.plan,
+            ffn_out_arena,
+            &format!("block {block_idx} ffn"),
+        )?)
+    };
     let hc_join = w
         .hc_join
-        .map(|j| materialize_hc_join(j, charges, workspace_arena))
+        .map(|j| {
+            let arena = &output_arenas.streams[cursor.next_stream()];
+            materialize_hc_join(j, charges, workspace_arena, arena)
+        })
         .transpose()?;
     let post_norm = w
         .post_norm
-        .map(|pn| materialize_post_norm(pn, charges, workspace_arena))
+        .map(|pn| {
+            let arena = &output_arenas.streams[cursor.next_stream()];
+            materialize_post_norm(pn, charges, workspace_arena, arena)
+        })
         .transpose()?;
     Ok(Box::new(ShardedWholeFfn {
         plan: w.plan,
         bound: w.bound,
         slot,
-        outputs: w.outputs,
+        outputs,
         hidden_in: w.hidden_in,
         pre_in: w.pre_in,
         output: w.output,
@@ -1012,39 +1145,57 @@ fn materialize_grouped_streamed_ffn(
     g: Box<ShardedGroupedStreamedFfn<()>>,
     charges: &Charges,
     workspace_arena: &seismic::NativeExecutionArena,
+    output_arenas: &RowClassOutputArenas,
+    cursor: &mut OutputArenaCursor,
 ) -> Result<Box<ShardedGroupedStreamedFfn>, String> {
     let g = *g;
+    let front_arena = &output_arenas.sublayers[cursor.next_sublayer()];
     let front = materialize_grouped_stage(
         g.front,
         charges,
         workspace_arena,
+        front_arena,
         &format!("block {block_idx} grouped front"),
     )?;
     let fill = materialize_grouped_stage(
         g.fill,
         charges,
         workspace_arena,
+        &output_arenas.combine,
         &format!("block {block_idx} grouped fill"),
     )?;
     let pass = materialize_grouped_stage(
         g.pass,
         charges,
         workspace_arena,
+        &output_arenas.combine,
         &format!("block {block_idx} grouped pass"),
     )?;
+    let combine_arena = if g.sharded || g.hc_join.is_some() || g.post_norm.is_some() {
+        &output_arenas.combine
+    } else {
+        &output_arenas.streams[cursor.next_stream()]
+    };
     let combine = materialize_grouped_stage(
         g.combine,
         charges,
         workspace_arena,
+        combine_arena,
         &format!("block {block_idx} grouped combine"),
     )?;
     let hc_join = g
         .hc_join
-        .map(|j| materialize_hc_join(j, charges, workspace_arena))
+        .map(|j| {
+            let arena = &output_arenas.streams[cursor.next_stream()];
+            materialize_hc_join(j, charges, workspace_arena, arena)
+        })
         .transpose()?;
     let post_norm = g
         .post_norm
-        .map(|pn| materialize_post_norm(pn, charges, workspace_arena))
+        .map(|pn| {
+            let arena = &output_arenas.streams[cursor.next_stream()];
+            materialize_post_norm(pn, charges, workspace_arena, arena)
+        })
         .transpose()?;
     Ok(Box::new(ShardedGroupedStreamedFfn {
         layer_index: g.layer_index,
@@ -1076,6 +1227,7 @@ fn materialize_layer_ngram(
     ng: ShardedNGramGraph<()>,
     charges: &Charges,
     workspace_arena: &seismic::NativeExecutionArena,
+    output_arena: &seismic::NativeExecutionArena,
 ) -> Result<ShardedNGramGraph, String> {
     let slot = make_shared_slot(
         &ng.plan,
@@ -1083,12 +1235,17 @@ fn materialize_layer_ngram(
         workspace_arena,
         &format!("block {block_idx} ngram"),
     )?;
+    let outputs = make_shared_outputs(
+        &ng.plan,
+        output_arena,
+        &format!("block {block_idx} ngram"),
+    )?;
     Ok(ShardedNGramGraph {
         component_offset: ng.component_offset,
         plan: ng.plan,
         bound: ng.bound,
         slot,
-        outputs: ng.outputs,
+        outputs: Some(outputs),
         streams_in: ng.streams_in,
         step_ports: ng.step_ports,
         bank_ports: ng.bank_ports,
@@ -1100,6 +1257,7 @@ fn materialize_layer_ngram(
 
 type MaterializedRowClassSlots = (
     seismic::NativeExecutionArena,
+    RowClassOutputArenas,
     ShardedEntryGraph,
     Option<ShardedHcWidenGraph>,
     Vec<ShardedLayerGraphs>,
@@ -1115,31 +1273,74 @@ fn materialize_row_class_slots(
     layers: Vec<ShardedLayerGraphs<()>>,
     hc_collapse: Option<ShardedHcCollapseGraph<()>>,
     readout: Option<ShardedReadoutGraph<()>>,
+    keep_dedicated_ffn_outputs: bool,
 ) -> Result<MaterializedRowClassSlots, String> {
+    let is_hc = hc_widen.is_some();
+    let has_ngram = layers.iter().any(|l| l.ngram.is_some());
+    let stream_slots = if is_hc && has_ngram { 3 } else { 2 };
+
     let mut max_ws = shared_workspace_requirement(&entry.plan);
+    let mut max_stream = vec![0u64; stream_slots];
+    let mut max_sublayer = [0u64; 2];
+    let mut max_combine = 0u64;
+    let mut max_readout = 0u64;
+
+    let mut size_cursor = OutputArenaCursor::new(stream_slots);
+    {
+        let idx = size_cursor.next_stream();
+        max_stream[idx] = max_stream[idx].max(entry.plan.output_bytes());
+    }
     if let Some(w) = &hc_widen {
         max_ws = max_ws.max(shared_workspace_requirement(&w.plan));
+        let idx = size_cursor.next_stream();
+        max_stream[idx] = max_stream[idx].max(w.plan.output_bytes());
     }
     for layer in &layers {
         match &layer.mixer {
             ShardedMixerGraph::Attention {
+                sharded,
                 plan,
                 hc_join,
                 post_norm,
                 ..
             } => {
                 max_ws = max_ws.max(shared_workspace_requirement(plan));
+                if *sharded {
+                    let idx = size_cursor.next_sublayer();
+                    max_sublayer[idx] = max_sublayer[idx].max(plan.output_bytes());
+                } else {
+                    let idx = size_cursor.next_stream();
+                    max_stream[idx] = max_stream[idx].max(plan.output_bytes());
+                }
                 if let Some(j) = hc_join {
                     max_ws = max_ws.max(shared_workspace_requirement(&j.plan));
+                    let idx = size_cursor.next_stream();
+                    max_stream[idx] = max_stream[idx].max(j.plan.output_bytes());
                 }
                 if let Some(pn) = post_norm {
                     max_ws = max_ws.max(shared_workspace_requirement(&pn.plan));
+                    let idx = size_cursor.next_stream();
+                    max_stream[idx] = max_stream[idx].max(pn.plan.output_bytes());
                 }
             }
-            ShardedMixerGraph::Recurrent { plan, hc_join, .. } => {
+            ShardedMixerGraph::Recurrent {
+                sharded,
+                plan,
+                hc_join,
+                ..
+            } => {
                 max_ws = max_ws.max(shared_workspace_requirement(plan));
+                if *sharded {
+                    let idx = size_cursor.next_sublayer();
+                    max_sublayer[idx] = max_sublayer[idx].max(plan.output_bytes());
+                } else {
+                    let idx = size_cursor.next_stream();
+                    max_stream[idx] = max_stream[idx].max(plan.output_bytes());
+                }
                 if let Some(j) = hc_join {
                     max_ws = max_ws.max(shared_workspace_requirement(&j.plan));
+                    let idx = size_cursor.next_stream();
+                    max_stream[idx] = max_stream[idx].max(j.plan.output_bytes());
                 }
             }
             ShardedMixerGraph::BlockAttention => {}
@@ -1148,11 +1349,24 @@ fn materialize_row_class_slots(
             match ffn {
                 ShardedFfnGraph::Whole(w) => {
                     max_ws = max_ws.max(shared_workspace_requirement(&w.plan));
+                    if !keep_dedicated_ffn_outputs {
+                        if w.sharded {
+                            let idx = size_cursor.next_sublayer();
+                            max_sublayer[idx] = max_sublayer[idx].max(w.plan.output_bytes());
+                        } else {
+                            let idx = size_cursor.next_stream();
+                            max_stream[idx] = max_stream[idx].max(w.plan.output_bytes());
+                        }
+                    }
                     if let Some(j) = &w.hc_join {
                         max_ws = max_ws.max(shared_workspace_requirement(&j.plan));
+                        let idx = size_cursor.next_stream();
+                        max_stream[idx] = max_stream[idx].max(j.plan.output_bytes());
                     }
                     if let Some(pn) = &w.post_norm {
                         max_ws = max_ws.max(shared_workspace_requirement(&pn.plan));
+                        let idx = size_cursor.next_stream();
+                        max_stream[idx] = max_stream[idx].max(pn.plan.output_bytes());
                     }
                 }
                 ShardedFfnGraph::GroupedStreamed(g) => {
@@ -1161,35 +1375,84 @@ fn materialize_row_class_slots(
                         .max(shared_workspace_requirement(&g.fill.plan))
                         .max(shared_workspace_requirement(&g.pass.plan))
                         .max(shared_workspace_requirement(&g.combine.plan));
+                    let f_idx = size_cursor.next_sublayer();
+                    max_sublayer[f_idx] = max_sublayer[f_idx].max(g.front.plan.output_bytes());
+                    max_combine = max_combine
+                        .max(g.fill.plan.output_bytes())
+                        .max(g.pass.plan.output_bytes());
+                    if g.sharded || g.hc_join.is_some() || g.post_norm.is_some() {
+                        max_combine = max_combine.max(g.combine.plan.output_bytes());
+                    } else {
+                        let idx = size_cursor.next_stream();
+                        max_stream[idx] = max_stream[idx].max(g.combine.plan.output_bytes());
+                    }
                     if let Some(j) = &g.hc_join {
                         max_ws = max_ws.max(shared_workspace_requirement(&j.plan));
+                        let idx = size_cursor.next_stream();
+                        max_stream[idx] = max_stream[idx].max(j.plan.output_bytes());
                     }
                     if let Some(pn) = &g.post_norm {
                         max_ws = max_ws.max(shared_workspace_requirement(&pn.plan));
+                        let idx = size_cursor.next_stream();
+                        max_stream[idx] = max_stream[idx].max(pn.plan.output_bytes());
                     }
                 }
             }
         }
         if let Some(ng) = &layer.ngram {
             max_ws = max_ws.max(shared_workspace_requirement(&ng.plan));
+            let idx = size_cursor.next_stream();
+            max_stream[idx] = max_stream[idx].max(ng.plan.output_bytes());
         }
     }
     if let Some(c) = &hc_collapse {
         max_ws = max_ws.max(shared_workspace_requirement(&c.plan));
+        let idx = size_cursor.next_stream();
+        max_stream[idx] = max_stream[idx].max(c.plan.output_bytes());
     }
     if let Some(r) = &readout {
         max_ws = max_ws.max(shared_workspace_requirement(&r.plan));
+        max_readout = max_readout.max(r.plan.output_bytes());
     }
 
     let workspace_arena = seismic::NativeExecutionArena::new(charges, max_ws)
         .map_err(|e| format!("allocate shared row-class workspace arena ({max_ws} B): {e}"))?;
+    let stream_arenas: Vec<seismic::NativeExecutionArena> = max_stream
+        .into_iter()
+        .enumerate()
+        .map(|(i, bytes)| {
+            seismic::NativeExecutionArena::new(charges, bytes).map_err(|e| {
+                format!("allocate output slot: stream arena {i} ({bytes} B): {e}")
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    let sublayer_0 = seismic::NativeExecutionArena::new(charges, max_sublayer[0])
+        .map_err(|e| format!("allocate output slot: sublayer arena 0 ({} B): {e}", max_sublayer[0]))?;
+    let sublayer_1 = seismic::NativeExecutionArena::new(charges, max_sublayer[1])
+        .map_err(|e| format!("allocate output slot: sublayer arena 1 ({} B): {e}", max_sublayer[1]))?;
+    let combine_arena = seismic::NativeExecutionArena::new(charges, max_combine)
+        .map_err(|e| format!("allocate output slot: combine arena ({max_combine} B): {e}"))?;
+    let readout_arena = seismic::NativeExecutionArena::new(charges, max_readout)
+        .map_err(|e| format!("allocate output slot: readout arena ({max_readout} B): {e}"))?;
+    let output_arenas = RowClassOutputArenas {
+        streams: stream_arenas,
+        sublayers: [sublayer_0, sublayer_1],
+        combine: combine_arena,
+        readout: readout_arena,
+    };
 
+    let mut cursor = OutputArenaCursor::new(stream_slots);
     let entry_slot = make_shared_slot(&entry.plan, charges, &workspace_arena, "entry")?;
+    let entry_outputs = make_shared_outputs(
+        &entry.plan,
+        &output_arenas.streams[cursor.next_stream()],
+        "entry",
+    )?;
     let entry = ShardedEntryGraph {
         plan: entry.plan,
         bound: entry.bound,
         slot: entry_slot,
-        outputs: entry.outputs,
+        outputs: Some(entry_outputs),
         tokens_port: entry.tokens_port,
         kept_tokens_port: entry.kept_tokens_port,
         hidden_out: entry.hidden_out,
@@ -1198,11 +1461,16 @@ fn materialize_row_class_slots(
     let hc_widen = match hc_widen {
         Some(w) => {
             let slot = make_shared_slot(&w.plan, charges, &workspace_arena, "hc widen")?;
+            let outputs = make_shared_outputs(
+                &w.plan,
+                &output_arenas.streams[cursor.next_stream()],
+                "hc widen",
+            )?;
             Some(ShardedHcWidenGraph {
                 plan: w.plan,
                 bound: w.bound,
                 slot,
-                outputs: w.outputs,
+                outputs: Some(outputs),
                 hidden_in: w.hidden_in,
                 streams_out: w.streams_out,
                 initial_pre: w.initial_pre,
@@ -1213,19 +1481,44 @@ fn materialize_row_class_slots(
 
     let mut mat_layers = Vec::with_capacity(layers.len());
     for (block_idx, layer) in layers.into_iter().enumerate() {
-        let mixer = materialize_layer_mixer(block_idx, layer.mixer, charges, &workspace_arena)?;
+        let mixer = materialize_layer_mixer(
+            block_idx,
+            layer.mixer,
+            charges,
+            &workspace_arena,
+            &output_arenas,
+            &mut cursor,
+        )?;
         let ffn = match layer.ffn {
             None => None,
             Some(ShardedFfnGraph::Whole(w)) => Some(ShardedFfnGraph::Whole(
-                materialize_whole_ffn(block_idx, w, charges, &workspace_arena)?,
+                materialize_whole_ffn(
+                    block_idx,
+                    w,
+                    charges,
+                    &workspace_arena,
+                    &output_arenas,
+                    &mut cursor,
+                    keep_dedicated_ffn_outputs,
+                )?,
             )),
             Some(ShardedFfnGraph::GroupedStreamed(g)) => Some(ShardedFfnGraph::GroupedStreamed(
-                materialize_grouped_streamed_ffn(block_idx, g, charges, &workspace_arena)?,
+                materialize_grouped_streamed_ffn(
+                    block_idx,
+                    g,
+                    charges,
+                    &workspace_arena,
+                    &output_arenas,
+                    &mut cursor,
+                )?,
             )),
         };
         let ngram = layer
             .ngram
-            .map(|ng| materialize_layer_ngram(block_idx, ng, charges, &workspace_arena))
+            .map(|ng| {
+                let arena = &output_arenas.streams[cursor.next_stream()];
+                materialize_layer_ngram(block_idx, ng, charges, &workspace_arena, arena)
+            })
             .transpose()?;
 
         mat_layers.push(ShardedLayerGraphs { mixer, ffn, ngram });
@@ -1234,11 +1527,16 @@ fn materialize_row_class_slots(
     let hc_collapse = match hc_collapse {
         Some(c) => {
             let slot = make_shared_slot(&c.plan, charges, &workspace_arena, "hc collapse")?;
+            let outputs = make_shared_outputs(
+                &c.plan,
+                &output_arenas.streams[cursor.next_stream()],
+                "hc collapse",
+            )?;
             Some(ShardedHcCollapseGraph {
                 plan: c.plan,
                 bound: c.bound,
                 slot,
-                outputs: c.outputs,
+                outputs: Some(outputs),
                 streams_in: c.streams_in,
                 pre_in: c.pre_in,
                 hidden_out: c.hidden_out,
@@ -1250,11 +1548,12 @@ fn materialize_row_class_slots(
     let readout = match readout {
         Some(r) => {
             let slot = make_shared_slot(&r.plan, charges, &workspace_arena, "readout")?;
+            let outputs = make_shared_outputs(&r.plan, &output_arenas.readout, "readout")?;
             Some(ShardedReadoutGraph {
                 plan: r.plan,
                 bound: r.bound,
                 slot,
-                outputs: r.outputs,
+                outputs: Some(outputs),
                 hidden_in: r.hidden_in,
                 logits_out: r.logits_out,
             })
@@ -1264,6 +1563,7 @@ fn materialize_row_class_slots(
 
     Ok((
         workspace_arena,
+        output_arenas,
         entry,
         hc_widen,
         mat_layers,
@@ -1274,14 +1574,13 @@ fn materialize_row_class_slots(
 
 fn recycle_outputs(
     slot: &mut Option<NativeGraphOutputs>,
-    plan: &NativeGraphPlan,
+    _plan: &NativeGraphPlan,
 ) -> Result<(), String> {
     let out = slot
         .take()
         .ok_or_else(|| "graph output slot missing (consumed before restore)".to_string())?;
     let fresh = out
-        .recycle()
-        .and_then(|family| family.activate(plan))
+        .reuse()
         .map_err(|e| format!("recycle graph outputs: {e}"))?;
     *slot = Some(fresh);
     Ok(())
@@ -1841,6 +2140,7 @@ impl Drop for ShardedTrackedPrefillPass {
 struct ShardedBarRowClass {
     family: ShardedBarFamily,
     _workspace_arena: seismic::NativeExecutionArena,
+    _output_arenas: [seismic::NativeExecutionArena; 2],
     entry_slot: NativeGraphSlot,
     entry_outputs: Option<NativeGraphOutputs>,
     block_slots: Vec<(
@@ -2259,6 +2559,7 @@ struct ControlSlab {
     device: Tensor,
     host: Vec<u8>,
     tokens_byte_offset: usize,
+    media_mask_byte_offset: Option<usize>,
     coords_byte_offset: Option<usize>,
     domain_byte_offsets: Vec<DomainSlabOffsets>,
     recurrent_byte_offsets: Option<(usize, usize, usize, usize)>,
@@ -2293,6 +2594,9 @@ struct ShardedRowClassGraphs {
     /// across all sequential layers in this row class (avoids L× redundant
     /// per-layer workspace arenas on deep models).
     workspace_arena: seismic::NativeExecutionArena,
+    /// Bounded colored output arenas shared across all sequential sublayers in
+    /// this row class (avoids L× redundant per-layer output allocations).
+    output_arenas: RowClassOutputArenas,
     entry: ShardedEntryGraph,
     hc_widen: Option<ShardedHcWidenGraph>,
     layers: Vec<ShardedLayerGraphs>,
@@ -2311,6 +2615,7 @@ struct ShardedRowClassGraphs {
     _constants: Vec<Tensor>,
     control_slab: ControlSlab,
     tokens_buf: Tensor,
+    media_mask_buf: Option<Tensor>,
     coords_buf: Tensor,
     domain_controls: Vec<DomainControlBufs>,
     out_row_buf: Tensor,
@@ -2331,6 +2636,14 @@ struct ShardedRowClassGraphs {
     compiled_whole_step: Option<CachedWholeStep>,
     /// Monotonic rank-local access epoch for LRU eviction of non-decode classes.
     last_used_epoch: u64,
+}
+
+impl ShardedRowClassGraphs {
+    fn arena_bytes(&self) -> u64 {
+        self.workspace_arena
+            .bytes()
+            .saturating_add(self.output_arenas.bytes())
+    }
 }
 
 /// Host-staged F32 vision conditioning slice to overlay onto the Layer-0
@@ -2419,7 +2732,7 @@ pub struct ShardedVisionRuntime {
     pool: crate::VisionGraphPool,
     domain: crate::ResourceDomainId,
     max_image_cells: usize,
-    cell_rows: u64,
+    grid_layout: magnitude_family_contracts::VisionGridLayout,
 }
 
 impl ShardedVisionRuntime {
@@ -2444,8 +2757,36 @@ impl ShardedVisionRuntime {
             pool,
             domain,
             max_image_cells,
-            cell_rows: vision.cell_rows(),
+            grid_layout: vision.grid_layout(),
         })
+    }
+
+    pub fn is_bound(&self) -> bool {
+        self.program.is_some()
+    }
+
+    pub(crate) fn binding_constant_allocations(&self) -> Result<Vec<u64>, String> {
+        self.loader.binding_constant_allocations()
+    }
+
+    pub(crate) fn ensure_program_bound(
+        &mut self,
+        charges: &Charges,
+        attested: &AttestedPrograms,
+        definition: &ModelDefinition,
+    ) -> Result<(), String> {
+        if self.program.is_some() {
+            return Ok(());
+        }
+        let resident = self
+            .loader
+            .load(charges)
+            .map_err(|e| format!("sharded vision weight import failed: {e}"))?;
+        let program = attested
+            .bind_vision(charges, resident, definition)
+            .map_err(|e| format!("sharded vision bind failed: {e}"))?;
+        self.program = Some(Box::new(program));
+        Ok(())
     }
 
     pub(crate) fn encode(
@@ -2455,28 +2796,21 @@ impl ShardedVisionRuntime {
         definition: &ModelDefinition,
         prepared: &magnitude_family_contracts::PreparedVisionInput,
     ) -> Result<Vec<u8>, String> {
-        if self.program.is_none() {
-            let resident = self
-                .loader
-                .load(charges)
-                .map_err(|e| format!("sharded vision weight import failed: {e}"))?;
-            let program = attested
-                .bind_vision(charges, resident, definition)
-                .map_err(|e| format!("sharded vision bind failed: {e}"))?;
-            self.program = Some(Box::new(program));
-        }
+        self.ensure_program_bound(charges, attested, definition)?;
 
-        let cell = usize::try_from(self.cell_rows)
+        let cell = usize::try_from(self.grid_layout.cell_rows())
             .map_err(|_| "vision merge area exceeds host domain".to_owned())?;
-        let patch_rows = prepared.spatial().rows();
-        if cell == 0 || !patch_rows.is_multiple_of(cell) || patch_rows / cell > self.max_image_cells
-        {
+        let actual_cells = self
+            .grid_layout
+            .cell_count(prepared.grid())
+            .map_err(|e| format!("sharded vision cell grid: {e}"))?;
+        if cell == 0 || actual_cells == 0 || actual_cells > self.max_image_cells {
             return Err(format!(
-                "image encodes {patch_rows} vision patch rows but sharded rank 0 prepares at most {}",
-                self.max_image_cells.saturating_mul(cell)
+                "image encodes {actual_cells} vision cells but sharded rank 0 prepares at most {}",
+                self.max_image_cells
             ));
         }
-        let cells = magnitude_batching::image_cell_class(patch_rows / cell)
+        let cells = magnitude_batching::image_cell_class(actual_cells)
             .ok_or("image encodes no vision cells")?;
         let class_patch_rows = cells
             .checked_mul(cell)
@@ -2523,7 +2857,10 @@ impl ShardedVisionRuntime {
         let completed = crate::programs::ProgramSubmission::finish(submission)
             .map_err(|e| format!("sharded vision finish: {e}"))?;
         let (core, graph_output) = completed.into_parts();
-        let output_rows = core.batch().patch_rows() / cell;
+        let output_rows = self
+            .grid_layout
+            .output_rows(core.batch().input().grid())
+            .map_err(|e| format!("sharded vision output rows: {e}"))?;
         let view = graph_output
             .slice_leading(0, output_rows as u64)
             .map_err(|e| format!("sharded vision slice output: {e}"))?;
@@ -2669,8 +3006,16 @@ impl ShardedDrafterRuntime {
         returned
     }
 
+    pub fn is_bound(&self) -> bool {
+        self.program.is_some()
+    }
+
+    pub(crate) fn binding_constant_allocations(&self) -> Result<Vec<u64>, String> {
+        self.loader.binding_constant_allocations()
+    }
+
     #[inline(never)]
-    fn ensure_program_bound(
+    pub(crate) fn ensure_program_bound(
         &mut self,
         attested: &AttestedPrograms,
         definition: &ModelDefinition,
@@ -2844,10 +3189,7 @@ impl ShardedDrafterRuntime {
         }
 
         let steps = proposals.len();
-        let advance_rows = match form {
-            crate::DraftForm::Chained => tokens.len().saturating_add(steps.saturating_sub(1)),
-            crate::DraftForm::Block => tokens.len(),
-        };
+        let advance_rows = operation.row_count();
         let demands = head_seq.demands(advance_rows);
         if let Err(e) = self.head_bindings.provision(&demands, 1) {
             return Err((
@@ -2855,7 +3197,12 @@ impl ShardedDrafterRuntime {
                 format!("provision sharded drafter head state: {e}"),
             ));
         }
-        let advance = match magnitude_state::OwnedStateAdvance::begin(head_seq, advance_rows) {
+        let advance = match magnitude_state::OwnedStateAdvance::begin_rows(
+            head_seq,
+            operation.committed_rows(),
+            operation.acceptable_rows(),
+            operation.front_rows(),
+        ) {
             Ok(adv) => adv,
             Err((seq_back, e)) => {
                 return Err((
@@ -4927,20 +5274,28 @@ impl ShardedRank {
         )?;
         let mut max_ws = shared_workspace_requirement(&family.entry.plan)
             .max(shared_workspace_requirement(&family.exit.plan));
+        let mut max_out_a = family.entry.plan.output_bytes().max(family.exit.plan.output_bytes());
+        let mut max_out_b = 0u64;
         for (attn_part, attn_post) in &family.blocks {
             max_ws = max_ws
                 .max(shared_workspace_requirement(&attn_part.plan))
                 .max(shared_workspace_requirement(&attn_post.plan));
+            max_out_a = max_out_a.max(attn_part.plan.output_bytes());
+            max_out_b = max_out_b.max(attn_post.plan.output_bytes());
         }
         let workspace_arena = seismic::NativeExecutionArena::new(graph_charges, max_ws)
             .map_err(|e| format!("bar shared workspace arena ({max_ws} B): {e}"))?;
+        let out_arena_a = seismic::NativeExecutionArena::new(graph_charges, max_out_a)
+            .map_err(|e| format!("allocate output slot: bar arena a ({max_out_a} B): {e}"))?;
+        let out_arena_b = seismic::NativeExecutionArena::new(graph_charges, max_out_b)
+            .map_err(|e| format!("allocate output slot: bar arena b ({max_out_b} B): {e}"))?;
         let entry_slot = make_shared_slot(
             &family.entry.plan,
             graph_charges,
             &workspace_arena,
             "bar entry",
         )?;
-        let entry_outputs = make_reusable_outputs(&family.entry.plan, graph_charges)?;
+        let entry_outputs = make_shared_outputs(&family.entry.plan, &out_arena_a, "bar entry")?;
         let mut block_slots = Vec::with_capacity(family.blocks.len());
         for (i, (attn_part, attn_post)) in family.blocks.iter().enumerate() {
             let s1 = make_shared_slot(
@@ -4949,14 +5304,22 @@ impl ShardedRank {
                 &workspace_arena,
                 &format!("bar block {i} attn_partial"),
             )?;
-            let o1 = make_reusable_outputs(&attn_part.plan, graph_charges)?;
+            let o1 = make_shared_outputs(
+                &attn_part.plan,
+                &out_arena_a,
+                &format!("bar block {i} attn_partial"),
+            )?;
             let s2 = make_shared_slot(
                 &attn_post.plan,
                 graph_charges,
                 &workspace_arena,
                 &format!("bar block {i} attn_post"),
             )?;
-            let o2 = make_reusable_outputs(&attn_post.plan, graph_charges)?;
+            let o2 = make_shared_outputs(
+                &attn_post.plan,
+                &out_arena_b,
+                &format!("bar block {i} attn_post"),
+            )?;
             block_slots.push((s1, Some(o1), s2, Some(o2)));
         }
         let exit_slot = make_shared_slot(
@@ -4965,7 +5328,7 @@ impl ShardedRank {
             &workspace_arena,
             "bar exit",
         )?;
-        let exit_outputs = make_reusable_outputs(&family.exit.plan, graph_charges)?;
+        let exit_outputs = make_shared_outputs(&family.exit.plan, &out_arena_a, "bar exit")?;
         let layer_conv_offsets: Vec<(bool, bool, bool, bool)> = layer_states
             .iter()
             .map(|ls| {
@@ -4980,6 +5343,7 @@ impl ShardedRank {
         Ok(ShardedBarRowClass {
             family,
             _workspace_arena: workspace_arena,
+            _output_arenas: [out_arena_a, out_arena_b],
             entry_slot,
             entry_outputs: Some(entry_outputs),
             block_slots,
@@ -6363,7 +6727,6 @@ impl ShardedRank {
         let bound = plan
             .bind_static(graph_charges, &fixed_refs)
             .map_err(|e| format!("bind hc widen: {e}"))?;
-        let outputs = make_reusable_outputs(&plan, graph_charges)?;
         // Under Sinkhorn mixing by the previous site's pre (`SinkhornInput::PreviousSite`),
         // the first site reads one-hot `[1.0, 0.0, ..., 0.0]` per row.
         let initial_pre = if let Some(s) = streams_geom.carried_pre() {
@@ -6385,7 +6748,7 @@ impl ShardedRank {
             plan,
             bound,
             slot: (),
-            outputs: Some(outputs),
+            outputs: None,
             hidden_in,
             streams_out,
             initial_pre,
@@ -6491,12 +6854,11 @@ impl ShardedRank {
         let bound = plan
             .bind_static(graph_charges, &fixed_refs)
             .map_err(|e| format!("bind post_norm: {e}"))?;
-        let outputs = make_reusable_outputs(&plan, graph_charges)?;
         Ok(ShardedPostNormGraph {
             plan,
             bound,
             slot: (),
-            outputs: Some(outputs),
+            outputs: None,
             residual_in,
             residual_out,
         })
@@ -6541,12 +6903,11 @@ impl ShardedRank {
         let bound = plan
             .bind_static(graph_charges, &fixed_refs)
             .map_err(|e| format!("bind hc join: {e}"))?;
-        let outputs = make_reusable_outputs(&plan, graph_charges)?;
         Ok(ShardedHcJoinGraph {
             plan,
             bound,
             slot: (),
-            outputs: Some(outputs),
+            outputs: None,
             streams_in,
             join_in,
             streams_out,
@@ -6647,12 +7008,11 @@ impl ShardedRank {
         let bound = plan
             .bind_static(graph_charges, &fixed_refs)
             .map_err(|e| format!("bind hc collapse: {e}"))?;
-        let outputs = make_reusable_outputs(&plan, graph_charges)?;
         Ok(ShardedHcCollapseGraph {
             plan,
             bound,
             slot: (),
-            outputs: Some(outputs),
+            outputs: None,
             streams_in,
             pre_in,
             hidden_out,
@@ -6684,6 +7044,7 @@ impl ShardedRank {
         let rows_usize = rows as usize;
         let has_attention = !self.state_plan.target_state().domains.is_empty();
         let has_recurrent = !self.state_plan.target_state().recurrent_components.is_empty();
+        let has_media_mask = self.load_plan.has_media_mask(decoder);
         let domain_plans = &self.state_plan.target_state().domains;
         let num_domains = domain_plans.len();
         let align16 = |n: u64| (n + 15) & !15; // 16 * 4 B = 64 B alignment
@@ -6694,6 +7055,7 @@ impl ShardedRank {
             (start, elems)
         };
         let tok_span = reserve(rows);
+        let media_mask_span = if has_media_mask { Some(reserve(rows)) } else { None };
         let coords_span = if has_attention { Some(reserve(rows * 4)) } else { None };
         let mut domain_spans = Vec::with_capacity(num_domains);
         if has_attention {
@@ -6730,6 +7092,9 @@ impl ShardedRank {
         };
         let mut control_slab_host = vec![0u8; (control_slab_elems as usize) * 4];
         let tokens_buf = slice_ctrl(tok_span, &[rows])?;
+        let media_mask_buf = media_mask_span
+            .map(|span| slice_ctrl(span, &[rows]))
+            .transpose()?;
         let coords_buf = match coords_span {
             Some(span) => slice_ctrl(span, &[rows, 4])?,
             None => Tensor::zeros(&graph_charges, Element::i32(), &[rows, 4])
@@ -6810,6 +7175,7 @@ impl ShardedRank {
             device: control_slab_dev,
             host: control_slab_host,
             tokens_byte_offset: (tok_span.0 as usize) * 4,
+            media_mask_byte_offset: media_mask_span.map(|s| (s.0 as usize) * 4),
             coords_byte_offset: coords_span.map(|s| (s.0 as usize) * 4),
             domain_byte_offsets,
             recurrent_byte_offsets: rec_spans.map(|(s, pb, pt, nb)| {
@@ -6909,12 +7275,11 @@ impl ShardedRank {
             .plan
             .bind_static(&graph_charges, &entry_fixed_refs)
             .map_err(|e| format!("bind entry graph: {e}"))?;
-        let entry_outputs = make_reusable_outputs(&prepared_entry.plan, &graph_charges)?;
         let entry = ShardedEntryGraph {
             plan: prepared_entry.plan,
             bound: entry_bound,
             slot: (),
-            outputs: Some(entry_outputs),
+            outputs: None,
             tokens_port: prepared_entry.tokens,
             kept_tokens_port,
             hidden_out: prepared_entry.hidden,
@@ -7327,7 +7692,6 @@ impl ShardedRank {
                     let m_bound = m_plan
                         .bind_static(&graph_charges, &m_fixed_refs)
                         .map_err(|e| format!("bind block {block_idx} mixer: {e}"))?;
-                    let m_outputs = make_reusable_outputs(&m_plan, &graph_charges)?;
                     has_attention = true;
                     ShardedMixerGraph::Attention {
                         block_index: block_idx,
@@ -7335,7 +7699,7 @@ impl ShardedRank {
                         plan: m_plan,
                         bound: m_bound,
                         slot: (),
-                        outputs: Some(m_outputs),
+                        outputs: None,
                         hidden_in: m_hidden_port,
                         pre_in: m_pre_in,
                         planes: m_state_ports.planes,
@@ -7520,7 +7884,6 @@ impl ShardedRank {
                     let m_bound = m_plan
                         .bind_static(&graph_charges, &m_fixed_refs)
                         .map_err(|e| format!("bind block {block_idx} recurrent mixer: {e}"))?;
-                    let m_outputs = make_reusable_outputs(&m_plan, &graph_charges)?;
                     let comp_off = recurrent_component;
                     recurrent_component += 3;
                     has_recurrent = true;
@@ -7530,7 +7893,7 @@ impl ShardedRank {
                         plan: m_plan,
                         bound: m_bound,
                         slot: (),
-                        outputs: Some(m_outputs),
+                        outputs: None,
                         hidden_in: m_hidden_port,
                         pre_in: m_pre_in,
                         state_ports: m_state_ports,
@@ -7672,11 +8035,20 @@ impl ShardedRank {
                         };
                         let (split_form, split_layer_u64) =
                             routed_split_shape(routed_op, decoder);
+                        // Sharded grouped prefill carries HC `join` / Sinkhorn `pre`
+                        // outside the routed crossing (exported from Front and joined
+                        // after cross-rank AllReduce), so omit them from SplitPorts.
+                        let split_form = split_form.without_stream_carry();
+                        let split_extents = SplitValues::of_parts(
+                            &split_form,
+                            &split_layer_u64,
+                            rows,
+                            rows,
+                        )
+                        .map_err(|e| {
+                            format!("block {block_idx} grouped split extents: {e}")
+                        })?;
                         let split_layer_dim = constant(split_layer_u64);
-                        let split_extents =
-                            SplitValues::of(routed_op, decoder, rows, rows).map_err(|e| {
-                                format!("block {block_idx} grouped split extents: {e}")
-                            })?;
 
                         let mut bind_stage = |plan: NativeGraphPlan,
                                               weights: &[(WeightPort, NativePort)],
@@ -7687,6 +8059,7 @@ impl ShardedRank {
                         )>,
                                               mut consts: Vec<GraphConstant>,
                                               step_inputs: Option<StepInputs>,
+                                              media_mask_port: Option<NativePort>,
                                               with_reusable_outputs: bool,
                                               label: &str|
                          -> Result<ShardedGroupedStage<()>, String> {
@@ -7709,21 +8082,32 @@ impl ShardedRank {
                                 fixed_owned.push((c.port().clone(), t.clone()));
                                 all_constants.push(t);
                             }
+                            if let Some(g_port) = step_inputs
+                                .as_ref()
+                                .and_then(|si| si.guesses.as_ref())
+                            {
+                                let zeros = Tensor::zeros(&graph_charges, Element::i32(), &[rows, 2])
+                                    .map_err(|e| format!("block {block_idx} {label} zero guesses: {e}"))?;
+                                fixed_owned.push((g_port.clone(), zeros.clone()));
+                                all_constants.push(zeros);
+                            }
+                            if let Some(mm_port) = media_mask_port {
+                                let mm_buf = media_mask_buf.as_ref().ok_or_else(|| {
+                                    format!("block {block_idx} {label}: missing media_mask_buf")
+                                })?;
+                                fixed_owned.push((mm_port, mm_buf.clone()));
+                            }
                             let fixed_refs: Vec<(&NativePort, &Tensor)> =
                                 fixed_owned.iter().map(|(p, t)| (p, t)).collect();
                             let bound = plan
                                 .bind_static(&graph_charges, &fixed_refs)
                                 .map_err(|e| format!("bind block {block_idx} {label}: {e}"))?;
-                            let outputs = if with_reusable_outputs {
-                                Some(make_reusable_outputs(&plan, &graph_charges)?)
-                            } else {
-                                None
-                            };
+                            let _ = with_reusable_outputs;
                             Ok(ShardedGroupedStage {
                                 plan,
                                 bound,
                                 slot: (),
-                                outputs,
+                                outputs: None,
                                 bank_ports: ShardedBankPorts {
                                     layer_index: layer_idx,
                                     banks: dyn_banks,
@@ -7832,6 +8216,7 @@ impl ShardedRank {
                                     f_parks,
                                     f_consts,
                                     front_step_inputs,
+                                    None,
                                     true,
                                     "ffn front",
                                 )?;
@@ -7871,6 +8256,7 @@ impl ShardedRank {
                                     fill_banks,
                                     fill_parks,
                                     fill_consts,
+                                    None,
                                     None,
                                     true,
                                     "ffn fill",
@@ -7919,6 +8305,7 @@ impl ShardedRank {
                                     pass_banks,
                                     pass_parks,
                                     pass_consts,
+                                    None,
                                     None,
                                     true,
                                     "ffn pass",
@@ -8028,6 +8415,7 @@ impl ShardedRank {
                                     combine_parks,
                                     combine_consts,
                                     None,
+                                    None,
                                     true,
                                     "ffn combine",
                                 )?;
@@ -8054,10 +8442,14 @@ impl ShardedRank {
                                 operators::FeedForward::GeneralRouted(routed_op),
                                 AttestedFeedForward::GeneralRouted(gen_kernels),
                             ) => {
-                                let gen_shape = crate::GeneralRoutedShape::of(hidden, routed_op)
-                                    .map_err(|e| {
-                                        format!("block {block_idx} general routed shape: {e}")
-                                    })?;
+                                let gen_shape = crate::GeneralRoutedShape::of_with_media(
+                                    hidden,
+                                    routed_op,
+                                    self.load_plan.vision().is_some(),
+                                )
+                                .map_err(|e| {
+                                    format!("block {block_idx} general routed shape: {e}")
+                                })?;
                                 let (g_topo, g_nums) = {
                                     let mut dummy_b = Vec::new();
                                     let mut dummy_p = Vec::new();
@@ -8097,6 +8489,14 @@ impl ShardedRank {
                                     parks: &mut f_parks,
                                     unified: None,
                                 });
+                                let front_media_mask = if gen_shape.media_bias {
+                                    Some(
+                                        GraphDraft::port(&mut f_graph, Element::i32(), &[&rows_dim])
+                                            .map_err(|e| e.to_string())?,
+                                    )
+                                } else {
+                                    None
+                                };
                                 let (_, front_step_inputs) =
                                     operators::routed::graph::general_routed_with_ownership(
                                         &mut f_graph,
@@ -8114,6 +8514,7 @@ impl ShardedRank {
                                         seismic::Argument::from(eps),
                                         Some(front_split.split()),
                                         Some(grouped_owned),
+                                        front_media_mask.as_ref().map(|p| p.tensor()),
                                     )
                                     .map_err(|e| {
                                         format!(
@@ -8146,6 +8547,7 @@ impl ShardedRank {
                                     f_parks,
                                     f_consts,
                                     front_step_inputs,
+                                    front_media_mask,
                                     true,
                                     "ffn front",
                                 )?;
@@ -8187,6 +8589,7 @@ impl ShardedRank {
                                     fill_banks,
                                     fill_parks,
                                     fill_consts,
+                                    None,
                                     None,
                                     true,
                                     "ffn fill",
@@ -8237,6 +8640,7 @@ impl ShardedRank {
                                     pass_banks,
                                     pass_parks,
                                     pass_consts,
+                                    None,
                                     None,
                                     true,
                                     "ffn pass",
@@ -8292,6 +8696,7 @@ impl ShardedRank {
                                         &rows_dim,
                                         seismic::Argument::from(eps),
                                         Some(combine_split.split()),
+                                        None,
                                     )
                                     .map_err(|e| {
                                         format!(
@@ -8311,6 +8716,7 @@ impl ShardedRank {
                                     combine_banks,
                                     combine_parks,
                                     combine_consts,
+                                    None,
                                     None,
                                     true,
                                     "ffn combine",
@@ -8432,6 +8838,7 @@ impl ShardedRank {
                         block_handle.output_scales.feed_forward,
                     );
                     let mut f_post_norm: Option<ShardedPostNormGraph<()>> = None;
+                    let mut f_media_mask_port: Option<NativePort> = None;
                     let (raw_output, f_sharded, f_step_inputs) = match (&ffn_sub.op, ffn_kernels) {
                         (
                             operators::FeedForward::Dense(dense_op),
@@ -8841,8 +9248,12 @@ impl ShardedRank {
                             } else {
                                 LayerBank::Held
                             };
-                            let gen_shape = crate::GeneralRoutedShape::of(hidden, routed_op)
-                                .map_err(|e| format!("block {block_idx} general routed shape: {e}"))?;
+                            let gen_shape = crate::GeneralRoutedShape::of_with_media(
+                                hidden,
+                                routed_op,
+                                self.load_plan.vision().is_some(),
+                            )
+                            .map_err(|e| format!("block {block_idx} general routed shape: {e}"))?;
                             let (g_topo_f64, g_nums_u64) = operators::routed::graph::split(
                                 &self.load_plan,
                                 ffn_scope,
@@ -8885,6 +9296,12 @@ impl ShardedRank {
                             };
                             let probe_hook = self.router_probe_graph_shape.hook_for_layer(block_idx);
                             let mut built_probe: Option<operators::routed::RoutedProbePorts> = None;
+                            if gen_shape.media_bias {
+                                f_media_mask_port = Some(
+                                    GraphDraft::port(&mut f_graph, Element::i32(), &[&rows_dim])
+                                        .map_err(|e| e.to_string())?,
+                                );
+                            }
                             let (f_out, step_inputs) =
                                 operators::routed::graph::general_routed_with_probe(
                                     &mut f_graph,
@@ -8904,6 +9321,7 @@ impl ShardedRank {
                                     owned,
                                     probe_hook,
                                     Some(&mut built_probe),
+                                    f_media_mask_port.as_ref().map(|p| p.tensor()),
                                 )
                                 .map_err(|e| format!("block {block_idx} general routed graph: {e}"))?;
                             if let Some(rp) = built_probe {
@@ -9103,12 +9521,26 @@ impl ShardedRank {
                         f_fixed_owned.push((c.port().clone(), t.clone()));
                         all_constants.push(t);
                     }
+                    if let Some(g_port) = f_step_inputs
+                        .as_ref()
+                        .and_then(|si| si.guesses.as_ref())
+                    {
+                        let zeros = Tensor::zeros(&graph_charges, Element::i32(), &[rows, 2])
+                            .map_err(|e| format!("block {block_idx} ffn zero guesses: {e}"))?;
+                        f_fixed_owned.push((g_port.clone(), zeros.clone()));
+                        all_constants.push(zeros);
+                    }
+                    if let Some(mm_port) = f_media_mask_port {
+                        let mm_buf = media_mask_buf.as_ref().ok_or_else(|| {
+                            format!("block {block_idx} ffn: missing media_mask_buf")
+                        })?;
+                        f_fixed_owned.push((mm_port, mm_buf.clone()));
+                    }
                     let f_fixed_refs: Vec<(&NativePort, &Tensor)> =
                         f_fixed_owned.iter().map(|(p, t)| (p, t)).collect();
                     let f_bound = f_plan
                         .bind_static(&graph_charges, &f_fixed_refs)
                         .map_err(|e| format!("bind block {block_idx} ffn: {e}"))?;
-                    let f_outputs = make_reusable_outputs(&f_plan, &graph_charges)?;
                     let bank_ports = if let Some(layer_idx) = served_layer.filter(|_| is_streamed) {
                         has_streamed_bank = true;
                         Some(ShardedBankPorts {
@@ -9125,7 +9557,7 @@ impl ShardedRank {
                         plan: f_plan,
                         bound: f_bound,
                         slot: (),
-                        outputs: Some(f_outputs),
+                        outputs: None,
                         hidden_in: f_hidden_port,
                         pre_in: f_pre_in,
                         output: f_output,
@@ -9174,6 +9606,7 @@ impl ShardedRank {
                             .map(|w| w.resident)
                             .ok_or("missing NGramTable weight")?,
                         activation(decoder),
+                        self.load_plan.vision().is_some(),
                     )
                     .map_err(|e| format!("block {block_idx} ngram binding: {e}"))?;
                     let comp_off = recurrent_component;
@@ -9202,6 +9635,14 @@ impl ShardedRank {
                     let ng_topo = constant_reals(ng_topo_f64).tables(Table::from);
                     let ng_nums = constant(ng_nums_u64);
                     let ng_entries: NGramEntries<'_, NativeGraph> = ng_kernels.into();
+                    let ng_media_mask_port = if ng_binding.rule.media_blocking != 0 {
+                        Some(
+                            GraphDraft::port(&mut ng_graph, Element::i32(), &[&rows_dim])
+                                .map_err(|e| e.to_string())?,
+                        )
+                    } else {
+                        None
+                    };
                     let (ng_out, ng_ports) = ngram_graph(
                         &mut ng_graph,
                         ng_entries,
@@ -9213,6 +9654,7 @@ impl ShardedRank {
                         &mut ng_consts,
                         ng_streams_in.tensor(),
                         None,
+                        ng_media_mask_port.as_ref().map(|p| p.tensor()),
                     )
                     .map_err(|e| format!("block {block_idx} ngram graph: {e}"))?;
                     ng_graph.export(&ng_out).map_err(|e| e.to_string())?;
@@ -9233,6 +9675,12 @@ impl ShardedRank {
                         .as_ref()
                         .ok_or("NGramInput requires entry kept_tokens_rows_buf")?;
                     ng_fixed.push((&ng_ports.step.tokens, ng_tok_buf.clone()));
+                    if let Some(mm_port) = &ng_media_mask_port {
+                        let mm_buf = media_mask_buf.as_ref().ok_or_else(|| {
+                            format!("block {block_idx} ngram: missing media_mask_buf")
+                        })?;
+                        ng_fixed.push((mm_port, mm_buf.clone()));
+                    }
                     if let Some(ctrl) = &ng_ports.controls {
                         ng_fixed.push((&ctrl.segments, segments_buf.clone()));
                         ng_fixed.push((&ctrl.stop, stop_buf.clone()));
@@ -9245,7 +9693,6 @@ impl ShardedRank {
                     let ng_bound = ng_plan
                         .bind_static(&graph_charges, &ng_fixed_refs)
                         .map_err(|e| format!("bind block {block_idx} ngram: {e}"))?;
-                    let ng_outputs = make_reusable_outputs(&ng_plan, &graph_charges)?;
                     let stored_table = self
                         .resident
                         .sublayers
@@ -9267,7 +9714,7 @@ impl ShardedRank {
                         plan: ng_plan,
                         bound: ng_bound,
                         slot: (),
-                        outputs: Some(ng_outputs),
+                        outputs: None,
                         streams_in: ng_streams_in,
                         step_ports: ng_ports.step,
                         bank_ports: ng_ports.bank,
@@ -9352,11 +9799,13 @@ impl ShardedRank {
         let readout =
             self.build_readout_graph_for_rows(&graph_charges, rows, 1, &out_row_buf, submission)?;
 
-        // 3b. Allocate ONE shared `NativeExecutionArena` sized to the maximum
-        //     single-plan workspace across all sequential plans in this row
-        //     class (eliminating L× redundant per-layer workspace arenas), and
-        //     materialize every graph slot against it.
-        let (workspace_arena, entry, hc_widen, layers, hc_collapse, readout) =
+        // 3b. Allocate ONE shared `NativeExecutionArena` for workspaces plus a
+        //     bounded colored pool of shared output arenas across all
+        //     sequential plans in this row class (eliminating L× redundant
+        //     per-layer workspace and output-slot allocations), and materialize
+        //     every graph slot and output lease against them.
+        let keep_dedicated_ffn_outputs = self.router_probe_graph_shape.active;
+        let (workspace_arena, output_arenas, entry, hc_widen, layers, hc_collapse, readout) =
             materialize_row_class_slots(
                 &graph_charges,
                 entry,
@@ -9364,6 +9813,7 @@ impl ShardedRank {
                 layers,
                 hc_collapse,
                 readout,
+                keep_dedicated_ffn_outputs,
             )?;
 
         // Price and reserve ledger budget for this row class's whole-step
@@ -9457,6 +9907,7 @@ impl ShardedRank {
         Ok(Box::new(ShardedRowClassGraphs {
             charges: Rc::new(graph_charges),
             workspace_arena,
+            output_arenas,
             entry,
             hc_widen,
             layers,
@@ -9473,6 +9924,7 @@ impl ShardedRank {
             _constants: all_constants,
             control_slab,
             tokens_buf,
+            media_mask_buf,
             coords_buf,
             domain_controls,
             out_row_buf,
@@ -9627,12 +10079,11 @@ impl ShardedRank {
         let r_bound = r_plan
             .bind_static(graph_charges, &r_fixed_refs)
             .map_err(|e| format!("bind readout: {e}"))?;
-        let r_outputs = make_reusable_outputs(&r_plan, graph_charges)?;
         Ok(Some(ShardedReadoutGraph {
             plan: r_plan,
             bound: r_bound,
             slot: (),
-            outputs: Some(r_outputs),
+            outputs: None,
             hidden_in: r_hidden_port,
             logits_out: r_logits,
         }))
@@ -9684,11 +10135,12 @@ impl ShardedRank {
                             &workspace_arena,
                             "verify readout",
                         )?;
+                        let outputs = make_reusable_outputs(&r.plan, &graph_charges)?;
                         Some(ShardedReadoutGraph {
                             plan: r.plan,
                             bound: r.bound,
                             slot,
-                            outputs: r.outputs,
+                            outputs: Some(outputs),
                             hidden_in: r.hidden_in,
                             logits_out: r.logits_out,
                         })
@@ -10555,15 +11007,14 @@ fn relocate_mesh_blocked_tails(
     devices: &[&Device],
     mut work_seq: MeshSequenceState,
 ) -> Result<MeshSequenceState, (MeshSequenceState, String)> {
-    let blocked = work_seq.blocked_tails();
-    if blocked.is_empty() {
+    let reloc_demands = work_seq.relocation_demands();
+    if reloc_demands.is_empty() {
         return Ok(work_seq);
     }
-    let reloc_demands = work_seq.relocation_demands();
     if let Err(e) = mesh_state.provision(&reloc_demands, 0) {
         return Err((work_seq, format!("mesh tail relocation provision: {e}")));
     }
-    for domain in blocked {
+    for domain in work_seq.blocked_tails() {
         let relocation = match magnitude_state::MeshOwnedTailRelocation::prepare(work_seq, domain) {
             Ok(reloc) => reloc,
             Err((seq_back, e)) => {
@@ -13045,8 +13496,8 @@ impl ShardedMeshExecutor {
         class_key: ShardedClassKey,
         layer_idx: usize,
         advance: &magnitude_state::MeshOwnedAdvance,
-        ngram_preceding: &[u64],
-        ngram_toks_u64: &[u64],
+        ngram_preceding: &[Option<u64>],
+        ngram_toks_u64: &[Option<u64>],
         pending: &mut [Option<NativeGraphSequence>],
         pending_ngram_indices: &mut [Vec<usize>],
         residual_tensors: &mut [Tensor],
@@ -13070,7 +13521,7 @@ impl ShardedMeshExecutor {
                     b.set(&rank.charges, port, arena)
                         .map_err(|e| format!("bind ngram bank {i}: {e}"))?;
                 }
-                let rows_needed = ng.hash.rows(ngram_preceding, ngram_toks_u64);
+                let rows_needed = ng.hash.rows_with_media(ngram_preceding, ngram_toks_u64);
                 let (stored_step, ngram_entry_idx) = queued_ngram_reads
                     .queue(
                         &ng.stored_table,
@@ -13249,9 +13700,26 @@ impl ShardedMeshExecutor {
     /// `ExecutorDomain::begin_host_backing` for `P = 1`). Idempotent and a
     /// safe no-op on unified memory or banks with `host_slots == 0`.
     pub fn begin_host_backing(&self) -> Result<(), String> {
+        let shared_host_ranks = self
+            .ranks
+            .iter()
+            .filter(|r| {
+                r.bank
+                    .as_ref()
+                    .is_some_and(|b| b.has_planned_host_tier())
+                    && r.resident.ledgers.is_some()
+            })
+            .count()
+            .max(1);
+        let extra_host_reserve = self.ranks.iter().fold(0u64, |acc, r| {
+            let (drafter_res, vision_res, upload) = Self::rank_unbound_optional_component_bytes(r);
+            acc.saturating_add(drafter_res)
+                .saturating_add(vision_res)
+                .saturating_add(upload)
+        });
         for rank in self.ranks.iter() {
             if let (Some(bank), Some(ledgers)) = (&rank.bank, &rank.resident.ledgers) {
-                bank.begin_host_backing(ledgers)
+                bank.begin_host_backing_shared(ledgers, shared_host_ranks, extra_host_reserve)
                     .map_err(|e| format!("rank {} begin_host_backing: {e}", rank.rank))?;
             }
         }
@@ -13287,6 +13755,68 @@ impl ShardedMeshExecutor {
     /// allocated on the device (and a single-slab tail-relocation cushion for
     /// streamed banks so blocked-tail relocation never collides with an
     /// over-expanded expert bank).
+    /// Device VRAM required by `rank` to lazily import and bind its still-unbound
+    /// optional components (`ShardedDrafterRuntime` and/or `ShardedVisionRuntime`).
+    ///
+    /// Returns `(drafter_resident_and_constants, vision_resident_and_constants, peak_upload)`.
+    /// Once a component is bound, its resident weights and binding constants are
+    /// live on the device and already reflected in the device reading, while its
+    /// transient upload staging is released, so its reserve drops to `0`.
+    fn rank_unbound_optional_component_bytes(rank: &ShardedRank) -> (u64, u64, u64) {
+        let demands = rank.load_plan.weight_demands().ok();
+        let device_weight_bytes = |idx: usize| -> u64 {
+            demands
+                .as_ref()
+                .and_then(|d| d[idx].checked_bytes().and_then(|b| b.checked_sub(d[idx].host)))
+                .unwrap_or(0)
+        };
+        let (drafter_resident, drafter_upload) = match rank.drafter.as_deref() {
+            Some(drafter) if !drafter.is_bound() => {
+                let weights = device_weight_bytes(1);
+                let constants = drafter
+                    .binding_constant_allocations()
+                    .ok()
+                    .and_then(|allocs| {
+                        crate::planning::device_claim_bytes_for_allocations(
+                            rank.device.backend(),
+                            allocs,
+                            None,
+                        )
+                        .ok()
+                    })
+                    .unwrap_or(0);
+                (
+                    weights.saturating_add(constants),
+                    rank.load_plan.head_upload_peak_bytes(),
+                )
+            }
+            _ => (0, 0),
+        };
+        let (vision_resident, vision_upload) = match rank.vision.as_deref() {
+            Some(vision) if !vision.is_bound() => {
+                let weights = device_weight_bytes(2);
+                let constants = vision
+                    .binding_constant_allocations()
+                    .ok()
+                    .and_then(|allocs| {
+                        crate::planning::device_claim_bytes_for_allocations(
+                            rank.device.backend(),
+                            allocs,
+                            None,
+                        )
+                        .ok()
+                    })
+                    .unwrap_or(0);
+                (
+                    weights.saturating_add(constants),
+                    rank.load_plan.vision_upload_peak_bytes(),
+                )
+            }
+            _ => (0, 0),
+        };
+        (drafter_resident, vision_resident, drafter_upload.max(vision_upload))
+    }
+
     fn rank_device_growth_reserve(&self, rank_idx: usize, mesh_occupied: u64) -> u64 {
         let Some(rank) = self.ranks.get(rank_idx) else {
             return 0;
@@ -13294,25 +13824,50 @@ impl ShardedMeshExecutor {
         let Some(bank) = rank.bank.as_ref() else {
             return 0;
         };
-        let mut reserve = 0u64;
-        if rank.graphs.is_empty() {
+        let class_reserve = bank
+            .plan()
+            .prefill_idle_class_bytes
+            .clamp(64 << 20, 512 << 20);
+        let cached_non_decode_bytes = rank
+            .graphs
+            .iter()
+            .filter(|(k, _)| k.rows > 1)
+            .map(|(_, g)| g.arena_bytes())
+            .max()
+            .unwrap_or(0);
+        let mut reserve = if rank.graphs.is_empty() {
             // Reserve room for Request 1's decode + grouped prefill row-class
             // workspaces and shared grouped split buffers (`SplitValues`), plus
             // uncharged recorded-graph driver pool headroom.
-            let class_reserve = bank
-                .plan()
-                .prefill_idle_class_bytes
-                .clamp(64 << 20, 512 << 20);
             let recorded_demand = crate::ResourcePlan::sharded_recorded_graph_demand(
                 &rank.definition.decoder,
                 rank.device.graph_cost(),
             )
             .map(|d| d.device.saturating_sub(rank.device.recorded_graph_bytes()))
             .unwrap_or(0);
-            reserve = reserve
-                .saturating_add(class_reserve)
-                .saturating_add(recorded_demand);
-        }
+            class_reserve.saturating_add(recorded_demand)
+        } else {
+            // Retain the unallocated portion of `class_reserve` above the
+            // largest cached evictable non-decode row class so caching a tiny
+            // prompt class (e.g. `M = 32`) does not collapse a 512 MiB prefill
+            // reserve down to 64 MiB before a wider prefill chunk arrives;
+            // once a full-width non-decode class is resident, keep a modest
+            // transient step cushion for lazy verify readout / features.
+            let transient_cushion = (class_reserve / 2).min(64 << 20);
+            class_reserve
+                .saturating_sub(cached_non_decode_bytes)
+                .max(transient_cushion)
+        };
+        // Protect VRAM needed by any still-unbound lazy optional components
+        // (rank-0 speculative drafter and/or vision encoder) so elastic
+        // `ExpertBank` growth at load or during serving cannot starve their
+        // first import.
+        let (drafter_res, vision_res, optional_upload) =
+            Self::rank_unbound_optional_component_bytes(rank);
+        reserve = reserve
+            .saturating_add(drafter_res)
+            .saturating_add(vision_res)
+            .saturating_add(optional_upload);
         let startup_state = rank.state_plan.startup_state_bytes().unwrap_or(0);
         let p = self.ranks.len().max(1) as u64;
         let per_rank_occupied = mesh_occupied / p;
@@ -13320,7 +13875,79 @@ impl ShardedMeshExecutor {
         // Always retain at least one startup KV slab cushion (up to 256 MiB)
         // against blocked-tail relocation / new-slab growth while streamed.
         let tail_cushion = startup_state.min(256 << 20);
-        reserve.saturating_add(unallocated_startup.max(tail_cushion))
+        // On rank 0 with a speculative drafter, also reserve a slab cushion for
+        // `head_bindings.provision` (allocated lazily on `Charges::tally` once
+        // the drafter is bound).
+        let head_state_cushion = if rank.drafter.is_some() {
+            let head_slab = rank
+                .state_plan
+                .head_state()
+                .map(|h| {
+                    h.startup_history_slab_bytes()
+                        .unwrap_or(0)
+                        .saturating_add(h.startup_bank_slab_bytes().unwrap_or(0))
+                })
+                .unwrap_or(0);
+            head_slab.clamp(32 << 20, 128 << 20)
+        } else {
+            0
+        };
+        reserve
+            .saturating_add(unallocated_startup.max(tail_cushion))
+            .saturating_add(head_state_cushion)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rank_unbound_optional_reserve_bytes(&self, rank_idx: usize) -> (u64, u64, u64) {
+        self.ranks
+            .get(rank_idx)
+            .map_or((0, 0, 0), Self::rank_unbound_optional_component_bytes)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rank_device_growth_reserve_for_test(
+        &self,
+        rank_idx: usize,
+        mesh_occupied: u64,
+    ) -> u64 {
+        self.rank_device_growth_reserve(rank_idx, mesh_occupied)
+    }
+
+    /// Synchronously reclaim at least `need_bytes` of evictable streamed
+    /// `ExpertBank` VRAM on a single rank via `DeviceLedgers::reclaim`,
+    /// installing a brief per-rank growth backoff so background polling does
+    /// not immediately re-expand into the freed VRAM before the caller's
+    /// retrying allocation completes.
+    fn reclaim_streamed_bank_on_rank(&mut self, rank_idx: usize, need_bytes: u64) -> u64 {
+        if !self.has_any_streamed_bank || self.quarantined || need_bytes == 0 {
+            return 0;
+        }
+        let Some(rank) = self.ranks.get(rank_idx) else {
+            return 0;
+        };
+        let Some(ledgers) = rank.resident.ledgers.as_ref() else {
+            return 0;
+        };
+        if rank.bank.is_none() {
+            return 0;
+        }
+        let reclaimed = ledgers
+            .device()
+            .reclaim(need_bytes, crate::memory::ledger::ReliefBoundary::Idle);
+        if reclaimed > 0 {
+            let backoff_until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            if let Some(slot) = self.rank_growth_backoff.get_mut(rank_idx) {
+                *slot = Some((backoff_until, 1));
+            }
+            tracing::info!(
+                rank = rank_idx,
+                need = need_bytes,
+                reclaimed,
+                slots = rank.bank.as_ref().map_or(0, |b| b.slots()),
+                "multi-GPU rank synchronously reclaimed streamed expert bank VRAM"
+            );
+        }
+        reclaimed
     }
 
     /// Synchronously reclaim at least `need_bytes` of evictable streamed
@@ -13333,34 +13960,127 @@ impl ShardedMeshExecutor {
         if !self.has_any_streamed_bank || self.quarantined || need_bytes == 0 {
             return 0;
         }
-        let now = std::time::Instant::now();
-        let backoff_until = now + std::time::Duration::from_secs(8);
         let mut total_reclaimed = 0u64;
-        for (rank_idx, rank) in self.ranks.iter().enumerate() {
-            let Some(ledgers) = rank.resident.ledgers.as_ref() else {
-                continue;
-            };
-            if rank.bank.is_none() {
-                continue;
-            }
-            let reclaimed = ledgers
-                .device()
-                .reclaim(need_bytes, crate::memory::ledger::ReliefBoundary::Idle);
-            if reclaimed > 0 {
-                total_reclaimed = total_reclaimed.saturating_add(reclaimed);
-                if let Some(slot) = self.rank_growth_backoff.get_mut(rank_idx) {
-                    *slot = Some((backoff_until, 1));
-                }
-                tracing::info!(
-                    rank = rank_idx,
-                    need = need_bytes,
-                    reclaimed,
-                    slots = rank.bank.as_ref().map_or(0, |b| b.slots()),
-                    "multi-GPU rank synchronously reclaimed streamed expert bank VRAM"
-                );
-            }
+        for rank_idx in 0..self.ranks.len() {
+            total_reclaimed =
+                total_reclaimed.saturating_add(self.reclaim_streamed_bank_on_rank(rank_idx, need_bytes));
         }
         total_reclaimed
+    }
+
+    /// Release idle pipelined banks, non-decode cached row classes (excluding
+    /// `keep_class`), and empty KV/recurrent/head state pool blocks on the
+    /// targeted rank (`Some(r)`) or across all ranks (`None`). Returns a
+    /// non-zero byte count whenever any idle cache or pool block was freed.
+    fn reclaim_idle_caches_in_scope(
+        &mut self,
+        rank_scope: Option<usize>,
+        keep_class: Option<ShardedClassKey>,
+    ) -> u64 {
+        let mut freed = 0u64;
+        let range = match rank_scope {
+            Some(r) if r < self.ranks.len() => r..r + 1,
+            Some(_) => 0..0,
+            None => 0..self.ranks.len(),
+        };
+        for rank in &mut self.ranks[range] {
+            if rank.pipelined_banks.take().is_some() {
+                freed = freed.saturating_add(1);
+            }
+            let evict_keys: Vec<ShardedClassKey> = rank
+                .graphs
+                .keys()
+                .copied()
+                .filter(|&k| k.rows != 1 && Some(k) != keep_class)
+                .collect();
+            for k in evict_keys {
+                if let Some(removed) = rank.graphs.remove(&k) {
+                    freed = freed.saturating_add(removed.arena_bytes().max(1));
+                }
+            }
+        }
+        freed.saturating_add(self.reclaim_state_pools())
+    }
+
+    /// Single-owner VRAM refusal relief for any runtime sharded allocation
+    /// (KV/recurrent state provision, blocked-tail relocation, row-class graph
+    /// / output-slot / verify-readout build, rank-0 feature extraction,
+    /// drafter bind/step, or vision bind/encode).
+    ///
+    /// Returns the total freed bytes (`> 0` iff progress was made and the
+    /// caller should retry). Non-VRAM errors and quarantined executors return
+    /// `0` immediately without disturbing caches or banks.
+    fn reclaim_for_vram_refusal(
+        &mut self,
+        scope: VramReclaimScope,
+        err: &str,
+        attempt: usize,
+    ) -> u64 {
+        if self.quarantined {
+            return 0;
+        }
+        let Some(need) = escalated_vram_reclaim_need(err, scope.min_reclaim_bytes, attempt) else {
+            return 0;
+        };
+        let freed_idle = self.reclaim_idle_caches_in_scope(scope.rank, scope.keep_class);
+        let freed_bank = if self.has_any_streamed_bank {
+            match scope.rank {
+                Some(r) => self.reclaim_streamed_bank_on_rank(r, need),
+                None => self.reclaim_streamed_banks_for(need),
+            }
+        } else {
+            0
+        };
+        freed_idle.saturating_add(freed_bank)
+    }
+
+    /// Execute `op` with progressive synchronous VRAM reclaim on recoverable
+    /// device allocation refusals until `op` succeeds, a non-VRAM error occurs,
+    /// or no evictable VRAM remains.
+    fn retry_with_vram_reclaim<T>(
+        &mut self,
+        scope: VramReclaimScope,
+        mut op: impl FnMut(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        for attempt in 0..=MAX_VRAM_RECLAIM_ATTEMPTS {
+            match op(self) {
+                Ok(val) => return Ok(val),
+                Err(err) => {
+                    if attempt == MAX_VRAM_RECLAIM_ATTEMPTS
+                        || self.reclaim_for_vram_refusal(scope, &err, attempt) == 0
+                    {
+                        return Err(err);
+                    }
+                }
+            }
+        }
+        unreachable!("loop always returns on attempt == MAX_VRAM_RECLAIM_ATTEMPTS")
+    }
+
+    /// Like [`Self::retry_with_vram_reclaim`] for operations that consume and
+    /// transactionally return a sequence state token `S` on pre-commit refusal.
+    /// Never retries when `op` returns `Err((None, err))`.
+    fn retry_stateful_with_vram_reclaim<S, T>(
+        &mut self,
+        scope: VramReclaimScope,
+        mut state: S,
+        mut op: impl FnMut(&mut Self, S) -> Result<T, (Option<S>, String)>,
+    ) -> Result<T, (Option<S>, String)> {
+        for attempt in 0..=MAX_VRAM_RECLAIM_ATTEMPTS {
+            match op(self, state) {
+                Ok(val) => return Ok(val),
+                Err((Some(state_back), err)) => {
+                    if attempt == MAX_VRAM_RECLAIM_ATTEMPTS
+                        || self.reclaim_for_vram_refusal(scope, &err, attempt) == 0
+                    {
+                        return Err((Some(state_back), err));
+                    }
+                    state = state_back;
+                }
+                Err((None, err)) => return Err((None, err)),
+            }
+        }
+        unreachable!("loop always returns on attempt == MAX_VRAM_RECLAIM_ATTEMPTS")
     }
 
     /// Reclaim idle VRAM across all `P` ranks under memory pressure: drop idle
@@ -13374,13 +14094,24 @@ impl ShardedMeshExecutor {
         if self.quarantined {
             return 0;
         }
-        for rank in self.ranks.iter_mut() {
-            rank.pipelined_banks = None;
-            rank.graphs.retain(|k, _| k.rows == 1);
-        }
-        let mut returned = self.reclaim_state_pools();
+        let mut returned = self.reclaim_idle_caches_in_scope(None, None);
         if self.has_any_streamed_bank {
             returned = returned.saturating_add(self.reclaim_streamed_banks_for(256 << 20));
+            let _ = self.poll_streamed_banks_inner(&|| crate::CompletionWake::new(|| {}), false);
+        }
+        returned
+    }
+
+    /// Reclaim idle VRAM on rank 0 only (for rank-0-resident drafter and vision
+    /// allocations), without needlessly shrinking peer ranks' streamed banks
+    /// when rank 0 is already at floor.
+    pub fn reclaim_rank0_under_pressure(&mut self) -> u64 {
+        if self.quarantined {
+            return 0;
+        }
+        let mut returned = self.reclaim_idle_caches_in_scope(Some(0), None);
+        if self.has_any_streamed_bank {
+            returned = returned.saturating_add(self.reclaim_streamed_bank_on_rank(0, 256 << 20));
             let _ = self.poll_streamed_banks_inner(&|| crate::CompletionWake::new(|| {}), false);
         }
         returned
@@ -13392,6 +14123,51 @@ impl ShardedMeshExecutor {
         self.devices_catalog
             .get_or_init(|| seismic::Devices::discover(&[]).ok().map(Arc::new))
             .as_ref()
+    }
+
+    /// Apply freshly loaded [`crate::LoadMeasures`] (`tier_copy`, `price`,
+    /// `device_convert`) to rank `rank`'s streamed `ExpertBank`, if any.
+    pub fn apply_rank_measures(
+        &self,
+        rank: usize,
+        measures: &crate::LoadMeasures,
+    ) -> Result<(), String> {
+        if let Some(bank) = self.ranks.get(rank).and_then(|r| r.bank.as_ref()) {
+            bank.apply_measures(measures)?;
+        }
+        Ok(())
+    }
+
+    /// Notify every rank's streamed `ExpertBank` that a rank-0 drafter pass is
+    /// running for approximately `estimated_seconds`, opening the idle drive
+    /// and link carryover window across all ranks.
+    pub fn notify_draft_window(&self, estimated_seconds: f64) {
+        if !self.has_any_streamed_bank || !(estimated_seconds.is_finite() && estimated_seconds > 0.0) {
+            return;
+        }
+        for rank in self.ranks.iter() {
+            if let Some(bank) = &rank.bank {
+                bank.draft_window(estimated_seconds);
+            }
+        }
+    }
+
+    /// Publish drafted or anchor tokens for `request` to every rank's streamed
+    /// `ExpertBank` so token-conditioned cross-burst foresight (`Source::Token`)
+    /// prefetches owned experts on every rank ahead of the next verify step.
+    pub fn notify_draft_tokens(
+        &self,
+        request: crate::operation::RequestId,
+        tokens: &[crate::operation::TokenId],
+    ) {
+        if !self.has_any_streamed_bank || tokens.is_empty() {
+            return;
+        }
+        for rank in self.ranks.iter() {
+            if let Some(bank) = &rank.bank {
+                bank.draft_tokens(request, tokens);
+            }
+        }
     }
 
     /// Read live device & shared `HostRam` status across every rank holding a
@@ -13891,19 +14667,39 @@ impl ShardedMeshExecutor {
             .is_empty();
         let required_banks = if split && has_recurrent_state { 2 } else { 1 };
         let seq = if !seq.blocked_tails().is_empty() {
-            let devices: Vec<&Device> = self.ranks.iter().map(|r| &r.device).collect();
-            match relocate_mesh_blocked_tails(&mut self.mesh_state, &devices, seq) {
+            let scope = VramReclaimScope {
+                rank: None,
+                keep_class: None,
+                min_reclaim_bytes: 128 << 20,
+            };
+            match self.retry_stateful_with_vram_reclaim(scope, seq, |exec, s| {
+                let devices: Vec<&Device> = exec.ranks.iter().map(|r| &r.device).collect();
+                relocate_mesh_blocked_tails(&mut exec.mesh_state, &devices, s)
+                    .map_err(|(sb, e)| (Some(sb), e))
+            }) {
                 Ok(relocated) => relocated,
                 Err((seq_back, e)) => {
-                    return Err((seq_back, format!("mesh KV blocked-tail relocate: {e}")));
+                    return Err((
+                        seq_back.expect("blocked-tail relocate preserves seq"),
+                        format!("mesh KV blocked-tail relocate: {e}"),
+                    ));
                 }
             }
         } else {
             seq
         };
         let demands = seq.demands(tokens.len());
-        if let Err(e) = self.mesh_state.provision(&demands, required_banks) {
-            return Err((seq, format!("mesh KV provision: {e}")));
+        let provision_scope = VramReclaimScope {
+            rank: None,
+            keep_class: None,
+            min_reclaim_bytes: 128 << 20,
+        };
+        if let Err(e) = self.retry_with_vram_reclaim(provision_scope, |this| {
+            this.mesh_state
+                .provision(&demands, required_banks)
+                .map_err(|e| format!("mesh KV provision: {e}"))
+        }) {
+            return Err((seq, e));
         }
         let advance = match self.mesh_state.prepare_advance(seq, tokens.len()) {
             Ok(adv) => adv,
@@ -14078,6 +14874,34 @@ impl ShardedMeshExecutor {
     /// Encode one prepared image on rank 0's vision tower and return its
     /// `[output_rows, H]` F32 feature bytes on host for broadcast as
     /// [`ConditioningOverlay`]s across all `P` ranks.
+    fn ensure_vision_bound(&mut self) -> Result<(), String> {
+        let needs_bind = self
+            .ranks
+            .first()
+            .and_then(|r| r.vision.as_deref())
+            .is_some_and(|v| !v.is_bound());
+        if !needs_bind {
+            return Ok(());
+        }
+        let (_, vision_res, upload) = Self::rank_unbound_optional_component_bytes(&self.ranks[0]);
+        let scope = VramReclaimScope {
+            rank: Some(0),
+            keep_class: None,
+            min_reclaim_bytes: vision_res.saturating_add(upload).max(256 << 20),
+        };
+        self.retry_with_vram_reclaim(scope, |this| {
+            let rank0 = this
+                .ranks
+                .first_mut()
+                .ok_or("sharded mesh executor has no rank 0")?;
+            let vision = rank0
+                .vision
+                .as_mut()
+                .ok_or("sharded mesh executor has no vision encoder loaded")?;
+            vision.ensure_program_bound(&rank0.charges, &rank0.attested, &rank0.definition)
+        })
+    }
+
     pub fn encode_vision(
         &mut self,
         prepared: &magnitude_family_contracts::PreparedVisionInput,
@@ -14088,15 +14912,23 @@ impl ShardedMeshExecutor {
                     .into(),
             );
         }
-        let rank0 = self
-            .ranks
-            .first_mut()
-            .ok_or("sharded mesh executor has no rank 0")?;
-        let vision = rank0
-            .vision
-            .as_mut()
-            .ok_or("sharded mesh executor has no vision encoder loaded")?;
-        vision.encode(&rank0.charges, &rank0.attested, &rank0.definition, prepared)
+        self.ensure_vision_bound()?;
+        let scope = VramReclaimScope {
+            rank: Some(0),
+            keep_class: None,
+            min_reclaim_bytes: 128 << 20,
+        };
+        self.retry_with_vram_reclaim(scope, |this| {
+            let rank0 = this
+                .ranks
+                .first_mut()
+                .ok_or("sharded mesh executor has no rank 0")?;
+            let vision = rank0
+                .vision
+                .as_mut()
+                .ok_or("sharded mesh executor has no vision encoder loaded")?;
+            vision.encode(&rank0.charges, &rank0.attested, &rank0.definition, prepared)
+        })
     }
 
     /// True iff rank 0 carries an admitted speculative drafter runtime
@@ -14236,6 +15068,34 @@ impl ShardedMeshExecutor {
     /// Execute one rank-0 drafter transaction (`Operation::Head`) against
     /// `head_seq`, committing entry rows and returning proposed tokens in
     /// `Outcome::Head`.
+    fn ensure_drafter_bound(&mut self) -> Result<(), String> {
+        let needs_bind = self
+            .ranks
+            .first()
+            .and_then(|r| r.drafter.as_deref())
+            .is_some_and(|d| !d.is_bound());
+        if !needs_bind {
+            return Ok(());
+        }
+        let (drafter_res, _, upload) = Self::rank_unbound_optional_component_bytes(&self.ranks[0]);
+        let scope = VramReclaimScope {
+            rank: Some(0),
+            keep_class: None,
+            min_reclaim_bytes: drafter_res.saturating_add(upload).max(256 << 20),
+        };
+        self.retry_with_vram_reclaim(scope, |this| {
+            let rank0 = this
+                .ranks
+                .first_mut()
+                .ok_or("sharded mesh executor has no rank 0")?;
+            let drafter = rank0
+                .drafter
+                .as_mut()
+                .ok_or("sharded mesh executor has no drafter loaded")?;
+            drafter.ensure_program_bound(&rank0.attested, &rank0.definition)
+        })
+    }
+
     pub fn step_drafter(
         &mut self,
         head_seq: magnitude_state::SequenceState,
@@ -14251,21 +15111,26 @@ impl ShardedMeshExecutor {
                     .into(),
             ));
         }
-        let Some(rank0) = self.ranks.first_mut() else {
-            return Err((Some(head_seq), "sharded mesh executor has no rank 0".into()));
+        if let Err(e) = self.ensure_drafter_bound() {
+            return Err((Some(head_seq), e));
+        }
+        let scope = VramReclaimScope {
+            rank: Some(0),
+            keep_class: None,
+            min_reclaim_bytes: 128 << 20,
         };
-        let Some(drafter) = rank0.drafter.as_mut() else {
-            return Err((
-                Some(head_seq),
-                "sharded mesh executor has no drafter loaded".into(),
-            ));
-        };
-        drafter.step(
-            &rank0.attested,
-            &rank0.definition,
-            head_seq,
-            operation,
-        )
+        self.retry_stateful_with_vram_reclaim(scope, head_seq, |this, seq| {
+            let Some(rank0) = this.ranks.first_mut() else {
+                return Err((Some(seq), "sharded mesh executor has no rank 0".into()));
+            };
+            let Some(drafter) = rank0.drafter.as_mut() else {
+                return Err((
+                    Some(seq),
+                    "sharded mesh executor has no drafter loaded".into(),
+                ));
+            };
+            drafter.step(&rank0.attested, &rank0.definition, seq, operation)
+        })
     }
 
     /// Reconcile rank 0's `head_seq` to `target_position` (truncating/forking
@@ -14353,7 +15218,7 @@ impl ShardedMeshExecutor {
             .ranks
             .iter()
             .filter_map(|r| r.bank.as_ref())
-            .filter(|b| !b.plan().whole())
+            .filter(|b| !b.all_whole_published())
             .map(|b| usize::try_from(b.plan().decode_rows()).unwrap_or(1).max(1))
             .min();
         streamed_decode_chunk_size_for(tokens_len, min_bank_decode_rows)
@@ -14587,30 +15452,18 @@ impl ShardedMeshExecutor {
                     chunk_size,
                     collect_full_logits,
                     |this, forked| {
-                        let first = {
-                            let devices: Vec<&Device> =
-                                this.ranks.iter().map(|r| &r.device).collect();
-                            relocate_mesh_blocked_tails(&mut this.mesh_state, &devices, forked)
+                        let scope = VramReclaimScope {
+                            rank: None,
+                            keep_class: None,
+                            min_reclaim_bytes: 128 << 20,
                         };
-                        match first {
-                            Ok(relocated) => Ok(relocated),
-                            Err((seq_back, err)) => {
-                                if this.has_any_streamed_bank {
-                                    if let Some(need) = streamed_reclaim_need_for_error(&err) {
-                                        if this.reclaim_streamed_banks_for(need) > 0 {
-                                            let devices: Vec<&Device> =
-                                                this.ranks.iter().map(|r| &r.device).collect();
-                                            return relocate_mesh_blocked_tails(
-                                                &mut this.mesh_state,
-                                                &devices,
-                                                seq_back,
-                                            );
-                                        }
-                                    }
-                                }
-                                Err((seq_back, err))
-                            }
-                        }
+                        this.retry_stateful_with_vram_reclaim(scope, forked, |exec, seq| {
+                            let devices: Vec<&Device> =
+                                exec.ranks.iter().map(|r| &r.device).collect();
+                            relocate_mesh_blocked_tails(&mut exec.mesh_state, &devices, seq)
+                                .map_err(|(s, e)| (Some(s), e))
+                        })
+                        .map_err(|(s, e)| (s.expect("blocked-tail relocate preserves seq"), e))
                     },
                     |this, cur_seq, chunk_tokens, chunk_coords, chunk_full_logits| {
                         let chunk_start = chunk_offset;
@@ -14694,84 +15547,64 @@ impl ShardedMeshExecutor {
         }
 
         let seq = if !seq.blocked_tails().is_empty() {
-            let first_res = {
-                let devices: Vec<&Device> = self.ranks.iter().map(|r| &r.device).collect();
-                relocate_mesh_blocked_tails(&mut self.mesh_state, &devices, seq)
+            let scope = VramReclaimScope {
+                rank: None,
+                keep_class: None,
+                min_reclaim_bytes: 128 << 20,
             };
-            match first_res {
+            match self.retry_stateful_with_vram_reclaim(scope, seq, |exec, s| {
+                let devices: Vec<&Device> = exec.ranks.iter().map(|r| &r.device).collect();
+                relocate_mesh_blocked_tails(&mut exec.mesh_state, &devices, s)
+                    .map_err(|(sb, e)| (Some(sb), e))
+            }) {
                 Ok(relocated) => relocated,
                 Err((seq_back, e)) => {
-                    if self.has_any_streamed_bank {
-                        if let Some(need) = streamed_reclaim_need_for_error(&e) {
-                            if self.reclaim_streamed_banks_for(need) > 0 {
-                                let retry_res = {
-                                    let devices: Vec<&Device> =
-                                        self.ranks.iter().map(|r| &r.device).collect();
-                                    relocate_mesh_blocked_tails(
-                                        &mut self.mesh_state,
-                                        &devices,
-                                        seq_back,
-                                    )
-                                };
-                                match retry_res {
-                                    Ok(relocated) => relocated,
-                                    Err((seq_back2, e2)) => {
-                                        return Err((
-                                            seq_back2,
-                                            format!("mesh KV blocked-tail relocate: {e2}"),
-                                        ));
-                                    }
-                                }
-                            } else {
-                                return Err((
-                                    seq_back,
-                                    format!("mesh KV blocked-tail relocate: {e}"),
-                                ));
-                            }
-                        } else {
-                            return Err((
-                                seq_back,
-                                format!("mesh KV blocked-tail relocate: {e}"),
-                            ));
-                        }
-                    } else {
-                        return Err((seq_back, format!("mesh KV blocked-tail relocate: {e}")));
-                    }
+                    return Err((
+                        seq_back.expect("blocked-tail relocate preserves seq"),
+                        format!("mesh KV blocked-tail relocate: {e}"),
+                    ));
                 }
             }
         } else {
             seq
         };
         let demands = seq.demands(tokens.len());
+        let provision_scope = VramReclaimScope {
+            rank: None,
+            keep_class: None,
+            min_reclaim_bytes: 128 << 20,
+        };
         if copy_engine_mode == Some(CopyEnginePrefillMode::TwoMicrobatch) && has_recurrent_state {
-            match self.mesh_state.provision(&demands, 2) {
-                Ok(()) => {}
-                Err(magnitude_state::Error::BanksExhausted { .. }) => {
-                    copy_engine_mode = Some(CopyEnginePrefillMode::Unsplit);
-                    realized_schedule_label = "1xM(recurrent-downgrade)";
-                    if let Err(e) = self.mesh_state.provision(&demands, 1) {
-                        return Err((seq, format!("mesh KV provision: {e}")));
+            let mut banks_exhausted = false;
+            let res2 = self.retry_with_vram_reclaim(provision_scope, |this| {
+                match this.mesh_state.provision(&demands, 2) {
+                    Ok(()) => Ok(()),
+                    Err(magnitude_state::Error::BanksExhausted { .. }) => {
+                        banks_exhausted = true;
+                        Err("banks exhausted".into())
                     }
+                    Err(e) => Err(format!("mesh KV provision: {e}")),
                 }
-                Err(e) => return Err((seq, format!("mesh KV provision: {e}"))),
-            }
-        } else if let Err(e) = self.mesh_state.provision(&demands, 1) {
-            let msg = format!("mesh KV provision: {e}");
-            if self.has_any_streamed_bank {
-                if let Some(need) = streamed_reclaim_need_for_error(&msg) {
-                    if self.reclaim_streamed_banks_for(need) > 0 {
-                        if let Err(e2) = self.mesh_state.provision(&demands, 1) {
-                            return Err((seq, format!("mesh KV provision: {e2}")));
-                        }
-                    } else {
-                        return Err((seq, msg));
-                    }
-                } else {
-                    return Err((seq, msg));
+            });
+            if banks_exhausted {
+                copy_engine_mode = Some(CopyEnginePrefillMode::Unsplit);
+                realized_schedule_label = "1xM(recurrent-downgrade)";
+                if let Err(e) = self.retry_with_vram_reclaim(provision_scope, |this| {
+                    this.mesh_state
+                        .provision(&demands, 1)
+                        .map_err(|e| format!("mesh KV provision: {e}"))
+                }) {
+                    return Err((seq, e));
                 }
-            } else {
-                return Err((seq, msg));
+            } else if let Err(e) = res2 {
+                return Err((seq, e));
             }
+        } else if let Err(e) = self.retry_with_vram_reclaim(provision_scope, |this| {
+            this.mesh_state
+                .provision(&demands, 1)
+                .map_err(|e| format!("mesh KV provision: {e}"))
+        }) {
+            return Err((seq, e));
         }
         let advance = match advance_mode {
             StepAdvanceMode::CommitAll => self.mesh_state.prepare_advance(seq, tokens.len()),
@@ -14838,74 +15671,56 @@ impl ShardedMeshExecutor {
             scored,
         };
 
-        let all_ranks_have_class = self
-            .ranks
-            .iter()
-            .all(|r| r.graphs.contains_key(&class_key));
-        let mut admit_res = admit_row_class(
-            &mut *self.ranks,
-            class_key,
-            all_ranks_have_class,
-            |ranks| {
-                for (r_idx, rank) in ranks.iter_mut().enumerate() {
-                    rank.ensure_graphs(class_key)?;
-                    if rank.bar.is_some() {
-                        let adv_bindings = advance.bindings(r_idx);
-                        rank.ensure_bar_row_class(class_key, &adv_bindings)?;
+        let row_class_scope = VramReclaimScope {
+            rank: None,
+            keep_class: None,
+            min_reclaim_bytes: 256 << 20,
+        };
+        let admit_res = self.retry_with_vram_reclaim(row_class_scope, |this| {
+            let all_ranks_have_class = this
+                .ranks
+                .iter()
+                .all(|r| r.graphs.contains_key(&class_key));
+            admit_row_class(
+                &mut *this.ranks,
+                class_key,
+                all_ranks_have_class,
+                |ranks| {
+                    for (r_idx, rank) in ranks.iter_mut().enumerate() {
+                        rank.ensure_graphs(class_key)?;
+                        if rank.bar.is_some() {
+                            let adv_bindings = advance.bindings(r_idx);
+                            rank.ensure_bar_row_class(class_key, &adv_bindings)?;
+                        }
                     }
-                }
-                Ok(())
-            },
-            |ranks| validate_rank_ffn_symmetry(ranks, class_key),
-            |ranks, key| {
-                for rank in ranks.iter_mut() {
-                    rank.graphs.remove(&key);
-                }
-            },
-        );
-        if let Err(ref e) = admit_res {
-            if self.has_any_streamed_bank {
-                if let Some(need) = streamed_reclaim_need_for_error(e) {
-                    if self.reclaim_streamed_banks_for(need) > 0 {
-                        let all_ranks_have_class_retry = self
-                            .ranks
-                            .iter()
-                            .all(|r| r.graphs.contains_key(&class_key));
-                        admit_res = admit_row_class(
-                            &mut *self.ranks,
-                            class_key,
-                            all_ranks_have_class_retry,
-                            |ranks| {
-                                for (r_idx, rank) in ranks.iter_mut().enumerate() {
-                                    rank.ensure_graphs(class_key)?;
-                                    if rank.bar.is_some() {
-                                        let adv_bindings = advance.bindings(r_idx);
-                                        rank.ensure_bar_row_class(class_key, &adv_bindings)?;
-                                    }
-                                }
-                                Ok(())
-                            },
-                            |ranks| validate_rank_ffn_symmetry(ranks, class_key),
-                            |ranks, key| {
-                                for rank in ranks.iter_mut() {
-                                    rank.graphs.remove(&key);
-                                }
-                            },
-                        );
+                    Ok(())
+                },
+                |ranks| validate_rank_ffn_symmetry(ranks, class_key),
+                |ranks, key| {
+                    for rank in ranks.iter_mut() {
+                        rank.graphs.remove(&key);
                     }
-                }
-            }
-        }
+                },
+            )
+        });
         if let Err(e) = admit_res {
             let seq_back = self.mesh_state.abort(advance);
             return Err((seq_back, e));
         }
         if out_rows > 1 {
-            for rank in self.ranks.iter_mut() {
-                if let Err(e) = rank.ensure_verify_readout(class_key) {
-                    let seq_back = self.mesh_state.abort(advance);
-                    return Err((seq_back, e));
+            let verify_scope = VramReclaimScope {
+                rank: None,
+                keep_class: Some(class_key),
+                min_reclaim_bytes: 128 << 20,
+            };
+            if let Err(e) = self.retry_with_vram_reclaim(verify_scope, |this| {
+                for rank in this.ranks.iter_mut() {
+                    rank.ensure_verify_readout(class_key)?;
                 }
+                Ok(())
+            }) {
+                let seq_back = self.mesh_state.abort(advance);
+                return Err((seq_back, e));
             }
         }
         let t1 = Instant::now();
@@ -15102,6 +15917,16 @@ impl ShardedMeshExecutor {
                 .iter()
                 .flat_map(|t| t.to_le_bytes())
                 .collect();
+            let mut media_mask_i32 = vec![0i32; tokens.len()];
+            if let Some(overlays) = conditioning {
+                for ov in overlays {
+                    media_mask_i32[ov.row_start..ov.row_end].fill(1);
+                }
+            }
+            let media_mask_bytes: Vec<u8> = media_mask_i32
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
             if use_whole_step {
                 let gate_ref = whole_gate.as_ref().expect("whole_gate prepared");
                 let mut all_writes: Vec<Vec<(u64, &[u8])>> = Vec::with_capacity(p);
@@ -15109,8 +15934,11 @@ impl ShardedMeshExecutor {
                 for (r_idx, payload) in per_rank_payloads.iter().enumerate() {
                     let g = self.ranks[r_idx].graphs.get(&class_key).expect("graphs ensured");
                     let mut writes: Vec<(u64, &[u8])> =
-                        Vec::with_capacity(6 + payload.domain_payloads.len() * 5);
+                        Vec::with_capacity(7 + payload.domain_payloads.len() * 5);
                     writes.push((g.tokens_buf.device_address(), &raw_token_bytes));
+                    if let Some(mm) = &g.media_mask_buf {
+                        writes.push((mm.device_address(), &media_mask_bytes));
+                    }
                     if has_attention {
                         writes.push((g.coords_buf.device_address(), &coord_bytes));
                         for (dom_ctrl, enc) in
@@ -15163,6 +15991,9 @@ impl ShardedMeshExecutor {
                         .expect("graphs ensured");
                     let slab = &mut g.control_slab;
                     slab.write_slice(slab.tokens_byte_offset, &raw_token_bytes);
+                    if let Some(mm_off) = slab.media_mask_byte_offset {
+                        slab.write_slice(mm_off, &media_mask_bytes);
+                    }
                     if let Some(c_off) = slab.coords_byte_offset {
                         slab.write_slice(c_off, &coord_bytes);
                         for (d_idx, enc) in payload.domain_payloads.iter().enumerate() {
@@ -15249,13 +16080,27 @@ impl ShardedMeshExecutor {
         let mut sublayer_taps: BTreeMap<(u32, u32), Tensor> = BTreeMap::new();
         let mut pre_collapse_rank0_residual: Option<Tensor> = None;
 
-        let ngram_preceding: Vec<u64> = if has_ngram && position > 0 {
-            advance.recent_ngram_tokens(self.ngram_max_context).to_vec()
+        let mut step_media_flags = vec![false; tokens.len()];
+        if let Some(overlays) = conditioning {
+            for ov in overlays {
+                step_media_flags[ov.row_start..ov.row_end].fill(true);
+            }
+        }
+        let ngram_preceding: Vec<Option<u64>> = if has_ngram && position > 0 {
+            advance
+                .recent_ngram_tokens(self.ngram_max_context)
+                .iter()
+                .map(|&t| (t != magnitude_state::BLOCKED_NGRAM_TOKEN).then_some(t))
+                .collect()
         } else {
             Vec::new()
         };
-        let ngram_toks_u64: Vec<u64> = if has_ngram {
-            tokens.iter().map(|&t| t as u64).collect()
+        let ngram_toks_u64: Vec<Option<u64>> = if has_ngram {
+            tokens
+                .iter()
+                .enumerate()
+                .map(|(i, &t)| (!step_media_flags[i]).then_some(t as u64))
+                .collect()
         } else {
             Vec::new()
         };
@@ -15286,7 +16131,7 @@ impl ShardedMeshExecutor {
                         for (layer_idx, layer) in g.layers.iter().enumerate() {
                             if let Some(ng) = &layer.ngram {
                                 let rows_needed =
-                                    ng.hash.rows(&ngram_preceding, &ngram_toks_u64);
+                                    ng.hash.rows_with_media(&ngram_preceding, &ngram_toks_u64);
                                 let (stored_step, entry_idx) = queued_ngram_reads
                                     .queue(
                                         &ng.stored_table,
@@ -16345,10 +17190,18 @@ impl ShardedMeshExecutor {
         let captured_features: Result<Option<crate::FeatureRows>, String> = if capture_features {
             let feature_exit = pre_collapse_rank0_residual
                 .as_ref()
-                .unwrap_or(&residual_tensors[0]);
-            self.ranks[0]
-                .extract_rank0_features(rows, feature_exit, &sublayer_taps)
-                .map(Some)
+                .unwrap_or(&residual_tensors[0])
+                .clone();
+            let feature_scope = VramReclaimScope {
+                rank: Some(0),
+                keep_class: Some(class_key),
+                min_reclaim_bytes: 128 << 20,
+            };
+            self.retry_with_vram_reclaim(feature_scope, |this| {
+                this.ranks[0]
+                    .extract_rank0_features(rows, &feature_exit, &sublayer_taps)
+                    .map(Some)
+            })
         } else {
             Ok(None)
         };
@@ -16570,7 +17423,7 @@ impl ShardedMeshExecutor {
             }
         };
         if has_ngram {
-            next_seq.record_committed_tokens(tokens);
+            next_seq.record_committed_tokens_with_media(tokens, |i| step_media_flags[i]);
         }
         let t6 = Instant::now();
         let other_host_ms = ((t1 - t0) + (t4 - t3) + (t6 - t5)).as_secs_f64() * 1e3;
@@ -16643,20 +17496,23 @@ impl ShardedMeshExecutor {
             scored,
         };
 
-        for (r_idx, rank) in self.ranks.iter_mut().enumerate() {
-            if let Err(e) = rank.ensure_pipelined_banks(bank_key, split) {
-                let seq_back = self.mesh_state.abort(advance);
-                return Err((seq_back, e));
-            }
-            if rank.bar.is_some() {
-                let adv_bindings = advance.bindings(r_idx);
-                if let Err(e) =
-                    rank.ensure_pipelined_bar_row_class(batch_rows, segments, &adv_bindings)
-                {
-                    let seq_back = self.mesh_state.abort(advance);
-                    return Err((seq_back, e));
+        let pipelined_scope = VramReclaimScope {
+            rank: None,
+            keep_class: None,
+            min_reclaim_bytes: 256 << 20,
+        };
+        if let Err(e) = self.retry_with_vram_reclaim(pipelined_scope, |this| {
+            for (r_idx, rank) in this.ranks.iter_mut().enumerate() {
+                rank.ensure_pipelined_banks(bank_key, split)?;
+                if rank.bar.is_some() {
+                    let adv_bindings = advance.bindings(r_idx);
+                    rank.ensure_pipelined_bar_row_class(batch_rows, segments, &adv_bindings)?;
                 }
             }
+            Ok(())
+        }) {
+            let seq_back = self.mesh_state.abort(advance);
+            return Err((seq_back, e));
         }
         let t1 = Instant::now();
 
@@ -16755,6 +17611,10 @@ impl ShardedMeshExecutor {
             }
             let slab = &mut g.control_slab;
             slab.write_slice(slab.tokens_byte_offset, &raw_token_bytes);
+            if let Some(mm_off) = slab.media_mask_byte_offset {
+                let zero_mask = vec![0u8; batch_usize * 4];
+                slab.write_slice(mm_off, &zero_mask);
+            }
             if let Some(c_off) = slab.coords_byte_offset {
                 slab.write_slice(c_off, &coords_bytes);
                 for (d_idx, dom_ctrl) in g.domain_controls.iter().enumerate() {
@@ -17278,17 +18138,24 @@ impl ShardedMeshExecutor {
             .map(|r| r.device.cuda_compute_stream_raw().expect("CUDA compute stream"))
             .collect();
 
-        let ngram_preceding_a: Vec<u64> = if has_ngram && position > 0 {
-            advance.recent_ngram_tokens(self.ngram_max_context).to_vec()
+        let ngram_preceding_a: Vec<Option<u64>> = if has_ngram && position > 0 {
+            advance
+                .recent_ngram_tokens(self.ngram_max_context)
+                .iter()
+                .map(|&t| (t != magnitude_state::BLOCKED_NGRAM_TOKEN).then_some(t))
+                .collect()
         } else {
             Vec::new()
         };
-        let ngram_toks_a_u64: Vec<u64> = if has_ngram {
-            tokens[..batch_usize].iter().map(|&t| t as u64).collect()
+        let ngram_toks_a_u64: Vec<Option<u64>> = if has_ngram {
+            tokens[..batch_usize]
+                .iter()
+                .map(|&t| Some(t as u64))
+                .collect()
         } else {
             Vec::new()
         };
-        let ngram_preceding_b: Vec<u64> = if has_ngram && split {
+        let ngram_preceding_b: Vec<Option<u64>> = if has_ngram && split {
             let mut v = ngram_preceding_a.clone();
             v.extend_from_slice(&ngram_toks_a_u64);
             if v.len() > self.ngram_max_context {
@@ -17299,8 +18166,11 @@ impl ShardedMeshExecutor {
         } else {
             Vec::new()
         };
-        let ngram_toks_b_u64: Vec<u64> = if has_ngram && split {
-            tokens[batch_usize..].iter().map(|&t| t as u64).collect()
+        let ngram_toks_b_u64: Vec<Option<u64>> = if has_ngram && split {
+            tokens[batch_usize..]
+                .iter()
+                .map(|&t| Some(t as u64))
+                .collect()
         } else {
             Vec::new()
         };
@@ -17774,8 +18644,8 @@ impl ShardedMeshExecutor {
                                    residuals: &mut [Tensor],
                                    residual_ptrs: &mut [u64],
                                    advance: &magnitude_state::MeshOwnedAdvance,
-                                   ngram_prec: &[u64],
-                                   ngram_toks: &[u64],
+                                   ngram_prec: &[Option<u64>],
+                                   ngram_toks: &[Option<u64>],
                                    seq: &mut NativeGraphSequence,
                                    queued_ngram_reads: &mut QueuedNGramReads,
                                    fail_after_ngram_queue: &mut Option<usize>|
@@ -17800,7 +18670,7 @@ impl ShardedMeshExecutor {
                             b.set(&rank.charges, port, arena)
                                 .map_err(|e| format!("bind ngram bank {i}: {e}"))?;
                         }
-                        let rows_needed = ng.hash.rows(ngram_prec, ngram_toks);
+                        let rows_needed = ng.hash.rows_with_media(ngram_prec, ngram_toks);
                         let (stored_step, entry_idx) = queued_ngram_reads
                             .queue(
                                 &ng.stored_table,
@@ -17842,8 +18712,8 @@ impl ShardedMeshExecutor {
                                                 residuals: &mut [Tensor],
                                                 residual_ptrs: &mut [u64],
                                                 advance: &magnitude_state::MeshOwnedAdvance,
-                                                ngram_prec: &[u64],
-                                                ngram_toks: &[u64],
+                                                ngram_prec: &[Option<u64>],
+                                                ngram_toks: &[Option<u64>],
                                                 completions: &mut Vec<NativeGraphCompletion>,
                                                 queued_ngram_reads: &mut QueuedNGramReads,
                                                 fail_after_ngram_queue: &mut Option<usize>,
@@ -17932,8 +18802,8 @@ impl ShardedMeshExecutor {
                                   residual_ptrs: &mut [u64],
                                   pre_tensors: &mut [Option<Tensor>],
                                   advance: &magnitude_state::MeshOwnedAdvance,
-                                  ngram_prec: &[u64],
-                                  ngram_toks: &[u64],
+                                  ngram_prec: &[Option<u64>],
+                                  ngram_toks: &[Option<u64>],
                                   router_probe: Option<&RouterProbeConfig>,
                                   completions: &mut Vec<NativeGraphCompletion>,
                                   retained: &mut Vec<Tensor>,
@@ -19144,32 +20014,67 @@ fn decode_rank_logits_into(
     Ok((best_val, best_idx))
 }
 
-/// Extract the exact byte demand from a driver allocation refusal message
-/// (`"the driver refused an allocation of <N> bytes"`), or `None` when the
-/// error is not a device allocation refusal.
-fn extract_refused_allocation_bytes(err: &str) -> Option<u64> {
-    const MARKER: &str = "the driver refused an allocation of ";
-    let after = err.split_once(MARKER)?.1;
-    let digits_end = after
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(after.len());
-    after[..digits_end].parse::<u64>().ok()
+const MAX_VRAM_RECLAIM_ATTEMPTS: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VramReclaimScope {
+    /// `Some(r)` to reclaim idle caches and streamed bank VRAM on rank `r`
+    /// only (rank-0 drafter, vision, or feature extraction); `None` across
+    /// all ranks.
+    rank: Option<usize>,
+    /// Active row class pinned by an in-progress step (never evicted during
+    /// reclaim).
+    keep_class: Option<ShardedClassKey>,
+    /// Minimum streamed-bank reclaim step on attempt 0.
+    min_reclaim_bytes: u64,
 }
 
-/// Reclaim target for a streamed-bank refusal error: when the error carries a
-/// driver allocation refusal (or OOM/workspace pressure), returns the exact
-/// refused bytes plus a 64 MiB block/fragmentation margin (floored at 128 MiB)
-/// so a single synchronous bank reclaim frees enough whole pool blocks.
-fn streamed_reclaim_need_for_error(err: &str) -> Option<u64> {
+fn escalated_vram_reclaim_need(err: &str, min_reclaim_bytes: u64, attempt: usize) -> Option<u64> {
+    let parsed = streamed_reclaim_need_for_error(err)?;
+    let base = parsed.max(min_reclaim_bytes);
+    Some(base.saturating_mul(1u64 << attempt.min(2)))
+}
+
+/// Extract the exact byte demand from a device allocation refusal or capacity
+/// error message (`"the driver refused an allocation of <N> bytes"` or
+/// `"allocation requires <N> bytes"`), or `None` when the error carries none.
+pub fn extract_refused_allocation_bytes(err: &str) -> Option<u64> {
+    for marker in [
+        "the driver refused an allocation of ",
+        "allocation requires ",
+    ] {
+        if let Some((_, after)) = err.split_once(marker) {
+            let digits_end = after
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(after.len());
+            if let Ok(bytes) = after[..digits_end].parse::<u64>() {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
+/// Single-owner reclaim target for a sharded device allocation refusal or OOM:
+/// when the error carries a driver refusal or capacity byte count, returns the
+/// refused bytes plus a 64 MiB block/fragmentation margin (floored at 128 MiB);
+/// for unquantified VRAM refusal errors returns a 256 MiB step; returns `None`
+/// for non-VRAM errors.
+pub fn streamed_reclaim_need_for_error(err: &str) -> Option<u64> {
     const MARGIN_BYTES: u64 = 64 << 20;
     const MIN_RECLAIM_BYTES: u64 = 128 << 20;
     if let Some(required) = extract_refused_allocation_bytes(err) {
         return Some(required.saturating_add(MARGIN_BYTES).max(MIN_RECLAIM_BYTES));
     }
-    if err.contains("out of memory")
+    if err.contains("the driver refused an allocation")
+        || err.contains("allocation failed:")
+        || err.contains("out of memory")
         || err.contains("allocate grouped split")
         || err.contains("workspace arena")
         || err.contains("allocate output slot")
+        || err.contains("provision sharded drafter head state")
+        || err.contains("sharded vision workspace growth:")
+        || err.contains("sharded vision output growth:")
     {
         return Some(256 << 20);
     }
@@ -24969,6 +25874,7 @@ mod tests {
                         seismic::Argument::from(eps),
                         None,
                         owned,
+                        None,
                     )
                     .expect("general_routed_with_ownership")
                     .0
@@ -25775,6 +26681,7 @@ mod tests {
                             seismic::Argument::from(eps),
                             None,
                             owned,
+                            None,
                         )
                         .expect("general_routed_with_ownership")
                         .0
@@ -26034,7 +26941,7 @@ mod tests {
         assert_ne!(bf16_bits, 0x8000, "BF16 NaN must not wrap to -0.0");
     }
 
-    fn run_streamed_bank_ep_p2_equivalence(test_name: &str, whole_bank: bool) {
+    fn run_streamed_bank_ep_p2_equivalence(test_name: &str, whole_bank: bool, rank0_fronts_target: bool) {
         let _placement = crate::test_support::process_placement();
         use crate::domain::fixtures::loaded::{fixture_valued, limits, load, Banked};
         use crate::memory::ledger::{CommittedKind, DeviceLedgers, LoadShape};
@@ -26449,6 +27356,15 @@ mod tests {
         for (rank, device) in devices.iter().enumerate() {
             let sharded_def = shard_model_definition(&definition, &shard_plan, rank)
                 .expect("shard_model_definition");
+            let rank_method = if rank == 0 && rank0_fronts_target {
+                PlannedMethod::Mtp {
+                    greedy_proposals: 2,
+                    sampled_proposals: 2,
+                    widths: crate::DraftWidths::Adaptive,
+                }
+            } else {
+                PlannedMethod::Plain
+            };
             let base_draft = ExecutionPlanner::prepare(
                 &selected_dev,
                 &pkg_manifest,
@@ -26458,11 +27374,17 @@ mod tests {
                     vision: false,
                 },
                 ExecutionPath::Native,
-                PlannedMethod::Plain,
+                rank_method,
                 KvCodec::Dense,
-                default_sharded_limits(max_rows),
+                default_sharded_limits_for_method(max_rows, rank_method),
             )
             .expect("prepare base draft");
+            if rank == 0 && rank0_fronts_target {
+                assert!(
+                    base_draft.load().fronts_target(),
+                    "MTP rank 0 streamed load plan must set fronts_target() so StepInputs.guesses is emitted"
+                );
+            }
             let whole = base_draft
                 .load()
                 .clone()
@@ -26750,6 +27672,10 @@ mod tests {
                     after < before,
                     "rank {r_idx} deferred reserve must drop once graphs are allocated ({after} < {before})"
                 );
+                assert!(
+                    after >= (32 << 20),
+                    "rank {r_idx} must retain non-zero transient step cushion with prefill class cached ({after})"
+                );
             }
             let pre_reclaim_slots: Vec<(u64, u64)> = mesh
                 .ranks
@@ -26760,6 +27686,19 @@ mod tests {
                 })
                 .collect();
             let reclaimed_bytes = mesh.reclaim_under_pressure();
+            let post_reclaim_reserves: Vec<u64> = (0..mesh.ranks.len())
+                .map(|r| mesh.rank_device_growth_reserve(r, mesh.mesh_state.occupied_bytes()))
+                .collect();
+            for (r_idx, (&with_prefill, &after_evict)) in after_graph_reserves
+                .iter()
+                .zip(&post_reclaim_reserves)
+                .enumerate()
+            {
+                assert!(
+                    after_evict >= (64 << 20) && after_evict > with_prefill,
+                    "rank {r_idx} must restore prefill class reserve once non-decode graphs are evicted ({after_evict} > {with_prefill})"
+                );
+            }
             let post_reclaim_slots: Vec<u64> = mesh
                 .ranks
                 .iter()
@@ -26821,12 +27760,17 @@ mod tests {
 
     #[test]
     fn streamed_bank_grouped_prefill_p2_matches_p1_no_doubling() {
-        run_streamed_bank_ep_p2_equivalence("streamed-bank-ep-p2-partial", false);
+        run_streamed_bank_ep_p2_equivalence("streamed-bank-ep-p2-partial", false, false);
     }
 
     #[test]
     fn streamed_bank_whole_decode_p2_matches_p1_no_doubling() {
-        run_streamed_bank_ep_p2_equivalence("streamed-bank-ep-p2-whole", true);
+        run_streamed_bank_ep_p2_equivalence("streamed-bank-ep-p2-whole", true, false);
+    }
+
+    #[test]
+    fn streamed_bank_whole_decode_p2_mtp_fronts_target_binds_zero_guesses() {
+        run_streamed_bank_ep_p2_equivalence("streamed-bank-ep-p2-mtp-guesses", true, true);
     }
 
     #[test]
@@ -27951,6 +28895,59 @@ mod tests {
     }
 
     #[test]
+    fn sharded_mesh_unsupported_feature_gates_multistream_sublayer_draft_taps() {
+        use crate::planning::fixtures::{
+            qwen4exp_fixture_definition, separate_draft_fixture, sinkhorn_fixture_definition_of,
+        };
+        use magnitude_family_contracts::{ExitSite, SinkhornInput, SublayerIndex, TapPoint};
+
+        let (single_stream_base, _) = separate_draft_fixture(false);
+        let exit_only_draft = single_stream_base
+            .draft
+            .clone()
+            .expect("separate_draft_fixture includes draft");
+        let mut sublayer_draft = exit_only_draft.clone();
+        sublayer_draft.taps = vec![
+            TapPoint::Sublayer(SublayerIndex {
+                block: 0,
+                sublayer: 0,
+            }),
+            TapPoint::Exit,
+        ];
+
+        // Multi-stream LowRankGated (Qwen4): plain and Exit-only draft remain eligible;
+        // sublayer-tap draft (DFlash2) collapses to P = 1.
+        let mut qwen = qwen4exp_fixture_definition();
+        assert_eq!(sharded_mesh_unsupported_feature(&qwen), None);
+
+        qwen.draft = Some(exit_only_draft.clone());
+        assert_eq!(sharded_mesh_unsupported_feature(&qwen), None);
+
+        qwen.draft = Some(sublayer_draft.clone());
+        assert_eq!(
+            sharded_mesh_unsupported_feature(&qwen),
+            Some("MultiStreamSublayerDraftTaps")
+        );
+
+        // Multi-stream Sinkhorn: Exit-only draft remains eligible; sublayer-tap draft collapses to P = 1.
+        let mut sinkhorn =
+            sinkhorn_fixture_definition_of(1, SinkhornInput::OwnSite, ExitSite::Mean);
+        sinkhorn.draft = Some(exit_only_draft);
+        assert_eq!(sharded_mesh_unsupported_feature(&sinkhorn), None);
+
+        sinkhorn.draft = Some(sublayer_draft.clone());
+        assert_eq!(
+            sharded_mesh_unsupported_feature(&sinkhorn),
+            Some("MultiStreamSublayerDraftTaps")
+        );
+
+        // Single-stream decoder with sublayer-tap draft remains eligible for P >= 2.
+        let mut single = single_stream_base;
+        single.draft = Some(sublayer_draft);
+        assert_eq!(sharded_mesh_unsupported_feature(&single), None);
+    }
+
+    #[test]
     fn sinkhorn_exit_mean_prepares_extract_kernel_p1() {
         use crate::planning::fixtures::{fixture_manifest, sinkhorn_fixture_definition_of};
         use magnitude_family_contracts::{ExitSite, SinkhornInput};
@@ -28785,6 +29782,71 @@ mod tests {
                 .all(|r| r.graphs.keys().any(|k| k.rows == 12 && k.scored)),
             "prefill 12 must exercise scored=true class key"
         );
+        // Verify row-class output arenas stay O(1) in layer depth rather than
+        // allocating an independent output buffer per layer/sublayer (BUG-005).
+        for (r_idx, rank) in mesh.ranks.iter().enumerate() {
+            let g12 = rank
+                .graphs
+                .iter()
+                .find(|(k, _)| k.rows == 12 && k.scored)
+                .expect("rank must cache rows=12 class")
+                .1;
+            let naive_per_plan_sum: u64 = g12.entry.plan.output_bytes()
+                + g12.hc_widen.as_ref().map_or(0, |w| w.plan.output_bytes())
+                + g12
+                    .layers
+                    .iter()
+                    .map(|l| {
+                        let m = match &l.mixer {
+                            ShardedMixerGraph::Attention {
+                                plan,
+                                hc_join,
+                                post_norm,
+                                ..
+                            } => {
+                                plan.output_bytes()
+                                    + hc_join.as_ref().map_or(0, |j| j.plan.output_bytes())
+                                    + post_norm.as_ref().map_or(0, |p| p.plan.output_bytes())
+                            }
+                            ShardedMixerGraph::Recurrent { plan, hc_join, .. } => {
+                                plan.output_bytes()
+                                    + hc_join.as_ref().map_or(0, |j| j.plan.output_bytes())
+                            }
+                            ShardedMixerGraph::BlockAttention => 0,
+                        };
+                        let f = match &l.ffn {
+                            Some(ShardedFfnGraph::Whole(w)) => {
+                                w.plan.output_bytes()
+                                    + w.hc_join.as_ref().map_or(0, |j| j.plan.output_bytes())
+                                    + w.post_norm.as_ref().map_or(0, |p| p.plan.output_bytes())
+                            }
+                            Some(ShardedFfnGraph::GroupedStreamed(g)) => {
+                                g.front.plan.output_bytes()
+                                    + g.combine.plan.output_bytes()
+                                    + g.hc_join.as_ref().map_or(0, |j| j.plan.output_bytes())
+                                    + g.post_norm.as_ref().map_or(0, |p| p.plan.output_bytes())
+                            }
+                            None => 0,
+                        };
+                        let ng = l.ngram.as_ref().map_or(0, |n| n.plan.output_bytes());
+                        m + f + ng
+                    })
+                    .sum::<u64>()
+                + g12.hc_collapse.as_ref().map_or(0, |c| c.plan.output_bytes())
+                + g12.readout.as_ref().map_or(0, |r| r.plan.output_bytes());
+            let shared_bytes = g12.output_arenas.bytes();
+            let expected_streams = if g12.has_ngram { 3 } else { 2 };
+            assert_eq!(
+                g12.output_arenas.streams.len(),
+                expected_streams,
+                "HC row class on rank {r_idx} (has_ngram={}) must allocate exactly {expected_streams} stream ping-pong arenas",
+                g12.has_ngram,
+            );
+            assert!(
+                shared_bytes < naive_per_plan_sum,
+                "rank {r_idx} shared row-class output arenas ({shared_bytes} B) must beat naive per-layer sum ({naive_per_plan_sum} B)"
+            );
+        }
 
         let mut next_tok_b = argmax(&p1_prefill12_logits);
         for pos in 12..14 {
@@ -28836,6 +29898,51 @@ mod tests {
             Some(128 << 20)
         );
 
+        let output_slot_err = "allocate output slot: the driver refused an allocation of 14680064 bytes: the device has 12713984 of its 12450922496 bytes free";
+        assert_eq!(extract_refused_allocation_bytes(output_slot_err), Some(14_680_064));
+        assert_eq!(
+            streamed_reclaim_need_for_error(output_slot_err),
+            Some(128 << 20)
+        );
+
+        let drafter_err = "provision sharded drafter head state: the driver refused an allocation of 25165824 bytes: the device has 10616832 of its 12450922496 bytes free";
+        assert_eq!(extract_refused_allocation_bytes(drafter_err), Some(25_165_824));
+        assert_eq!(
+            streamed_reclaim_need_for_error(drafter_err),
+            Some(128 << 20)
+        );
+
+        let cap_err = "sharded drafter bind failed: allocation requires 335544320 bytes; 67108864 bytes available";
+        assert_eq!(extract_refused_allocation_bytes(cap_err), Some(335_544_320));
+        assert_eq!(
+            streamed_reclaim_need_for_error(cap_err),
+            Some(335_544_320 + (64 << 20))
+        );
+
+        assert_eq!(
+            streamed_reclaim_need_for_error("provision sharded drafter head state: allocation failed: out of space"),
+            Some(256 << 20)
+        );
+
+        // Escalation doubles reclaim step across consecutive retries up to 4x.
+        assert_eq!(
+            escalated_vram_reclaim_need(output_slot_err, 256 << 20, 0),
+            Some(256 << 20)
+        );
+        assert_eq!(
+            escalated_vram_reclaim_need(output_slot_err, 256 << 20, 1),
+            Some(512 << 20)
+        );
+        assert_eq!(
+            escalated_vram_reclaim_need(output_slot_err, 256 << 20, 2),
+            Some(1024 << 20)
+        );
+        assert_eq!(
+            escalated_vram_reclaim_need(output_slot_err, 256 << 20, 5),
+            Some(1024 << 20)
+        );
+        assert_eq!(escalated_vram_reclaim_need("unrelated error", 256 << 20, 0), None);
+
         assert_eq!(extract_refused_allocation_bytes("unrelated error"), None);
         assert_eq!(streamed_reclaim_need_for_error("unrelated error"), None);
     }
@@ -28862,5 +29969,26 @@ mod tests {
             .flat_map(|v| v.to_le_bytes())
             .collect();
         assert!(decode_rank_logits_into(0, 0, 4, &bad, &mut full).is_err());
+    }
+
+    #[test]
+    fn output_arena_cursor_alternates_disjoint_stream_and_sublayer_colors() {
+        // 2-slot stream cursor (standard and non-ngram HyperConnections).
+        let mut c2 = OutputArenaCursor::new(2);
+        let streams: Vec<usize> = (0..6).map(|_| c2.next_stream()).collect();
+        assert_eq!(streams, vec![0, 1, 0, 1, 0, 1]);
+        let subs: Vec<usize> = (0..6).map(|_| c2.next_sublayer()).collect();
+        assert_eq!(subs, vec![0, 1, 0, 1, 0, 1]);
+
+        // 3-slot stream cursor (HyperConnections + NGramInput so carried `pre_out`
+        // across an NGram step never aliases the next layer's stream output).
+        let mut c3 = OutputArenaCursor::new(3);
+        let streams3: Vec<usize> = (0..7).map(|_| c3.next_stream()).collect();
+        assert_eq!(streams3, vec![0, 1, 2, 0, 1, 2, 0]);
+        for win in streams3.windows(3) {
+            assert_ne!(win[0], win[1]);
+            assert_ne!(win[1], win[2]);
+            assert_ne!(win[0], win[2]);
+        }
     }
 }

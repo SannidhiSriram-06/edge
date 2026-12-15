@@ -92,12 +92,17 @@ export const ModelFailureSchema = Schema.Struct({
 })
 export type ModelFailure = typeof ModelFailureSchema.Type
 
+/** Which memory domain could not admit a model load. */
+export const MemoryShortageDomainSchema = Schema.Literal("gpu_memory", "system_memory", "storage")
+export type MemoryShortageDomain = typeof MemoryShortageDomainSchema.Type
+
 /** Why a model that fits the machine could not be given its memory. */
 export const MemoryShortageSchema = Schema.Union(
   /** Memory that cannot be moved is in the way. `availableBytes` is what a load may claim. */
   Schema.TaggedStruct("Blocked", {
     requiredBytes: NonNegativeSafeInteger,
     availableBytes: NonNegativeSafeInteger,
+    domain: Schema.optional(MemoryShortageDomainSchema),
   }),
 )
 export type MemoryShortage = typeof MemoryShortageSchema.Type
@@ -1316,7 +1321,7 @@ export type AttachedDrafter = typeof AttachedDrafterSchema.Type
 export const LocalModelPartSchema = Schema.Literal("Projector", "Drafter", "Update")
 export type LocalModelPart = typeof LocalModelPartSchema.Type
 
-export const DrafterWithheldReasonSchema = Schema.Literal("DoesNotFit", "NotFasterOnThisMachine")
+export const DrafterWithheldReasonSchema = Schema.Literal("DoesNotFit")
 export type DrafterWithheldReason = typeof DrafterWithheldReasonSchema.Type
 
 /**
@@ -1874,11 +1879,25 @@ export const LocalInferenceAcceleratorSchema = Schema.Struct({
     memoryDomainIds: Schema.Array(LocalInferenceMemoryDomainIdSchema),
   })),
 })
+export const LocalInferenceStoreMemoryLimitSchema = Schema.Struct({
+  maxBytes: Schema.optional(NonNegativeSafeInteger),
+  reserveBytes: Schema.optional(NonNegativeSafeInteger),
+})
+export type LocalInferenceStoreMemoryLimit = typeof LocalInferenceStoreMemoryLimitSchema.Type
+
 export const LocalInferenceMemoryDomainSchema = Schema.Struct({
   memoryDomainId: LocalInferenceMemoryDomainIdSchema,
   kind: Schema.Literal("System", "PhysicalDevice", "UnifiedMemory"),
   totalBytes: NonNegativeSafeInteger,
   availableBytes: Schema.optionalWith(NonNegativeSafeInteger, { as: "Option", exact: true }),
+  /** Effective allocation ceiling for Magnitude in this domain (after OS/driver and user limits). */
+  allocationCapacityBytes: Schema.optional(NonNegativeSafeInteger),
+  /** True when the OS, cgroup, or container bounds this store below its physical capacity. */
+  osLimited: Schema.optional(Schema.Boolean),
+  /** User-configured limit active on this domain, when set. */
+  configuredLimit: Schema.optional(LocalInferenceStoreMemoryLimitSchema),
+  /** Physical GPU identity owning this store, for discrete `PhysicalDevice` domains. */
+  physicalDeviceId: Schema.optional(LocalInferenceAcceleratorIdSchema),
 })
 /** The volume holding the model store: the bytes downloads may still write there, above its reserve. */
 export const LocalInferenceModelStorageSchema = Schema.Struct({
@@ -1917,6 +1936,8 @@ export const LocalInferenceHardwareSchema = Schema.Struct({
   /** The cores the engine's CPU pool runs on: the performance cores the service may run on, under its CPU quota. */
   cpuPoolCores: PositiveSafeInteger,
   totalSystemMemoryBytes: NonNegativeSafeInteger,
+  /** Stable GPU-addressable memory aperture of the active integrated GPU, when available. */
+  unifiedGpuCapacityBytes: Schema.optional(NonNegativeSafeInteger),
   accelerators: Schema.Array(LocalInferenceAcceleratorSchema),
   /** The primary active device: the one a resident model runs on, and otherwise the service's serving device. */
   activeDeviceId: LocalInferenceDeviceIdSchema,

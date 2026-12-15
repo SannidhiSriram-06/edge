@@ -7,14 +7,15 @@ use crate::fixtures::{
     lunar_lake_windows, m4_pro, m4_pro_without_unified_memory, placement, radeon_780m_windows,
     rtx3090, rtx3090_cuda,
     rtx3090_granting, rtx3090_host, rtx3090_most_granted, rtx3090_uuid, rtx3090_volume,
-    rtx3090_vulkan, ryzen_igpu_and_rtx4070, show, strix_halo_linux, strix_halo_windows, topology,
-    uuid, volume, vulkan, windows_host, A10_8Q_CUDA_USABLE, A10_8Q_VULKAN_HEAP,
-    ARROW_LAKE_LINUX_HEAP, ARROW_LAKE_LINUX_UUID, GB, GB10_CUDA_TOTAL, GB10_UUID, GB10_VULKAN_HEAP,
-    LUNAR_LAKE_HEAP, LUNAR_LAKE_MAX_ALLOCATION, LUNAR_LAKE_UUID, LUNAR_LAKE_WINDOWS_DEDICATED,
-    LUNAR_LAKE_WINDOWS_HEAP, LUNAR_LAKE_WINDOWS_LUID, M4_PRO_REGISTRY, M4_PRO_WORKING_SET,
-    RADEON_780M_WINDOWS_HEAPS, RADEON_780M_WINDOWS_UUID,
-    RTX3090_CUDA_TOTAL, RTX3090_CUDA_USABLE, RTX3090_HOST, RTX3090_VULKAN_DRIVER,
-    RTX3090_VULKAN_HEAP, RTX4070_HEAP, RTX4070_UUID, RYZEN_IGPU_HEAPS, RYZEN_IGPU_UUID,
+    rtx3090_vulkan, ryzen_7530u_windows, ryzen_igpu_and_rtx4070, show, strix_halo_linux,
+    strix_halo_windows, topology, uuid, volume, vulkan, windows_host, A10_8Q_CUDA_USABLE,
+    A10_8Q_VULKAN_HEAP, ARROW_LAKE_LINUX_HEAP, ARROW_LAKE_LINUX_UUID, GB, GB10_CUDA_TOTAL,
+    GB10_HOST, GB10_UUID, GB10_VULKAN_HEAP, LUNAR_LAKE_HEAP, LUNAR_LAKE_MAX_ALLOCATION,
+    LUNAR_LAKE_UUID, LUNAR_LAKE_WINDOWS_DEDICATED, LUNAR_LAKE_WINDOWS_HEAP,
+    LUNAR_LAKE_WINDOWS_LUID, M4_PRO_REGISTRY, M4_PRO_WORKING_SET, RADEON_780M_WINDOWS_HEAPS,
+    RADEON_780M_WINDOWS_UUID, RTX3090_CUDA_TOTAL, RTX3090_CUDA_USABLE, RTX3090_HOST,
+    RTX3090_VULKAN_DRIVER, RTX3090_VULKAN_HEAP, RTX4070_HEAP, RTX4070_UUID,
+    RYZEN_7530U_WINDOWS_HEAPS, RYZEN_7530U_WINDOWS_UUID, RYZEN_IGPU_HEAPS, RYZEN_IGPU_UUID,
     STRIX_HALO_LINUX_HEAPS, STRIX_HALO_LINUX_UUID, STRIX_HALO_WINDOWS_DEDICATED,
     STRIX_HALO_WINDOWS_HEAPS, STRIX_HALO_WINDOWS_LUID, STRIX_HALO_WINDOWS_OS,
     STRIX_HALO_WINDOWS_UUID,
@@ -168,7 +169,14 @@ fn rtx3090_cuda_and_vulkan_share_its_memory_under_their_own_grants() {
     );
     assert_eq!(
         placement(&topology, vulkan, Contract::Shared),
-        [(StoreKind::HostRam, None)]
+        [(
+            StoreKind::HostRam,
+            grant(
+                101_123_254_272,
+                ReportedBy::VulkanHeap,
+                GrantKind::DiscreteHostAperture,
+            )
+        )]
     );
     assert_eq!(topology.transfer_paths().len(), 4);
 }
@@ -356,6 +364,7 @@ fn windows_igpu_with_128mb_device_local_and_large_shared_heap_grants_both() {
     reports.adapters.push(crate::reports::AdapterReport {
         luid: LUNAR_LAKE_WINDOWS_LUID,
         dedicated: DEDICATED,
+        shared: SHARED_HEAP,
     });
     reports.vulkan.push(vulkan(
         uuid(LUNAR_LAKE_UUID),
@@ -880,6 +889,7 @@ fn windows_wddm_discrete_cuda_keeps_physical_grant_and_attaches_live_dxgi_source
     reports.adapters.push(crate::reports::AdapterReport {
         luid,
         dedicated: 16 * GB,
+        shared: 32 * GB,
     });
 
     let topology = topology(&reports);
@@ -925,6 +935,7 @@ fn every_view_of_a_device_whose_memory_is_the_hosts_places_its_dedicated_memory_
     reports.adapters.push(crate::reports::AdapterReport {
         luid,
         dedicated,
+        shared: GB10_HOST / 2,
     });
     reports.cuda[0].luid = Some(luid);
     let topology = topology(&reports);
@@ -1565,11 +1576,17 @@ fn discrete_gpu_without_cached_prefers_host_over_own_for_shared_and_words() {
 
     assert_eq!(
         placement(&topo, vk, Contract::Shared),
-        [(StoreKind::HostRam, None)]
+        [(
+            StoreKind::HostRam,
+            grant(host_heap, ReportedBy::VulkanHeap, GrantKind::DiscreteHostAperture)
+        )]
     );
     assert_eq!(
         placement(&topo, vk, Contract::Words),
-        [(StoreKind::HostRam, None)]
+        [(
+            StoreKind::HostRam,
+            grant(host_heap, ReportedBy::VulkanHeap, GrantKind::DiscreteHostAperture)
+        )]
     );
     assert!(!topo.shared_ranges_lie_in_device_memory(vk));
 }
@@ -1711,4 +1728,226 @@ fn radeon_780m_windows_3heap_excludes_bar_window_and_reports_unmapped_device_loc
         &PhysicalIdentity::Uuid(uuid(STRIX_HALO_WINDOWS_UUID)),
     );
     assert!(strix.upload_covers_device_memory(strix_vk));
+}
+
+/// Issue #539: Windows 11 Ryzen 5 7530U integrated Radeon with a 256 MiB BIOS
+/// UMA carve-out (`heap[0] == WINDOW_BYTES`, unmapped `DL`), 7.45 GiB shared
+/// heap (`heap[1]`), and 256 MiB BAR window (`heap[2]`, `DL|HV|HC`):
+/// `heap[2]` MUST still be excluded as a secondary BAR window even though
+/// `heap[0]` is `<= WINDOW_BYTES`, so the 256 MiB carve-out is never
+/// double-counted in `VulkanHeaps` or granted capacity.
+#[test]
+fn ryzen_7530u_windows_256mb_carveout_excludes_secondary_bar_window() {
+    let topo = topology(&ryzen_7530u_windows());
+    assert_consistent(&topo);
+
+    let gpu = PhysicalIdentity::Uuid(uuid(RYZEN_7530U_WINDOWS_UUID));
+    let vk = executor(&topo, BackendName::Vulkan, &gpu);
+    assert_eq!(*vk.availability(), Availability::Available);
+
+    assert_eq!(natives(&topo, vk, Contract::DeviceOnly), [0, 1]);
+    assert_eq!(natives(&topo, vk, Contract::Upload), [1]);
+    assert_eq!(natives(&topo, vk, Contract::Shared), [2]);
+    assert_eq!(natives(&topo, vk, Contract::Words), [2]);
+
+    let expected_capacity = RYZEN_7530U_WINDOWS_HEAPS[0] + RYZEN_7530U_WINDOWS_HEAPS[1];
+    let granted_total: u64 = vk
+        .paths(Contract::DeviceOnly)
+        .iter()
+        .map(|&id| topo.access_path(id).unwrap().grant().unwrap().bytes.value)
+        .sum();
+    assert_eq!(granted_total, expected_capacity);
+    let shared_path = topo.access_path(vk.paths(Contract::DeviceOnly)[1]).unwrap();
+    match shared_path.grant_source() {
+        Some((bytes, GrantSource::VulkanHeaps { heaps, before, .. })) => {
+            assert_eq!(*before, RYZEN_7530U_WINDOWS_HEAPS[0]);
+            assert_eq!(bytes + before, expected_capacity);
+            assert_eq!(heaps, &[0, 1]);
+        }
+        other => panic!("expected VulkanHeaps, got {other:?}"),
+    }
+}
+
+/// Issue #492: Linux `amdgpu` DRM sysfs (`mem_info_vram_total` + `mem_info_gtt_total`)
+/// - models BIOS-carved VRAM as an OS-unmanaged `DeviceMemory` store (`LinuxDrmVramTotal`)
+///   so a 64 GiB BIOS carve-out + 32 GiB GTT on a 128 GiB Strix Halo isn't clamped away
+///   by `/proc/meminfo` `MemTotal` (64 GiB), AND
+/// - bounds the host-backed aperture by `vram_total + gtt_total` so a 32 GiB APU with
+///   512 MiB carve-out and default 50% `ttm.pages_limit` (15.75 GiB GTT) isn't over-granted
+///   to 100% of RAM when RADV reports larger combined heaps.
+#[test]
+fn linux_amdgpu_drm_models_bios_carveout_and_bounds_gtt_aperture() {
+    use crate::reports::DrmMemory;
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+
+    // 1. 32 GiB Linux Ryzen APU: 512 MiB BIOS carve-out, 31.5 GiB MemTotal,
+    //    default 50% TTM GTT = 15.75 GiB, while RADV reports 32 GiB across heaps.
+    let mut reports_32g = linux_host(31 * GIB + 512 * MIB);
+    let mut vk_32g = crate::fixtures::strix_halo_linux_vulkan();
+    vk_32g.memory.heaps = vec![
+        crate::reports::VulkanHeap { bytes: 16 * GIB, device_local: false },
+        crate::reports::VulkanHeap { bytes: 16 * GIB, device_local: true },
+    ];
+    vk_32g.memory.drm = Some(DrmMemory {
+        vram_total: 512 * MIB,
+        gtt_total: 15 * GIB + 768 * MIB,
+    });
+    let uuid_32g = vk_32g.uuid;
+    reports_32g.vulkan.push(vk_32g);
+    let topo_32g = topology(&reports_32g);
+    assert_consistent(&topo_32g);
+    let own_32g = device_memory(&topo_32g, uuid_32g);
+    assert_eq!(
+        topo_32g.store(store_of(&topo_32g, &own_32g)).unwrap().capacity(),
+        Reported::new(512 * MIB, ReportedBy::LinuxDrmVramTotal),
+    );
+    let exec_32g = topo_32g.resolve(ExecutorSelector::Vulkan { uuid: uuid_32g }).unwrap();
+    assert_eq!(
+        placement(&topo_32g, exec_32g, Contract::DeviceOnly),
+        [
+            (own_32g, grant(512 * MIB, ReportedBy::LinuxDrmVramTotal, GrantKind::HostBudget)),
+            (
+                StoreKind::HostRam,
+                grant(15 * GIB + 768 * MIB, ReportedBy::VulkanHeapsBeyondDedicated, GrantKind::HostBudget),
+            ),
+        ],
+        "RADV heap sum must be bounded by DRM vram_total + gtt_total (16.25 GiB), not 32 GiB"
+    );
+
+    // 2. 128 GiB Linux Strix Halo with 64 GiB BIOS carve-out, 64 GiB MemTotal,
+    //    and 32 GiB GTT: total aperture is 96 GiB (64 GiB DeviceMemory + 32 GiB HostRam),
+    //    NOT clamped to 64 GiB MemTotal.
+    let mut reports_halo = linux_host(64 * GIB);
+    let mut vk_halo = crate::fixtures::strix_halo_linux_vulkan();
+    vk_halo.memory.drm = Some(DrmMemory {
+        vram_total: 64 * GIB,
+        gtt_total: 32 * GIB,
+    });
+    let uuid_halo = vk_halo.uuid;
+    reports_halo.vulkan.push(vk_halo);
+    let topo_halo = topology(&reports_halo);
+    assert_consistent(&topo_halo);
+    let own_halo = device_memory(&topo_halo, uuid_halo);
+    assert_eq!(
+        topo_halo.store(store_of(&topo_halo, &own_halo)).unwrap().capacity(),
+        Reported::new(64 * GIB, ReportedBy::LinuxDrmVramTotal),
+    );
+    let exec_halo = topo_halo.resolve(ExecutorSelector::Vulkan { uuid: uuid_halo }).unwrap();
+    assert_eq!(
+        placement(&topo_halo, exec_halo, Contract::DeviceOnly),
+        [
+            (own_halo, grant(64 * GIB, ReportedBy::LinuxDrmVramTotal, GrantKind::HostBudget)),
+            (
+                StoreKind::HostRam,
+                grant(32 * GIB, ReportedBy::VulkanHeapsBeyondDedicated, GrantKind::HostBudget),
+            ),
+        ],
+        "64 GiB BIOS carve-out must be preserved alongside 32 GiB GTT on HostRam"
+    );
+}
+
+#[test]
+fn windows_wddm_discrete_cuda_and_vulkan_grant_discrete_host_aperture_while_linux_cuda_and_unified_stay_unchanged() {
+    const GIB: u64 = 1 << 30;
+    let uuid = rtx3090_uuid();
+    let luid = [0x40, 0x60, 0x08, 0, 0, 0, 0, 0];
+
+    let mut reports = windows_host(16 * GIB, STRIX_HALO_WINDOWS_OS);
+    let mut cuda_report = rtx3090_cuda(uuid);
+    cuda_report.luid = Some(luid);
+    cuda_report.total = 8 * GIB;
+    cuda_report.max_allocation = 8 * GIB;
+    cuda_report.memory = crate::reports::CudaMemory::Own {
+        usable: Ok(7 * GIB + (512 << 20)),
+    };
+    reports.cuda.push(cuda_report);
+    reports.vulkan.push(vulkan(
+        uuid,
+        "NVIDIA GeForce RTX 4060 Laptop GPU",
+        RTX3090_VULKAN_DRIVER,
+        false,
+        &[(8 * GIB, true), (8 * GIB, false)],
+        crate::fixtures::RTX4070_LAYOUT,
+        crate::fixtures::NVIDIA_VULKAN_MAX_ALLOCATION,
+        Some(luid),
+    ));
+    reports.adapters.push(crate::reports::AdapterReport {
+        luid,
+        dedicated: 8 * GIB,
+        shared: 8 * GIB,
+    });
+
+    let topo = topology(&reports);
+    assert_consistent(&topo);
+
+    let gpu = PhysicalIdentity::Uuid(uuid);
+    let cuda = executor(&topo, BackendName::Cuda, &gpu);
+    let vk = executor(&topo, BackendName::Vulkan, &gpu);
+    assert!(cuda.is_wddm());
+    assert!(vk.is_wddm());
+
+    // Windows WDDM discrete CUDA: HostRam path carries SharedSystemMemory + DxgiNonLocalBudget.
+    for contract in [Contract::Upload, Contract::Shared, Contract::Words] {
+        assert_eq!(
+            placement(&topo, cuda, contract),
+            [(
+                StoreKind::HostRam,
+                grant(
+                    8 * GIB,
+                    ReportedBy::DxgiSharedSystemMemory,
+                    GrantKind::DiscreteHostAperture,
+                )
+            )],
+            "WDDM CUDA {contract:?}"
+        );
+    }
+    let cuda_shared_path = topo.access_path(cuda.paths(Contract::Shared)[0]).unwrap();
+    assert_eq!(
+        cuda_shared_path.grant_source(),
+        Some((8 * GIB, &GrantSource::DxgiNonLocalBudget { luid }))
+    );
+
+    // Windows WDDM discrete Vulkan: Shared/Words carry VulkanHeap + DiscreteHostAperture + live VulkanHeaps source.
+    for contract in [Contract::Shared, Contract::Words] {
+        assert_eq!(
+            placement(&topo, vk, contract),
+            [(
+                StoreKind::HostRam,
+                grant(8 * GIB, ReportedBy::VulkanHeap, GrantKind::DiscreteHostAperture)
+            )],
+            "WDDM Vulkan {contract:?}"
+        );
+    }
+    let vk_shared_path = topo.access_path(vk.paths(Contract::Shared)[0]).unwrap();
+    assert_eq!(
+        vk_shared_path.grant_source(),
+        Some((
+            8 * GIB,
+            &GrantSource::VulkanHeaps {
+                uuid,
+                heaps: vec![1],
+                before: 0,
+            }
+        ))
+    );
+
+    // Negative controls: Linux discrete CUDA remains ungranted on HostRam; unified APUs & Metal never emit DiscreteHostAperture.
+    let linux_rtx = crate::fixtures::recorded::rtx3090();
+    let linux_cuda = executor(&linux_rtx, BackendName::Cuda, &PhysicalIdentity::Uuid(rtx3090_uuid()));
+    assert_eq!(placement(&linux_rtx, linux_cuda, Contract::Shared), [(StoreKind::HostRam, None)]);
+
+    for unified_topo in [
+        crate::fixtures::recorded::m4_pro(),
+        crate::fixtures::recorded::gb10(),
+        crate::fixtures::recorded::strix_halo_windows(),
+        crate::fixtures::recorded::lunar_lake_windows(),
+    ] {
+        for path in unified_topo.access_paths() {
+            assert!(
+                path.grant().is_none_or(|g| g.kind != GrantKind::DiscreteHostAperture),
+                "unified topology must never carry DiscreteHostAperture"
+            );
+        }
+    }
 }

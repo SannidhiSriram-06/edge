@@ -5,7 +5,7 @@ import { ApplicationUpdateControlFailed } from "@magnitudedev/sdk/desktop-host"
 import { makeRendererRecovery } from "./renderer-recovery"
 import { makeHostActions } from "./host-actions"
 import { UpdateSetupRefused, updateSetupReason } from "./update-setup"
-import { runsFromDiskImage, startupFailureDetail } from "./startup-failure"
+import { RunningFromDiskImage, runsFromDiskImage, startupFailureDetail } from "./startup-failure"
 import { nativeQuitFailureDecision, resolveQuitFailure } from "./quit-failure"
 import { buildApplicationMenu } from "./application-menu"
 import { buildTrayMenu, MODEL_STATUS_ITEM } from "./tray-menu"
@@ -39,8 +39,9 @@ import {
   LinuxTrayHost, linuxTrayHostLayer,
   unixPrivateFilePermissions, windowsPrivateFilePermissions, recoverWindowsUpdateDirectory,
   nativeWindowsInstallerVerifier,
-  adoptLinuxInstallationLease, acquireMacApplicationInstallationLease, nativeMacUpdateAdmission,
+  adoptLinuxInstallationLease, acquireMacApplicationInstallationLease, macReadOnlyLogMessage, macReadOnlyUpdateMessage, nativeMacUpdateAdmission, type MacInstallationLeaseStatus,
   acquireApplicationMaintenance, acquireUpdateInstallationLease, MacApplicationInstallation, PreparedUpdateStore, makePreparedUpdateStore, NativeMacApplicationInstallation,
+  recordResidentModelsBestEffort, resumeResidentModels,
 } from "@magnitudedev/daemon-management/desktop-native"
 import { ProcessGroupController } from "@magnitudedev/utils/process-groups"
 import { ProcessGroupControllerLive } from "@magnitudedev/utils/process-groups/native"
@@ -104,18 +105,22 @@ const program = Effect.scoped(Effect.gen(function* () {
   if (yield* isUpdateInstallationActive(stateDir)) return "Quit" as const
   const harnessEnvironment = yield* resolveHarnessEnvironment().pipe(Effect.provide(guardedCommandLayer(join(dirname(addonPath), "magnitude-command"))), Effect.forkScoped)
   if (app.isPackaged && !isolatedProfile) yield* absorbStandaloneInstallation({ home: homedir(), platform: process.platform }).pipe(Effect.provide(NodeContext.layer))
-  let macInstallationReadOnly = false
+  let macInstallationLease: MacInstallationLeaseStatus = { _tag: "Writable" }
   if (process.platform === "darwin" && app.isPackaged) {
+    if (runsFromDiskImage(app.getPath("exe"))) return yield* new RunningFromDiskImage()
     const bundle = dirname(dirname(dirname(process.execPath)))
     startupUpdateDeferred = yield* Effect.gen(function* () {
       const installation = yield* MacApplicationInstallation
       return yield* installation.isInstalling(bundle)
     }).pipe(Effect.provide(NativeMacApplicationInstallation))
-    const leaseStatus = yield* acquireMacApplicationInstallationLease(bundle).pipe(
-      Effect.provide(nativeMacUpdateAdmission(addonPath)))
-    macInstallationReadOnly = leaseStatus === "ReadOnly"
-    if (macInstallationReadOnly) {
-      yield* Effect.logWarning("Running Edge from an installation owned by another user; in-place updates are disabled.")
+    macInstallationLease = yield* acquireMacApplicationInstallationLease(bundle).pipe(
+      Effect.provide(nativeMacUpdateAdmission(addonPath)),
+      Effect.catchTag("MacUpdateAdmissionFailed", () =>
+        Effect.succeed<MacInstallationLeaseStatus>({ _tag: "ReadOnly", reason: "AdmissionUnavailable" }),
+      ),
+    )
+    if (macInstallationLease._tag === "ReadOnly") {
+      yield* Effect.logWarning(macReadOnlyLogMessage(macInstallationLease.reason))
     }
   }
   const preferenceWrites = yield* Effect.makeSemaphore(1)
@@ -192,7 +197,7 @@ const program = Effect.scoped(Effect.gen(function* () {
     : Option.isNone(updateConfiguration) ? unavailableApplicationUpdate("SetupFailed", "Application update configuration is invalid.")
     : isolatedProfile && !updateConfiguration.value.acceptance ? unavailableApplicationUpdate("NotInThisBuild", "Application updates are available in the installed Edge app.")
     : !app.isPackaged ? unavailableApplicationUpdate("NotInThisBuild", "Application update recovery is unavailable in this build.")
-    : macInstallationReadOnly ? unavailableApplicationUpdate("NotInThisBuild", "Application updates must be installed by the user who owns this Edge installation.")
+    : macInstallationLease._tag === "ReadOnly" ? unavailableApplicationUpdate("NotInThisBuild", macReadOnlyUpdateMessage(macInstallationLease.reason))
     : yield* Effect.gen(function* () {
       const privateFiles = (process.platform === "win32" ? windowsPrivateFilePermissions(addonPath) : unixPrivateFilePermissions).pipe(Layer.provideMerge(NodeContext.layer))
       if (process.platform === "win32") {
@@ -447,8 +452,16 @@ const program = Effect.scoped(Effect.gen(function* () {
       else yield* Effect.logError(`Magnitude service entered ${summary}`)
     }
   })), Effect.forkScoped)
+  const scope = yield* Effect.scope
   yield* service.changes.pipe(Stream.filter(current => current._tag === "Ready" || current._tag === "Failed"), Stream.take(1),
-    Stream.runForEach(current => (current._tag === "Failed" ? startupFailure : Effect.void).pipe(Effect.zipRight(Deferred.succeed(serviceSettled, undefined)))),
+    Stream.runForEach(current => (current._tag === "Failed" ? startupFailure : Effect.void).pipe(
+      Effect.zipRight(current._tag === "Ready"
+        ? resumeResidentModels(endpoint, stateDir, line => Effect.logInfo(line), {
+            reasons: ["Headless", "Update", "Restart"],
+          }).pipe(Effect.provide(NodeContext.layer), Effect.forkIn(scope))
+        : Effect.void),
+      Effect.zipRight(Deferred.succeed(serviceSettled, undefined)),
+    )),
     Effect.forkScoped)
   const control: ApplicationControlOptions = { snapshot, update: (action, targetVersion = Option.none()) => Effect.gen(function* () {
     let restart = false
@@ -568,13 +581,19 @@ const program = Effect.scoped(Effect.gen(function* () {
     })
     value.webContents.session.webRequest.onHeadersReceived((details, callback) => callback({ responseHeaders: {
       ...details.responseHeaders,
-      "Content-Security-Policy": [`default-src 'self'; script-src 'self'${app.isPackaged ? "" : " 'unsafe-inline'"}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*`],
+      "Content-Security-Policy": [`default-src 'self'; script-src 'self'${app.isPackaged ? "" : " 'unsafe-inline'"}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*`],
     } }))
     value.webContents.on("will-navigate", event => event.preventDefault())
     // Links open in the browser: web pages (a model source, a page a chat links to, a server on localhost) and
     // email addresses. Any other scheme could start another program, so it is not opened.
     value.webContents.setWindowOpenHandler(({ url }) => {
       if (/^(https?:\/\/|mailto:)/i.test(url)) run(Effect.tryPromise(() => shell.openExternal(url)).pipe(
+        // Only the origin (the scheme for mailto, which has none): the rest of a link can carry tokens or an email address.
+        Effect.tapError(error => {
+          const link = URL.parse(url)
+          return Effect.logWarning("Could not open link", String(error.cause)).pipe(
+            Effect.annotateLogs({ origin: link?.origin === "null" ? link.protocol : link?.origin }))
+        }),
         Effect.catchAll(() => showNotice({ title: "Could not open the link", description: "Open your browser and try the link again." })),
       ))
       return { action: "deny" }
@@ -636,6 +655,10 @@ const program = Effect.scoped(Effect.gen(function* () {
     const intent = yield* Queue.take(quit)
     reopenAfterUpdate = BrowserWindow.getAllWindows().some(window => window.isVisible())
     yield* updates.close
+    if (!systemShutdownRequested && (yield* service.state)._tag === "Ready") {
+      const reason = intent === "Quit" ? "Desktop" : intent === "RestartUpdate" ? "Update" : "Restart"
+      yield* recordResidentModelsBestEffort(endpoint, stateDir, reason).pipe(Effect.provide(NodeContext.layer))
+    }
     const stopped = yield* service.shutdown.pipe(Effect.either)
     if (stopped._tag === "Right") {
       if (systemShutdownRequested || intent === "Quit") return "Quit" as const

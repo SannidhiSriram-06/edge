@@ -33,6 +33,7 @@ use super::{Shared, Step};
 use magnitude_cost_model::{ExpertLines, SiteLines};
 use crate::experts::directory::{MissCurve, Point};
 use crate::experts::interest::{Launched, Ledger, Told};
+use crate::experts::staging::Staged;
 use crate::experts::yielding::Yielding;
 use magnitude_kernels::constants;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -251,6 +252,11 @@ pub(super) struct Residency {
     pub(super) link: LinkMover,
     /// A resize asked, waiting until nothing moves a record.
     pub(super) asked: Option<Asked>,
+    /// True between `Ask::BeginRehome` and `Ask::CommitRehome`: pauses all
+    /// background promotions, covers, and landings while the owner thread
+    /// performs physical slab permutations / H2D copies / disk imports outside
+    /// `NoBlockingAllocationGuard`.
+    pub(super) rehoming: bool,
     /// When residency opened, and whether the host tier keeps every expert
     /// (`Directory::tier_complete`), as last published.
     pub(super) opened: Instant,
@@ -752,6 +758,20 @@ impl Residency {
                 ) {
                     tracing::info!("expert engagement (request {}): {line}", request.0);
                     tracing::info!("expert landings (request {}): {}", request.0, self.shared.landings.line());
+                    let ov = self.core.overflow.take_request_summary();
+                    if ov.capacity_entries > 0 || ov.hits > 0 || ov.captures > 0 || ov.warmed > 0 {
+                        tracing::info!(
+                            "expert host_overflow (request {}): hits={} captures={} warmed={} bytes_saved={} held={}/{} bytes_held={}",
+                            request.0,
+                            ov.hits,
+                            ov.captures,
+                            ov.warmed,
+                            ov.bytes_saved,
+                            ov.held_entries,
+                            ov.capacity_entries,
+                            ov.bytes_held,
+                        );
+                    }
                     let (issued, adopted, evicted, unused, evicted_reread, evicted_reread_bytes) =
                         self.scratch.take_proactive_summary();
                     tracing::info!(
@@ -806,6 +826,9 @@ impl Residency {
         // `learn_told` or `telemetry.judged` backlog.
         if let Some(asked) = self.asked.take().or_else(|| self.shared.resizing.asked().map(Asked::taken)) {
             return self.serve_resize(asked, turn, copier);
+        }
+        if self.rehoming {
+            return false;
         }
         // Drain `Told` events (`DraftWindow`, `Began`, `Completed`) before
         // `promote` (`LinkMover::advance`) so Path 0 immediately sees fresh
@@ -875,7 +898,11 @@ impl Residency {
             }
             let scratch = &self.scratch;
             let stack_visits = self.core.stack_visits.clone();
-            self.prefetch.cover(&mut self.core, &self.shared, |staged| {
+            let idle = self.shared.steps.idle();
+            if !idle {
+                self.prefetch.cancel_overflow_warms();
+            }
+            self.prefetch.cover(&mut self.core, &self.shared, idle, |staged| {
                 stack_visits[staged.0].iter().any(|&visit| scratch.carries((visit, staged.1)))
             });
             for staged in self.scratch.awaited(&self.core) {
@@ -945,6 +972,9 @@ impl Residency {
     /// so `HINT_LEADS=2` hints dispatch PCIe DMA within microseconds instead
     /// of waiting for `Residency::keep`'s background `TURN`.
     pub(super) fn rings(&mut self, shared: &Arc<Shared>, served: &[Step], mut freed: bool, copier: Option<&Copier>) -> bool {
+        if self.rehoming {
+            return false;
+        }
         if self.core.directory.all_groups_whole() {
             return self.learn_told();
         }
@@ -1044,6 +1074,35 @@ impl Residency {
     /// read again under the steps' lock), so none is graced for a group's
     /// own step. Under the steps' lock: a check, a map store and a state
     /// change a victim.
+    /// Capture `Host::Kept` victim records into pageable `HostOverflow` before
+    /// `refill_with` unmaps and frees them (~35 µs memcpy, outside `steps` lock).
+    fn capture_to_overflow(&self, victims: &[Vec<(u32, Staged)>]) {
+        if !self.core.overflow.active() {
+            return;
+        }
+        for (group, records) in victims.iter().enumerate() {
+            let Some(tier_tensors) = self.core.groups[group].tier.as_ref() else {
+                continue;
+            };
+            for &(record, staged) in records {
+                if !self.core.directory.in_bank(staged.0, staged.1)
+                    && self.core.overflow.wants_capture(group, staged)
+                {
+                    // SAFETY: `victims` are unheld `Host::Kept` records chosen in
+                    // this residency turn before `refill_with` unmaps them, so
+                    // their resident bytes are complete and immutable. Skip any
+                    // slab whose compaction copy (`AdoptFence`) is still in flight
+                    // so we never block inside `NoBlockingAllocationGuard`.
+                    if let Some(payload) = unsafe {
+                        crate::experts::overflow::HostOverflow::try_copy_from_tier(tier_tensors, record)
+                    } {
+                        self.core.overflow.insert(group, staged, Arc::new(payload), false);
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn refill_tier(&mut self) -> bool {
         let steps = &self.shared.steps;
         let directory = &mut self.core.directory;
@@ -1054,6 +1113,8 @@ impl Residency {
         if victims.iter().all(Vec::is_empty) {
             return false;
         }
+        self.capture_to_overflow(&victims);
+        let directory = &mut self.core.directory;
         let evicted_records: Vec<(usize, usize)> = victims
             .iter()
             .enumerate()
@@ -1098,6 +1159,8 @@ impl Residency {
         if victims.iter().all(Vec::is_empty) {
             return freed;
         }
+        self.capture_to_overflow(&victims);
+        let directory = &mut self.core.directory;
         let evicted_records: Vec<(usize, usize)> = victims
             .iter()
             .enumerate()
@@ -1345,6 +1408,7 @@ impl Residency {
                 shared.sites_served.store(words.served, std::sync::atomic::Ordering::Release);
                 for (index, (policy, layer)) in policies.iter().zip(&words.layers).enumerate() {
                     shared.telemetry.whole(index, layer.whole);
+                    shared.telemetry.set_resolved(index, layer.resolved);
                     policy.store(constants::POLICY_WHOLE as usize, i32::from(layer.whole));
                     policy.store(constants::POLICY_RESOLVED as usize, i32::from(layer.resolved));
                     policy.store(constants::POLICY_HOME as usize, layer.home);

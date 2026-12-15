@@ -16,7 +16,9 @@ use magnitude_chat::reasoning::{EffortDomain, EffortMapping, ReasoningProfile};
 use magnitude_chat::request::{
     Entry, OutputFormat, PromptCache, SamplingControls, ToolCall, UserPart,
 };
-use magnitude_chat::{ChatError, ChatInput, EndOfGeneration, GenerationRequest, ReasoningIntent, ToolChoice};
+use magnitude_chat::{
+    ChatError, ChatInput, EndOfGeneration, GenerationRequest, ReasoningIntent, TokenId, ToolChoice,
+};
 use magnitude_engine::chat::{AppliedTemplate, ModelProperties};
 use magnitude_engine::error::RequestError;
 use serde_json::{Value, json};
@@ -28,10 +30,10 @@ use crate::chat::{
 };
 use crate::error::{ModelUnavailable, ServingError};
 use crate::source::{
-    GenerationEvent, GenerationStream, HostChat, LoadProgress, ModelInvocation, ModelLoadProgress,
-    ModelLoadStage, ServedModels,
+    BoundInvocation, GenerationEvent, GenerationStream, HostChat, LoadProgress, ModelInvocation,
+    ModelLoadProgress, ModelLoadStage, ModelLookup, ServedModels,
 };
-use crate::{Serving, anthropic, responses, router};
+use crate::{MAX_CONCURRENT_INFERENCE_REQUESTS, Serving, anthropic, responses, router};
 
 // ---------------------------------------------------------------------------
 // Scripted model source
@@ -221,15 +223,16 @@ impl Drop for DropFlag {
 impl ServedModels for Scripted {
     fn invoke(
         &self,
-        model: &str,
+        model: Option<&str>,
         progress: Option<LoadProgress>,
-    ) -> BoxFuture<'_, Result<Box<dyn ModelInvocation>, ServingError>> {
-        let model = model.to_owned();
+    ) -> BoxFuture<'_, Result<BoundInvocation, ServingError>> {
+        let model = model.map(str::to_owned);
         Box::pin(async move {
             self.observed.invocations.fetch_add(1, Ordering::Relaxed);
-            if model != self.model {
+            if model.as_deref() != Some(self.model) {
+                let name = model.as_deref().unwrap_or("<omitted>");
                 return Err(ServingError::Model(ModelUnavailable::NotFound(format!(
-                    "model `{model}` is not served"
+                    "model `{name}` is not served"
                 ))));
             }
             if let Some(progress) = progress {
@@ -246,22 +249,34 @@ impl ServedModels for Scripted {
             if let Some(error) = &self.binding_failure {
                 return Err(error.clone());
             }
-            Ok(Box::new(ScriptedInvocation {
-                script: self.script.clone(),
-                model,
-                observed: self.observed.clone(),
-            }) as Box<dyn ModelInvocation>)
+            let resolved = self.model.to_owned();
+            Ok(BoundInvocation {
+                model: resolved.clone(),
+                invocation: Box::new(ScriptedInvocation {
+                    script: self.script.clone(),
+                    model: resolved,
+                    observed: self.observed.clone(),
+                }) as Box<dyn ModelInvocation>,
+            })
         })
     }
 
-    fn host(&self, model: &str) -> BoxFuture<'_, Result<Arc<dyn HostChat>, ServingError>> {
-        let result = if model == self.model {
+    fn host(
+        &self,
+        lookup: ModelLookup<'_>,
+    ) -> BoxFuture<'_, Result<Arc<dyn HostChat>, ServingError>> {
+        let requested = match lookup {
+            ModelLookup::Inference(model) => model,
+            ModelLookup::Exact(model) => Some(model),
+        };
+        let result = if requested == Some(self.model) {
             Ok(Arc::new(ScriptedHost {
                 observed: self.observed.clone(),
             }) as Arc<dyn HostChat>)
         } else {
+            let name = requested.unwrap_or("<omitted>");
             Err(ServingError::Model(ModelUnavailable::NotFound(format!(
-                "model `{model}` is not installed"
+                "model `{name}` is not installed"
             ))))
         };
         Box::pin(std::future::ready(result))
@@ -1693,6 +1708,33 @@ fn rejects_conflicting_or_lossy_request_controls() {
     assert!(error(json!({"n": 2})).contains("n = 1"));
     assert!(error(json!({"top_p": 0})).contains("top_p"));
     assert!(error(json!({"reasoning_effort": "ultra"})).contains("reasoning_effort"));
+}
+
+#[test]
+fn logit_bias_minus_hundred_suppresses_the_token() {
+    let suppressed = |patch: Value| {
+        let mut request = minimal_request();
+        request["logit_bias"] = patch;
+        chat_request(request).unwrap().controls.suppressed_tokens
+    };
+    assert!(chat_request(minimal_request()).unwrap().controls.suppressed_tokens.is_empty());
+    assert_eq!(
+        suppressed(json!({"5": -100, "7": -100.0})),
+        BTreeSet::from([TokenId(5), TokenId(7)])
+    );
+}
+
+#[test]
+fn logit_bias_rejects_what_it_cannot_enforce() {
+    let error = |bias: Value| {
+        let mut request = minimal_request();
+        request["logit_bias"] = bias;
+        chat_request(request).unwrap_err().body.message
+    };
+    assert!(error(json!({"abc": -100})).contains("not a token id"));
+    assert!(error(json!({"-3": -100})).contains("not a token id"));
+    assert!(error(json!({"5": -50})).contains("only supports -100"));
+    assert!(error(json!({"5": 100})).contains("only supports -100"));
 }
 
 #[test]
@@ -3155,4 +3197,1008 @@ async fn responses_end_a_call_cut_off_by_the_output_limit_incomplete_in_both_mod
         Value::Array(stream.concluded.await.unwrap()),
         terminal["output"]
     );
+}
+
+/// A model source that resolves omitted or non-canonical model names to its canonical model ID
+/// for inference requests while keeping `ModelLookup::Exact` strict.
+struct ResolvingSource {
+    canonical: String,
+    script: Script,
+    observed: Arc<Observed>,
+}
+
+impl ResolvingSource {
+    fn new(canonical: &str, script: Script) -> Self {
+        Self {
+            canonical: canonical.to_owned(),
+            script,
+            observed: Arc::default(),
+        }
+    }
+}
+
+impl ServedModels for ResolvingSource {
+    fn invoke(
+        &self,
+        model: Option<&str>,
+        _progress: Option<LoadProgress>,
+    ) -> BoxFuture<'_, Result<BoundInvocation, ServingError>> {
+        let requested = model.map(str::to_owned);
+        Box::pin(async move {
+            if let Some(raw) = requested.as_deref() {
+                if raw != self.canonical
+                    && (raw.starts_with("hf:") || raw.starts_with("local:"))
+                {
+                    return Err(ServingError::Model(ModelUnavailable::NotFound(format!(
+                        "Model '{raw}' is not installed. Currently loaded: {}.",
+                        self.canonical
+                    ))));
+                }
+            }
+            Ok(BoundInvocation {
+                model: self.canonical.clone(),
+                invocation: Box::new(ScriptedInvocation {
+                    script: self.script.clone(),
+                    model: self.canonical.clone(),
+                    observed: self.observed.clone(),
+                }) as Box<dyn ModelInvocation>,
+            })
+        })
+    }
+
+    fn host(
+        &self,
+        lookup: ModelLookup<'_>,
+    ) -> BoxFuture<'_, Result<Arc<dyn HostChat>, ServingError>> {
+        let result = match lookup {
+            ModelLookup::Exact(model) if model != self.canonical => {
+                Err(ServingError::Model(ModelUnavailable::NotFound(format!(
+                    "model not found: {model}"
+                ))))
+            }
+            ModelLookup::Inference(Some(raw))
+                if raw != self.canonical
+                    && (raw.starts_with("hf:") || raw.starts_with("local:")) =>
+            {
+                Err(ServingError::Model(ModelUnavailable::NotFound(format!(
+                    "Model '{raw}' is not installed. Currently loaded: {}.",
+                    self.canonical
+                ))))
+            }
+            _ => Ok(Arc::new(ScriptedHost {
+                observed: self.observed.clone(),
+            }) as Arc<dyn HostChat>),
+        };
+        Box::pin(std::future::ready(result))
+    }
+}
+
+#[tokio::test]
+async fn omitted_and_aliased_models_echo_resolved_canonical_id_across_protocols() {
+    let canonical = "hf:unsloth/Qwen3.5-0.8B-GGUF/Qwen3.5-0.8B-Q4_K_M.gguf";
+    let app = || router(Serving::new(Arc::new(ResolvingSource::new(canonical, Script::text("ok")))));
+
+    // Chat completions: omitted model, empty model, generic alias.
+    for body in [
+        json!({ "messages": [{"role": "user", "content": "hi"}] }),
+        json!({ "model": "", "messages": [{"role": "user", "content": "hi"}] }),
+        json!({ "model": "local-model", "messages": [{"role": "user", "content": "hi"}] }),
+    ] {
+        let reply = send(app(), "/v1/chat/completions", &[], body).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        let parsed: Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(parsed["model"], canonical);
+    }
+
+    // Responses (non-streaming and SSE): omitted model and generic alias.
+    for (body, stream) in [
+        (json!({ "input": "hi" }), false),
+        (json!({ "model": "auto", "input": "hi", "stream": true }), true),
+    ] {
+        let reply = send(app(), "/v1/responses", &[], body).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        if stream {
+            let events = stream_json(&reply.body);
+            let completed = events.iter().find(|e| e["type"] == "response.completed").unwrap();
+            assert_eq!(completed["response"]["model"], canonical);
+        } else {
+            let parsed: Value = serde_json::from_str(&reply.body).unwrap();
+            assert_eq!(parsed["model"], canonical);
+        }
+    }
+
+    // Anthropic messages: omitted model and third-party Claude name echo canonical model,
+    // while Magnitude-Gateway-Model still takes precedence when set by the gateway proxy.
+    for body in [
+        json!({ "max_tokens": 8, "messages": [{"role": "user", "content": "hi"}] }),
+        json!({ "model": "claude-sonnet-4-5", "max_tokens": 8, "messages": [{"role": "user", "content": "hi"}] }),
+    ] {
+        let reply = send(app(), "/anthropic/v1/messages", ANTHROPIC, body).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        let parsed: Value = serde_json::from_str(&reply.body).unwrap();
+        assert_eq!(parsed["model"], canonical);
+    }
+    let gateway_override = format!("anthropic-local/{canonical}");
+    let reply = send(
+        app(),
+        "/anthropic/v1/messages",
+        &[
+            ("anthropic-version", "2023-06-01"),
+            ("Magnitude-Gateway-Model", &gateway_override),
+        ],
+        json!({ "model": canonical, "max_tokens": 8, "messages": [{"role": "user", "content": "hi"}] }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let parsed: Value = serde_json::from_str(&reply.body).unwrap();
+    assert_eq!(parsed["model"], gateway_override);
+
+    // Anthropic count_tokens accepts omitted and aliased models.
+    let reply = send(
+        app(),
+        "/anthropic/v1/messages/count_tokens",
+        ANTHROPIC,
+        json!({ "model": "claude-sonnet-4-5", "messages": [{"role": "user", "content": "hi"}] }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+
+    // Internal explicit endpoints remain strict (`Exact`).
+    let reply = send(
+        app(),
+        "/api/v1/chat/templates/apply",
+        &[],
+        json!({ "model": "local-model", "messages": [{"role": "user", "content": "hi"}] }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.body);
+
+    // Explicit `hf:` miss does not silently fall back.
+    let reply = send(
+        app(),
+        "/v1/chat/completions",
+        &[],
+        json!({ "model": "hf:missing/repo/file.gguf", "messages": [{"role": "user", "content": "hi"}] }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{}", reply.body);
+    assert!(reply.body.contains("Currently loaded:"), "{}", reply.body);
+}
+
+#[tokio::test]
+async fn shutdown_ends_committed_chat_stream_and_cancels_generation() {
+    let mut script = Script::text("first");
+    script.hang = true;
+    let source = Scripted::new(script);
+    let observed = source.observed.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let response = router(Serving::new(Arc::new(source)).with_shutdown(shutdown_rx))
+        .oneshot(
+            Request::post("/v1/chat/completions")
+                .header("content-type", "application/json")
+                .body(Body::from(minimal_request().to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    body.frame().await.unwrap().unwrap();
+    shutdown_tx.send_replace(true);
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while body.frame().await.is_some() {}
+    })
+    .await
+    .expect("shutdown ends the chat SSE stream");
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !observed.cancelled.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("shutdown cancels the underlying chat generation");
+}
+
+/// Admission is bounded across the protocol routes: once
+/// [`MAX_CONCURRENT_INFERENCE_REQUESTS`] streams are live, the next request
+/// is shed before its body is read with the retryable overload refusal, and
+/// dropping a live stream frees its slot again.
+#[tokio::test]
+async fn inference_admission_sheds_beyond_the_concurrency_bound() {
+    let mut script = Script::text("held");
+    script.hang = true;
+    let app = app(Scripted::new(script));
+    let request = || {
+        Request::post("/v1/chat/completions")
+            .header("content-type", "application/json")
+            .body(Body::from(minimal_request().to_string()))
+            .unwrap()
+    };
+    let mut held = Vec::new();
+    for _ in 0..MAX_CONCURRENT_INFERENCE_REQUESTS {
+        let response = app.clone().oneshot(request()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        held.push(response);
+    }
+    let shed = send(app.clone(), "/v1/chat/completions", &[], minimal_request()).await;
+    assert_eq!(shed.status, StatusCode::SERVICE_UNAVAILABLE, "{}", shed.body);
+    assert_eq!(shed.headers[axum::http::header::RETRY_AFTER], "1");
+    assert!(shed.body.contains("\"code\":\"overloaded\""), "{}", shed.body);
+    drop(held);
+    let admitted = app.oneshot(request()).await.unwrap();
+    assert_eq!(admitted.status(), StatusCode::OK);
+}
+
+/// Anthropic routes shed with Anthropic's overloaded_error envelope (HTTP 529),
+/// not the OpenAI-shaped body the shared ApiError uses for other protocols.
+#[tokio::test]
+async fn anthropic_admission_overload_uses_overloaded_error_envelope() {
+    let mut script = Script::text("held");
+    script.hang = true;
+    let app = app(Scripted::new(script));
+    let mut held = Vec::new();
+    for _ in 0..MAX_CONCURRENT_INFERENCE_REQUESTS {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(minimal_request().to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        held.push(response);
+    }
+    let messages = send(
+        app.clone(),
+        "/anthropic/v1/messages",
+        ANTHROPIC,
+        json!({
+            "model": "test-model",
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "hi"}]
+        }),
+    )
+    .await;
+    assert_eq!(messages.status.as_u16(), 529, "{}", messages.body);
+    assert_eq!(messages.headers[axum::http::header::RETRY_AFTER], "1");
+    let body: Value = serde_json::from_str(&messages.body).unwrap();
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "overloaded_error");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("overloaded")
+    );
+    assert!(body["request_id"].as_str().unwrap().starts_with("req_icn_"));
+    assert!(
+        body.get("code").is_none(),
+        "OpenAI error fields must not appear: {body}"
+    );
+
+    let count = send(
+        app,
+        "/anthropic/v1/messages/count_tokens",
+        ANTHROPIC,
+        json!({
+            "model": "test-model",
+            "messages": [{"role": "user", "content": "hi"}]
+        }),
+    )
+    .await;
+    assert_eq!(count.status.as_u16(), 529, "{}", count.body);
+    let body: Value = serde_json::from_str(&count.body).unwrap();
+    assert_eq!(body["type"], "error");
+    assert_eq!(body["error"]["type"], "overloaded_error");
+    drop(held);
+}
+
+/// Model properties is read-only metadata and must stay available when the
+/// inference admission bound is saturated.
+#[tokio::test]
+async fn model_properties_are_not_gated_by_inference_admission() {
+    let mut script = Script::text("held");
+    script.hang = true;
+    let app = app(Scripted::new(script));
+    let mut held = Vec::new();
+    for _ in 0..MAX_CONCURRENT_INFERENCE_REQUESTS {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(minimal_request().to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        held.push(response);
+    }
+    let shed = send(app.clone(), "/v1/chat/completions", &[], minimal_request()).await;
+    assert_eq!(shed.status, StatusCode::SERVICE_UNAVAILABLE, "{}", shed.body);
+
+    let props = send(app, "/api/v1/models/test-model/properties", &[], json!({})).await;
+    assert_eq!(props.status, StatusCode::OK, "{}", props.body);
+    let body: Value = serde_json::from_str(&props.body).unwrap();
+    assert_eq!(body["default_generation_settings"]["n_ctx"], 4096);
+    drop(held);
+}
+
+/// A Responses WebSocket keeps its admission permit until the socket closes,
+/// so open connections count against the bound the same way hanging streams do.
+#[tokio::test]
+async fn websocket_admission_holds_permit_until_socket_closes() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = app(Scripted::new(Script::text("ok")));
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let mut sockets = Vec::new();
+    for _ in 0..MAX_CONCURRENT_INFERENCE_REQUESTS {
+        let (ws, response) =
+            tokio_tungstenite::connect_async(format!("ws://{addr}/v1/responses"))
+                .await
+                .expect("websocket upgrade");
+        assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+        sockets.push(ws);
+    }
+
+    let shed = raw_http_post(addr, "/v1/chat/completions", &minimal_request().to_string()).await;
+    assert!(
+        shed.starts_with("HTTP/1.1 503"),
+        "open websockets must occupy admission slots: {shed}"
+    );
+    assert!(shed.contains("\"code\":\"overloaded\""), "{shed}");
+
+    let mut closing = sockets.pop().expect("one socket to close");
+    closing.send(Message::Close(None)).await.unwrap();
+    while let Some(frame) = closing.next().await {
+        if matches!(frame, Ok(Message::Close(_)) | Err(_)) {
+            break;
+        }
+    }
+    drop(closing);
+
+    let mut admitted = None;
+    for _ in 0..50 {
+        let reply = raw_http_post(addr, "/v1/chat/completions", &minimal_request().to_string()).await;
+        if reply.starts_with("HTTP/1.1 200") {
+            admitted = Some(reply);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        admitted.is_some(),
+        "closing a websocket must free its admission permit"
+    );
+    drop(sockets);
+}
+
+async fn raw_http_post(addr: std::net::SocketAddr, path: &str, body: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut reply = Vec::new();
+    stream.read_to_end(&mut reply).await.unwrap();
+    String::from_utf8(reply).unwrap()
+}
+
+#[tokio::test]
+async fn shutdown_ends_committed_responses_stream_and_cancels_generation() {
+    let mut script = Script::text("first");
+    script.hang = true;
+    let source = Scripted::new(script);
+    let observed = source.observed.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let response = router(Serving::new(Arc::new(source)).with_shutdown(shutdown_rx))
+        .oneshot(
+            Request::post("/v1/responses")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "model": "test-model",
+                        "input": "hi",
+                        "stream": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    body.frame().await.unwrap().unwrap();
+    shutdown_tx.send_replace(true);
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while body.frame().await.is_some() {}
+    })
+    .await
+    .expect("shutdown ends the responses SSE stream");
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !observed.cancelled.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("shutdown cancels the underlying responses generation");
+}
+
+#[tokio::test]
+async fn shutdown_ends_committed_anthropic_stream_and_cancels_generation() {
+    let mut script = Script::text("first");
+    script.hang = true;
+    let source = Scripted::new(script);
+    let observed = source.observed.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let response = router(Serving::new(Arc::new(source)).with_shutdown(shutdown_rx))
+        .oneshot(
+            Request::post("/anthropic/v1/messages")
+                .header("content-type", "application/json")
+                .header(ANTHROPIC[0].0, ANTHROPIC[0].1)
+                .body(Body::from(
+                    json!({
+                        "model": "test-model",
+                        "max_tokens": 16,
+                        "messages": [{"role": "user", "content": "hi"}],
+                        "stream": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    body.frame().await.unwrap().unwrap();
+    shutdown_tx.send_replace(true);
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while body.frame().await.is_some() {}
+    })
+    .await
+    .expect("shutdown ends the Anthropic SSE stream");
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !observed.cancelled.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("shutdown cancels the underlying Anthropic generation");
+}
+
+#[tokio::test]
+async fn shutdown_cancels_inflight_non_streaming_request_with_503() {
+    let mut script = Script::text("first");
+    script.hang = true;
+    let source = Scripted::new(script);
+    let observed = source.observed.clone();
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let serving_router = router(Serving::new(Arc::new(source)).with_shutdown(shutdown_rx));
+    let handle = tokio::spawn(async move {
+        serving_router
+            .oneshot(
+                Request::post("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "model": "test-model",
+                            "messages": [{"role": "user", "content": "hi"}],
+                            "stream": false
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    });
+    tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let started = !observed.requests.lock().unwrap().is_empty();
+            if started {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("request should reach generation before shutdown");
+    shutdown_tx.send_replace(true);
+    let response = tokio::time::timeout(Duration::from_secs(1), handle)
+        .await
+        .expect("shutdown ends in-flight non-streaming request")
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(response.headers().get("retry-after").is_none());
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"]["code"], "server_shutting_down");
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !observed.cancelled.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("shutdown cancels the underlying generation");
+}
+
+// ---------------------------------------------------------------------------
+// Issue #520 end-to-end HTTP test backed by a real synthetic Qwen3.5 vision HostArtifacts
+
+mod issue_520_qwen_vision_http {
+    use super::*;
+    use magnitude_engine::{
+        chat::{InputBound, apply_template, count_tokens, model_properties, prepare},
+        host::HostArtifacts,
+        options::{PackageOptions, ProjectorSelection},
+    };
+    use std::path::PathBuf;
+
+    struct TempFile(PathBuf);
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    enum GgufVal {
+        Str(String),
+        Bool(bool),
+        U64(u64),
+        F64(f64),
+        StrArr(Vec<String>),
+        U64Arr(Vec<u64>),
+        F64Arr(Vec<f64>),
+        BoolArr(Vec<bool>),
+    }
+
+    fn write_gguf(metadata: &[(&str, GgufVal)], tensors: &[(&str, Vec<u64>)]) -> Vec<u8> {
+        fn push_str(out: &mut Vec<u8>, s: &str) {
+            out.extend_from_slice(&(s.len() as u64).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        }
+        let mut out = b"GGUF".to_vec();
+        out.extend_from_slice(&3u32.to_le_bytes());
+        out.extend_from_slice(&(tensors.len() as u64).to_le_bytes());
+        out.extend_from_slice(&(metadata.len() as u64).to_le_bytes());
+        for (k, v) in metadata {
+            push_str(&mut out, k);
+            match v {
+                GgufVal::Str(s) => {
+                    out.extend_from_slice(&8u32.to_le_bytes());
+                    push_str(&mut out, s);
+                }
+                GgufVal::Bool(b) => {
+                    out.extend_from_slice(&7u32.to_le_bytes());
+                    out.push(u8::from(*b));
+                }
+                GgufVal::U64(n) => {
+                    out.extend_from_slice(&10u32.to_le_bytes());
+                    out.extend_from_slice(&n.to_le_bytes());
+                }
+                GgufVal::F64(f) => {
+                    out.extend_from_slice(&12u32.to_le_bytes());
+                    out.extend_from_slice(&f.to_le_bytes());
+                }
+                GgufVal::StrArr(items) => {
+                    out.extend_from_slice(&9u32.to_le_bytes());
+                    out.extend_from_slice(&8u32.to_le_bytes());
+                    out.extend_from_slice(&(items.len() as u64).to_le_bytes());
+                    for s in items {
+                        push_str(&mut out, s);
+                    }
+                }
+                GgufVal::U64Arr(items) => {
+                    out.extend_from_slice(&9u32.to_le_bytes());
+                    out.extend_from_slice(&10u32.to_le_bytes());
+                    out.extend_from_slice(&(items.len() as u64).to_le_bytes());
+                    for n in items {
+                        out.extend_from_slice(&n.to_le_bytes());
+                    }
+                }
+                GgufVal::F64Arr(items) => {
+                    out.extend_from_slice(&9u32.to_le_bytes());
+                    out.extend_from_slice(&12u32.to_le_bytes());
+                    out.extend_from_slice(&(items.len() as u64).to_le_bytes());
+                    for f in items {
+                        out.extend_from_slice(&f.to_le_bytes());
+                    }
+                }
+                GgufVal::BoolArr(items) => {
+                    out.extend_from_slice(&9u32.to_le_bytes());
+                    out.extend_from_slice(&7u32.to_le_bytes());
+                    out.extend_from_slice(&(items.len() as u64).to_le_bytes());
+                    for b in items {
+                        out.push(u8::from(*b));
+                    }
+                }
+            }
+        }
+        let mut offset = 0u64;
+        for (name, shape) in tensors {
+            push_str(&mut out, name);
+            out.extend_from_slice(&(shape.len() as u32).to_le_bytes());
+            for dim in shape.iter().rev() {
+                out.extend_from_slice(&dim.to_le_bytes());
+            }
+            out.extend_from_slice(&0u32.to_le_bytes()); // F32
+            out.extend_from_slice(&offset.to_le_bytes());
+            let nbytes = shape.iter().product::<u64>() * 4;
+            offset = (offset + nbytes).div_ceil(32) * 32;
+        }
+        out.resize(out.len().div_ceil(32) * 32 + offset as usize, 0);
+        out
+    }
+
+    fn synthetic_qwen35_vision_host() -> Arc<HostArtifacts> {
+        let mut alphabet: Vec<u8> = (33..=126).chain(161..=172).chain(174..=255).collect();
+        let mut codes: Vec<u32> = alphabet.iter().map(|&b| u32::from(b)).collect();
+        let mut next = 256;
+        for b in 0..=255 {
+            if !alphabet.contains(&b) {
+                alphabet.push(b);
+                codes.push(next);
+                next += 1;
+            }
+        }
+        let mut pieces = vec![String::new(); 256];
+        for (b, code) in alphabet.into_iter().zip(codes) {
+            pieces[b as usize] = char::from_u32(code).unwrap().to_string();
+        }
+        let specials = [
+            "<|im_start|>",
+            "<|im_end|>",
+            "<|vision_start|>",
+            "<|image_pad|>",
+            "<|vision_end|>",
+        ];
+        for s in specials {
+            pieces.push(s.into());
+        }
+        let vocab = pieces.len() as u64;
+        let token_types: Vec<u64> = (0..vocab).map(|i| if i >= 256 { 3 } else { 1 }).collect();
+        let template = "{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>\n{% endfor %}{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}";
+        let target_meta = vec![
+            ("general.architecture", GgufVal::Str("qwen35".into())),
+            ("qwen35.block_count", GgufVal::U64(2)),
+            ("qwen35.full_attention_interval", GgufVal::U64(2)),
+            ("qwen35.embedding_length", GgufVal::U64(8)),
+            ("qwen35.feed_forward_length", GgufVal::U64(12)),
+            ("qwen35.context_length", GgufVal::U64(512)),
+            ("qwen35.attention.head_count", GgufVal::U64(2)),
+            ("qwen35.attention.head_count_kv", GgufVal::U64(1)),
+            ("qwen35.attention.key_length", GgufVal::U64(4)),
+            ("qwen35.attention.value_length", GgufVal::U64(4)),
+            ("qwen35.rope.dimension_count", GgufVal::U64(4)),
+            ("qwen35.ssm.conv_kernel", GgufVal::U64(3)),
+            ("qwen35.ssm.group_count", GgufVal::U64(1)),
+            ("qwen35.ssm.time_step_rank", GgufVal::U64(2)),
+            ("qwen35.ssm.state_size", GgufVal::U64(4)),
+            ("qwen35.ssm.inner_size", GgufVal::U64(8)),
+            ("qwen35.rope.freq_base", GgufVal::F64(10000.0)),
+            ("qwen35.attention.layer_norm_rms_epsilon", GgufVal::F64(1e-6)),
+            ("qwen35.rope.dimension_sections", GgufVal::U64Arr(vec![1, 1, 0, 0])),
+            ("tokenizer.ggml.model", GgufVal::Str("gpt2".into())),
+            ("tokenizer.ggml.pre", GgufVal::Str("qwen35".into())),
+            ("tokenizer.ggml.tokens", GgufVal::StrArr(pieces)),
+            ("tokenizer.ggml.token_type", GgufVal::U64Arr(token_types)),
+            ("tokenizer.ggml.merges", GgufVal::StrArr(Vec::new())),
+            ("tokenizer.ggml.eos_token_id", GgufVal::U64(257)),
+            ("tokenizer.chat_template", GgufVal::Str(template.into())),
+        ];
+        let target_tensors = vec![
+            ("token_embd.weight", vec![vocab, 8]),
+            ("output_norm.weight", vec![8]),
+            ("blk.0.attn_norm.weight", vec![8]),
+            ("blk.0.post_attention_norm.weight", vec![8]),
+            ("blk.0.attn_qkv.weight", vec![16, 8]),
+            ("blk.0.attn_gate.weight", vec![8, 8]),
+            ("blk.0.ssm_alpha.weight", vec![2, 8]),
+            ("blk.0.ssm_beta.weight", vec![2, 8]),
+            ("blk.0.ssm_conv1d.weight", vec![16, 3]),
+            ("blk.0.ssm_a", vec![2]),
+            ("blk.0.ssm_dt.bias", vec![2]),
+            ("blk.0.ssm_norm.weight", vec![4]),
+            ("blk.0.ssm_out.weight", vec![8, 8]),
+            ("blk.0.ffn_gate.weight", vec![12, 8]),
+            ("blk.0.ffn_up.weight", vec![12, 8]),
+            ("blk.0.ffn_down.weight", vec![8, 12]),
+            ("blk.1.attn_norm.weight", vec![8]),
+            ("blk.1.post_attention_norm.weight", vec![8]),
+            ("blk.1.attn_q.weight", vec![16, 8]),
+            ("blk.1.attn_k.weight", vec![4, 8]),
+            ("blk.1.attn_v.weight", vec![4, 8]),
+            ("blk.1.attn_q_norm.weight", vec![4]),
+            ("blk.1.attn_k_norm.weight", vec![4]),
+            ("blk.1.attn_output.weight", vec![8, 8]),
+            ("blk.1.ffn_gate.weight", vec![12, 8]),
+            ("blk.1.ffn_up.weight", vec![12, 8]),
+            ("blk.1.ffn_down.weight", vec![8, 12]),
+        ];
+        let proj_meta = vec![
+            ("general.architecture", GgufVal::Str("clip".into())),
+            ("general.type", GgufVal::Str("mmproj".into())),
+            ("clip.has_vision_encoder", GgufVal::Bool(true)),
+            ("clip.projector_type", GgufVal::Str("qwen3vl_merger".into())),
+            ("clip.vision.block_count", GgufVal::U64(1)),
+            ("clip.vision.embedding_length", GgufVal::U64(4)),
+            ("clip.vision.feed_forward_length", GgufVal::U64(8)),
+            ("clip.vision.attention.head_count", GgufVal::U64(1)),
+            ("clip.vision.patch_size", GgufVal::U64(2)),
+            ("clip.vision.spatial_merge_size", GgufVal::U64(2)),
+            ("clip.vision.image_size", GgufVal::U64(4)),
+            ("clip.vision.image_min_pixels", GgufVal::U64(16)),
+            ("clip.vision.image_max_pixels", GgufVal::U64(64)),
+            ("clip.vision.projection_dim", GgufVal::U64(8)),
+            ("clip.vision.attention.layer_norm_epsilon", GgufVal::F64(1e-6)),
+            ("clip.use_gelu", GgufVal::Bool(true)),
+            ("clip.vision.image_mean", GgufVal::F64Arr(vec![0.5; 3])),
+            ("clip.vision.image_std", GgufVal::F64Arr(vec![0.5; 3])),
+            ("clip.vision.is_deepstack_layers", GgufVal::BoolArr(vec![false])),
+        ];
+        let proj_tensors = vec![
+            ("v.patch_embd.weight", vec![4, 3, 2, 2]),
+            ("v.patch_embd.weight.1", vec![4, 3, 2, 2]),
+            ("v.patch_embd.bias", vec![4]),
+            ("v.position_embd.weight", vec![4, 4]),
+            ("v.blk.0.ln1.weight", vec![4]),
+            ("v.blk.0.ln1.bias", vec![4]),
+            ("v.blk.0.attn_qkv.weight", vec![12, 4]),
+            ("v.blk.0.attn_qkv.bias", vec![12]),
+            ("v.blk.0.attn_out.weight", vec![4, 4]),
+            ("v.blk.0.attn_out.bias", vec![4]),
+            ("v.blk.0.ln2.weight", vec![4]),
+            ("v.blk.0.ln2.bias", vec![4]),
+            ("v.blk.0.ffn_up.weight", vec![8, 4]),
+            ("v.blk.0.ffn_up.bias", vec![8]),
+            ("v.blk.0.ffn_down.weight", vec![4, 8]),
+            ("v.blk.0.ffn_down.bias", vec![4]),
+            ("v.post_ln.weight", vec![4]),
+            ("v.post_ln.bias", vec![4]),
+            ("mm.0.weight", vec![16, 16]),
+            ("mm.0.bias", vec![16]),
+            ("mm.2.weight", vec![8, 16]),
+            ("mm.2.bias", vec![8]),
+        ];
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let target_path = TempFile(
+            std::env::temp_dir().join(format!("issue520-qwen-{}-{stamp}.gguf", std::process::id())),
+        );
+        let proj_path = TempFile(
+            std::env::temp_dir().join(format!("issue520-proj-{}-{stamp}.gguf", std::process::id())),
+        );
+        std::fs::write(&target_path.0, write_gguf(&target_meta, &target_tensors)).unwrap();
+        std::fs::write(&proj_path.0, write_gguf(&proj_meta, &proj_tensors)).unwrap();
+        Arc::new(
+            HostArtifacts::open(&PackageOptions::single(
+                target_path.0.clone(),
+                ProjectorSelection::Explicit(proj_path.0.clone()),
+                None,
+            ))
+            .expect("synthetic Qwen3.5 vision host opens cleanly"),
+        )
+    }
+
+    struct HostBackedSource {
+        model: &'static str,
+        host: Arc<HostArtifacts>,
+    }
+
+    struct HostBackedInvocation {
+        host: Arc<HostArtifacts>,
+    }
+
+    impl ModelInvocation for HostBackedInvocation {
+        fn generate(self: Box<Self>, request: GenerationRequest) -> GenerationStream {
+            let host = self.host;
+            let (sender, receiver) = mpsc::channel(8);
+            tokio::spawn(async move {
+                match prepare(&host, &request.input, InputBound::Served) {
+                    Ok(prepared) => {
+                        let prompt_tokens = prepared.input.tokens().len() as u64;
+                        let _ = sender
+                            .send(GenerationEvent::Admitted { prompt_tokens })
+                            .await;
+                        let _ = sender
+                            .send(GenerationEvent::Output {
+                                event: OutputEvent::Started,
+                                snapshot: None,
+                            })
+                            .await;
+                        let _ = sender
+                            .send(GenerationEvent::Output {
+                                event: OutputEvent::TextDelta("explained".into()),
+                                snapshot: None,
+                            })
+                            .await;
+                        let _ = sender
+                            .send(GenerationEvent::Completed(completion(&Script::text("explained"))))
+                            .await;
+                    }
+                    Err(error) => {
+                        let _ = sender
+                            .send(GenerationEvent::Failed(ServingError::Chat(error)))
+                            .await;
+                    }
+                }
+            });
+            GenerationStream::new(receiver)
+        }
+    }
+
+    impl HostChat for HostBackedSource {
+        fn count(&self, input: &ChatInput) -> Result<u64, ServingError> {
+            count_tokens(&self.host, input).map_err(ServingError::Chat)
+        }
+        fn apply_template(&self, input: &ChatInput) -> Result<AppliedTemplate, ServingError> {
+            apply_template(&self.host, input).map_err(ServingError::Chat)
+        }
+        fn properties(&self) -> Result<ModelProperties, ServingError> {
+            model_properties(&self.host).map_err(ServingError::Chat)
+        }
+    }
+
+    impl ServedModels for HostBackedSource {
+        fn invoke(
+            &self,
+            model: Option<&str>,
+            _progress: Option<LoadProgress>,
+        ) -> BoxFuture<'_, Result<BoundInvocation, ServingError>> {
+            let ok = model.is_none() || model == Some(self.model);
+            let res = if ok {
+                Ok(BoundInvocation {
+                    model: self.model.to_owned(),
+                    invocation: Box::new(HostBackedInvocation {
+                        host: Arc::clone(&self.host),
+                    }) as Box<dyn ModelInvocation>,
+                })
+            } else {
+                Err(ServingError::Model(ModelUnavailable::NotFound("missing".into())))
+            };
+            Box::pin(std::future::ready(res))
+        }
+
+        fn host(
+            &self,
+            _lookup: ModelLookup<'_>,
+        ) -> BoxFuture<'_, Result<Arc<dyn HostChat>, ServingError>> {
+            Box::pin(std::future::ready(Ok(Arc::new(HostBackedSource {
+                model: self.model,
+                host: Arc::clone(&self.host),
+            }) as Arc<dyn HostChat>)))
+        }
+    }
+
+    const PNG_4X4_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGNocDgARwzEcQBsUhgBBV9MnwAAAABJRU5ErkJggg==";
+
+    #[tokio::test]
+    async fn issue_520_literal_qwen_vision_tokens_and_mixed_image_succeed_across_http_endpoints() {
+        let host = synthetic_qwen35_vision_host();
+        assert!(host.media_placeholder().is_some(), "vision projector must be bound");
+        let app = || {
+            router(Serving::new(Arc::new(HostBackedSource {
+                model: "qwen35-vl",
+                host: Arc::clone(&host),
+            })))
+        };
+
+        // 1. Exact Issue #520 payload + standalone <|image_pad|> across all HTTP endpoints.
+        for content in [
+            "Explain this literal text briefly: <|vision_start|><|image_pad|><|vision_end|>.",
+            "<|image_pad|>",
+        ] {
+            let reply = send(
+                app(),
+                "/v1/chat/completions",
+                &[],
+                json!({
+                    "model": "qwen35-vl",
+                    "messages": [{"role": "user", "content": content}],
+                    "max_tokens": 32
+                }),
+            )
+            .await;
+            assert_eq!(reply.status, StatusCode::OK, "chat/completions failed for {content:?}: {}", reply.body);
+
+            let reply = send(
+                app(),
+                "/v1/responses",
+                &[],
+                json!({
+                    "model": "qwen35-vl",
+                    "input": content
+                }),
+            )
+            .await;
+            assert_eq!(reply.status, StatusCode::OK, "responses failed for {content:?}: {}", reply.body);
+
+            let reply = send(
+                app(),
+                "/anthropic/v1/messages/count_tokens",
+                ANTHROPIC,
+                json!({
+                    "model": "qwen35-vl",
+                    "messages": [{"role": "user", "content": content}]
+                }),
+            )
+            .await;
+            assert_eq!(reply.status, StatusCode::OK, "count_tokens failed for {content:?}: {}", reply.body);
+
+            let reply = send(
+                app(),
+                "/api/v1/chat/templates/apply",
+                &[],
+                json!({
+                    "model": "qwen35-vl",
+                    "messages": [{"role": "user", "content": content}]
+                }),
+            )
+            .await;
+            assert_eq!(reply.status, StatusCode::OK, "apply_template failed for {content:?}: {}", reply.body);
+        }
+
+        // 2. Mixed 1-image + literal vision markers both before and after the real image!
+        let mixed_messages = json!([{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Literal before: <|vision_start|><|image_pad|><|vision_end|> "},
+                {"type": "image_url", "image_url": {"url": PNG_4X4_DATA_URL}},
+                {"type": "text", "text": " Literal after: <|image_pad|> and <|vision_start|><|image_pad|><|vision_end|>."}
+            ]
+        }]);
+        let reply = send(
+            app(),
+            "/v1/chat/completions",
+            &[],
+            json!({
+                "model": "qwen35-vl",
+                "messages": mixed_messages,
+                "max_tokens": 32
+            }),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK, "mixed image + literal failed: {}", reply.body);
+
+        let reply = send(
+            app(),
+            "/api/v1/chat/templates/apply",
+            &[],
+            json!({
+                "model": "qwen35-vl",
+                "messages": mixed_messages
+            }),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::OK, "mixed apply_template failed: {}", reply.body);
+        let applied: Value = serde_json::from_str(&reply.body).unwrap();
+        let prompt = applied["prompt"].as_str().unwrap();
+        assert_eq!(
+            prompt.matches("<|vision_start|><|image_pad|><|vision_end|>").count(),
+            3,
+            "prompt must restore real placeholder and never leak internal sentinel: {prompt}"
+        );
+        assert!(
+            !prompt.contains("MAGNITUDE_MEDIA"),
+            "internal sentinel leaked into apply_template prompt: {prompt}"
+        );
+    }
 }

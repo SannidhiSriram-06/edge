@@ -10,6 +10,7 @@ import {
 import { Cause, DateTime, Effect, Option, Schema } from "effect"
 import {
   chatMessages,
+  type ChatUserMessage,
   generateSessionId,
   type InferenceModel,
   liveResponse,
@@ -21,15 +22,21 @@ import {
   type WatchedChat,
 } from "@magnitudedev/sdk"
 import {
+  carryoverChatTurnToNewDraft,
   chatComposerText,
+  chatComposerUploads,
   chatDraft,
+  chatUploadPreparations,
   chatRequest,
   chatRequestSettings,
   chatRetry,
   chatSend,
   chatStartingSettings,
   completeChatSubmission,
+  hasPendingImageUpload,
   localModelResidency,
+  type PendingUpload,
+  readStoredChatAttachment,
   reasoningEffortFor,
   selectedChat,
   type ChatRequestSettings,
@@ -46,6 +53,13 @@ import { ChatIdleFigure } from "./chat/idle-figure"
 import { ErrorNotice } from "./error-notice"
 import { SkeletonLine } from "./page-skeletons"
 import { CopyText, SentAt, errorText, none, number } from "./chat/shared"
+import {
+  AddAttachmentMenu,
+  ComposerUploadChips,
+  MessageAttachments,
+  revokeUploadPreviews,
+  stageChatFiles,
+} from "./chat/attachments"
 import { ComposerAlert, composerError } from "./chat/composer-alert"
 import { ChatResponse } from "./chat/response"
 import { ChatCanvas } from "./chat/canvas"
@@ -106,6 +120,8 @@ function ChatView({
     clearStop(Atom.Reset)
   }
   const draftAtom = chatDraft(id)
+  const preparationAtom = chatUploadPreparations(id)
+  const preparingUploads = useAtomValue(preparationAtom)
   const draft = useAtomValue(draftAtom)
   const setDraft = useAtomSet(draftAtom)
   const setNewDraft = useAtomSet(chatDraft(null))
@@ -171,16 +187,31 @@ function ChatView({
   const active = Option.getOrUndefined(runningResponse(messages))
   const input = useRef<HTMLTextAreaElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
-  /** A new chat with this model, its draft `text`: empty, or the message a chat that outgrew its context couldn't answer. */
-  const startNewChat = (text = "") => {
+  /** Starts a new chat with this model: empty, or carrying over a turn whose chat outgrew its context. */
+  const startNewChat = (
+    carryover?: { readonly asked: ChatUserMessage; readonly responseId: MessageId },
+  ) => {
     clearError()
-    select(null)
+    revokeUploadPreviews(registry.get(chatDraft(null)).uploads)
     // The new chat keeps this model and starts from its settings.
-    setNewDraft({
-      text,
-      settings: { model: effectiveSettings.model },
-      submitted: null,
-    })
+    const nextSettings = { model: effectiveSettings.model }
+    if (carryover && id !== null) {
+      void carryoverChatTurnToNewDraft(
+        registry,
+        nextSettings,
+        { chatId: id, sourceDraft: draft, asked: carryover.asked, responseId: carryover.responseId },
+        (chatId, attachmentId) => readStoredChatAttachment(registry, client, chatId, attachmentId),
+      )
+    } else {
+      registry.set(chatUploadPreparations(null), [])
+      setNewDraft({
+        text: carryover?.asked.text ?? "",
+        uploads: [],
+        settings: nextSettings,
+        submitted: null,
+      })
+    }
+    select(null)
     input.current?.focus()
   }
   const follow = useRef(true)
@@ -208,14 +239,54 @@ function ChatView({
   // The code block open in the side panel; another chat starts with the panel closed.
   const [panel, setPanel] = useState<Artifact | null>(null)
   useEffect(() => setPanel(null), [id])
+  const [dragging, setDragging] = useState(false)
   const last = messages.at(-1)
-  const composerText = chatComposerText(
-    draft,
-    last?._tag === "assistant" ? last : undefined
-  )
+  const lastAssistant = last?._tag === "assistant" ? last : undefined
+  const composerText = chatComposerText(draft, lastAssistant)
+  const composerUploads = chatComposerUploads(draft, lastAssistant)
+  const modelSupportsVision = model?.architecture.input_modalities.includes("image") ?? false
+  const hasImages = hasPendingImageUpload(composerUploads)
+  const visionBlocked = hasImages && model !== undefined && !modelSupportsVision
+
+  // Files are read asynchronously one by one; capture the target draft atom up front so switching chats
+  // mid-read can never attach files onto a different conversation's composer.
+  const addFiles = async (list: FileList | ReadonlyArray<File>, pasted = false) => {
+    const targetAtom = draftAtom
+    await stageChatFiles(list, {
+      pasted,
+      preparingList: () => registry.get(preparationAtom),
+      startPreparing: (entry) => registry.set(preparationAtom, [...registry.get(preparationAtom), entry]),
+      finishPreparing: (key) =>
+        registry.set(
+          preparationAtom,
+          registry.get(preparationAtom).filter((item) => item.key !== key),
+        ),
+      uploads: () => chatComposerUploads(registry.get(targetAtom), lastAssistant),
+      add: (added) => {
+        const latest = registry.get(targetAtom)
+        registry.set(targetAtom, {
+          ...latest,
+          text: chatComposerText(latest, lastAssistant),
+          uploads: [...chatComposerUploads(latest, lastAssistant), ...added],
+          submitted: null,
+        })
+      },
+      notice: setNotice,
+    })
+  }
+  const removeUpload = (target: PendingUpload) => {
+    revokeUploadPreviews([target])
+    setDraft({
+      ...draft,
+      text: composerText,
+      uploads: composerUploads.filter((item) => item.key !== target.key),
+      submitted: null,
+    })
+  }
+
   // The one rule for what may be submitted, which the send button and Enter share: a chosen,
-  // served model, valid settings, nothing running or being sent, a chat that still exists, and for
-  // a new message, its text.
+  // served model, valid settings, nothing running or being sent, a chat that still exists, vision
+  // support when images are attached, and for a new message, text or at least one upload.
   const submittable = (replaces?: MessageId) =>
     Option.filter(
       request,
@@ -225,12 +296,16 @@ function ChatView({
         settingsValid &&
         model !== undefined &&
         !(id && !chat) &&
-        (replaces !== undefined || composerText.trim() !== "")
+        (replaces !== undefined || (registry.get(preparationAtom).length === 0 && !visionBlocked && (composerText.trim() !== "" || composerUploads.length > 0)))
     )
   const canSend = Option.isSome(submittable())
   const submit = async (replaces?: MessageId) => {
     const ready = submittable(replaces)
     if (Option.isNone(ready)) {
+      if (replaces === undefined && visionBlocked) {
+        setNotice("This model cannot view images. Choose a vision model or remove the attached image.")
+        return
+      }
       // Nothing is sent; say why when it is the model or its settings, which the reader can change.
       Option.match(submitBlocked({ chosen: modelId !== undefined, available: model !== undefined, settingsValid, servable: models.length > 0 }), { onNone: () => undefined, onSome: setNotice })
       return
@@ -241,13 +316,15 @@ function ChatView({
         ? asked.text
         : ""
       : composerText
+    const uploads = replaces ? [] : composerUploads
+    const rawUploads = uploads.map((pendingUpload) => pendingUpload.upload)
     follow.current = true
     try {
       // A new chat starts with its first message; an existing one is sent the next.
       let submitted: { readonly chatId: SessionId; readonly responseId: MessageId; readonly text: string }
       if (!id) {
         const payload = Effect.runSync(
-          chatSend(Effect.runSync(generateSessionId), text, ready.value)
+          chatSend(Effect.runSync(generateSessionId), text, ready.value, rawUploads)
         )
         await start(payload)
         submitted = payload
@@ -256,7 +333,7 @@ function ChatView({
         await retry(payload)
         submitted = { chatId: id, responseId: payload.responseId, text }
       } else {
-        const payload = Effect.runSync(chatSend(id, text, ready.value))
+        const payload = Effect.runSync(chatSend(id, text, ready.value, rawUploads))
         await send(payload)
         submitted = { chatId: id, responseId: payload.responseId, text }
       }
@@ -265,12 +342,13 @@ function ChatView({
         latest,
         submitted.text,
         submitted.responseId,
-        !!replaces
+        !!replaces,
+        uploads,
       )
       setDraft(next)
       if (!id) {
         registry.set(chatDraft(submitted.chatId), next)
-        setNewDraft({ ...latest, text: "", submitted: null })
+        setNewDraft({ ...latest, text: "", uploads: [], submitted: null })
         if (registry.get(selectedChat) === id) select(submitted.chatId)
       }
       input.current?.focus()
@@ -283,20 +361,22 @@ function ChatView({
   const error = composerError(pending, [startState, sendState, retryState, stopState, savedResult, modelResult], errorText(watched))
   const shownAlert = notice ?? error
   const pickerNote = (m: InferenceModel) => {
-    const found = localFor(m.id)
     const limit = contextLimitFor(m)
     return [
       limit === undefined ? null : `${number(contextFor(m))} of ${number(limit)} context`,
-      found && Option.exists(localModelResidency(found), (r) => r._tag === "Ready") ? "Loaded" : null,
       m.id in saved ? "Your defaults" : null,
     ].filter(Boolean).join(" · ") || null
   }
-  const pickerModels: readonly PickerModel[] = models.map((m) => ({
-    model: m,
-    name: nameOf(m),
-    context: contextFor(m),
-    note: pickerNote(m),
-  }))
+  const pickerModels: readonly PickerModel[] = models.map((m) => {
+    const found = localFor(m.id)
+    return {
+      model: m,
+      name: nameOf(m),
+      context: contextFor(m),
+      loaded: found !== undefined && Option.exists(localModelResidency(found), (r) => r._tag === "Ready"),
+      note: pickerNote(m),
+    }
+  })
   if (chatModelsPending({ servable: modelResult, local, defaults: savedResult, models, settled: modelsSettled.current })) {
     return <ChatSkeleton />
   }
@@ -345,9 +425,14 @@ function ChatView({
                 {messages.map((message, index) =>
                   message._tag === "user" ? (
                     <div key={message.id} className="chat-hover-group ml-auto flex w-fit max-w-[88%] flex-col items-end gap-2">
-                      <div className="max-w-full whitespace-pre-wrap break-words border border-slate-200 bg-white px-5 py-4 text-[15px] leading-6 dark:border-slate-750 dark:bg-slate-800">
-                        {message.text}
-                      </div>
+                      {id && message.attachments.length > 0 && (
+                        <MessageAttachments chatId={id} attachments={message.attachments} notify={setNotice} />
+                      )}
+                      {message.text.length > 0 && (
+                        <div className="max-w-full whitespace-pre-wrap break-words border border-slate-200 bg-white px-5 py-4 text-[15px] leading-6 dark:border-slate-750 dark:bg-slate-800">
+                          {message.text}
+                        </div>
+                      )}
                       <span className="chat-message-actions -mt-1">
                         {message.text.length > 0 && <CopyText text={message.text} label="Copy message" notify={setNotice} />}
                         <SentAt time={DateTime.toEpochMillis(message.time)} />
@@ -362,7 +447,10 @@ function ChatView({
                           ? () => void submit(message.id)
                           : undefined
                       }
-                      newChat={pending ? undefined : () => { const asked = messages[index - 1]; startNewChat(asked?._tag === "user" ? asked.text : "") }}
+                      newChat={pending ? undefined : () => {
+                        const asked = messages[index - 1]
+                        startNewChat(asked?._tag === "user" ? { asked, responseId: message.id } : undefined)
+                      }}
                       notify={setNotice}
                       openInPanel={setPanel}
                     />
@@ -413,13 +501,36 @@ function ChatView({
                 ))}
               </div>
             )}
+            {visionBlocked && (
+              <p role="alert" className="mb-3 text-xs text-orange-700 dark:text-orange-300">
+                This model cannot view images. Choose a vision model or remove the attached image.
+              </p>
+            )}
             <form
               onSubmit={(e) => {
                 e.preventDefault()
                 void submit()
               }}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes("Files")) {
+                  e.preventDefault()
+                  setDragging(true)
+                }
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setDragging(false)
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault()
+                setDragging(false)
+                if (e.dataTransfer.files.length > 0) void addFiles(e.dataTransfer.files)
+              }}
+              data-dragging={dragging}
               className="chat-composer border border-slate-200 bg-white transition-colors dark:border-slate-300 dark:bg-slate-850"
             >
+              <ComposerUploadChips uploads={composerUploads} preparing={preparingUploads} onRemove={removeUpload} />
               <textarea
                 ref={input}
                 // A chat's view mounts whenever a chat is opened or started, so its composer starts focused.
@@ -430,15 +541,32 @@ function ChatView({
                 placeholder="Message…"
                 value={composerText}
                 onChange={(e) => {
-                  setDraft({ ...draft, text: e.target.value, submitted: null })
+                  setDraft({ ...draft, text: e.target.value, uploads: composerUploads, submitted: null })
                   setNotice(noticeAfterEdit)
                 }}
                 onPaste={(e) => {
+                  // Office copies text with a picture of it beside; text that comes with a picture is pasted as text.
+                  const fileImages = [...e.clipboardData.files].filter((file) => file.type.startsWith("image/"))
+                  const images = fileImages.length > 0
+                    ? fileImages
+                    : [...e.clipboardData.items]
+                        .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+                        .flatMap((item) => {
+                          const file = item.getAsFile()
+                          return file ? [file] : []
+                        })
+                  const pasted = e.clipboardData.getData("text/plain")
                   // Pasting past the limit would keep only what fits, so the sent message would lose its end unnoticed.
                   const field = e.currentTarget
-                  if (pasteTooLong(field.value, field.selectionStart, field.selectionEnd, e.clipboardData.getData("text/plain"))) {
+                  if (pasteTooLong(field.value, field.selectionStart, field.selectionEnd, pasted)) {
                     e.preventDefault()
                     setNotice(PASTE_TOO_LONG)
+                    return
+                  }
+                  if (pasted.length > 0) return
+                  if (images.length > 0) {
+                    e.preventDefault()
+                    void addFiles(images, true)
                   }
                 }}
                 onKeyDown={(e) => {
@@ -454,48 +582,53 @@ function ChatView({
                     void submit()
                   }
                 }}
-                className="block max-h-48 min-h-[72px] w-full resize-none bg-transparent px-6 pb-2 pt-5 text-[17px] leading-[26px] outline-none dark:placeholder:text-slate-500"
+                className="block max-h-[40vh] min-h-[72px] w-full resize-none bg-transparent [field-sizing:content] px-6 pb-2 pt-5 text-[17px] leading-[26px] outline-none dark:placeholder:text-slate-500"
               />
-              <div className="mt-1 flex items-center justify-end gap-3 border-t border-slate-200 px-6 py-3.5 dark:border-slate-750">
-                {loadingConversation ? (
-                  <ModelPickerSkeleton />
-                ) : (
-                  <ModelPicker
-                    models={pickerModels}
-                    model={model}
-                    name={model ? nameOf(model) : modelId ? "Model unavailable" : "Select model"}
-                    selected={settings.reasoningEffort}
-                    onModel={(m) => patch({ model: Option.some(ServingModelId.make(m.id)), reasoningEffort: chatStartingSettings(m, saved).reasoningEffort })}
-                    onEffort={(next) => patch({ reasoningEffort: Option.some(next) })}
-                    onManage={() => navigate("models")}
-                  />
-                )}
-                {active ? (
-                  <Button
-                    type="button"
-                    size="icon-lg"
-                    aria-label="Stop generation"
-                    disabled={stopState.waiting}
-                    onClick={() =>
-                      id && stop({ chatId: id, responseId: active.id })
-                    }
-                  >
-                    <SquareIcon weight="fill" />
-                  </Button>
-                ) : (
-                  <Button
-                    type="submit"
-                    size="icon-lg"
-                    aria-label="Send message"
-                    disabled={!canSend}
-                  >
-                    {pending ? (
-                      <CircleNotchIcon className="motion-safe:animate-spin" />
-                    ) : (
-                      <ArrowUpIcon weight="bold" />
-                    )}
-                  </Button>
-                )}
+              <div className="mt-1 flex items-center justify-between gap-3 border-t border-slate-200 px-6 py-3.5 dark:border-slate-750">
+                <div className="flex shrink-0 items-center">
+                  <AddAttachmentMenu onFiles={(files) => void addFiles(files)} input={input} disabled={pending} />
+                </div>
+                <div className="flex min-w-0 items-center justify-end gap-2">
+                  {loadingConversation ? (
+                    <ModelPickerSkeleton />
+                  ) : (
+                    <ModelPicker
+                      models={pickerModels}
+                      model={model}
+                      name={model ? nameOf(model) : modelId ? "Model unavailable" : "Select model"}
+                      selected={settings.reasoningEffort}
+                      onModel={(m) => patch({ model: Option.some(ServingModelId.make(m.id)), reasoningEffort: chatStartingSettings(m, saved).reasoningEffort })}
+                      onEffort={(next) => patch({ reasoningEffort: Option.some(next) })}
+                      onManage={() => navigate("models")}
+                    />
+                  )}
+                  {active ? (
+                    <Button
+                      type="button"
+                      size="icon-lg"
+                      aria-label="Stop generation"
+                      disabled={stopState.waiting}
+                      onClick={() =>
+                        id && stop({ chatId: id, responseId: active.id })
+                      }
+                    >
+                      <SquareIcon weight="fill" />
+                    </Button>
+                  ) : (
+                    <Button
+                      type="submit"
+                      size="icon-lg"
+                      aria-label="Send message"
+                      disabled={!canSend}
+                    >
+                      {pending ? (
+                        <CircleNotchIcon className="motion-safe:animate-spin" />
+                      ) : (
+                        <ArrowUpIcon weight="bold" />
+                      )}
+                    </Button>
+                  )}
+                </div>
               </div>
             </form>
           </div>

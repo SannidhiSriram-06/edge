@@ -179,6 +179,41 @@ Patch 0041 ports Qwen4's chat format from upstream llama.cpp PR #33626 to `qwen3
 Qwen4's compact `<think>...</think>` layout (no newlines around the tags) by probing
 `enable_thinking = false` only when `inputs.has_continuation()` is set.
 
+Patch 0042 hardens the vendored Jinja lexer, parser, runtime, and value operations against
+denial-of-service crashes from crafted `tokenizer.chat_template` strings (#482): enforces a
+128-level recursion limit (`JINJA_RECURSIVE_LIMIT`) across parser descent, left-leaning AST
+chains, runtime execution (including recursive macros and `{% call %}`/`caller()`), string
+gathering, JSON serialization, `from_json`, string/repr conversion, hashing/equality, and stats
+marking; guards integer division/modulo by zero (`is divisibleby`, `/`, `%`), `INT64_MIN % -1`,
+and signed integer overflow traps (`-`, `abs`, `slice`, `range`, float-to-int conversions);
+replaces `assert()` in AST node validation (`chk_type` and `mk_stmt`) with catchable exceptions;
+adds iterative O(1)-stack `value_t` destruction for deeply nested values; and bounds per-render
+execution steps, output bytes, `tojson`/`indent` widths, and collection sizes (with tighter
+budgets during `caps_get` model-inspection probes).
+
+Patch 0043 makes reasoning-and-content tool preambles unambiguous across the differential autoparser
+and the Ministral 3, MiniMax-M3, and DeepSeek specialized handlers (#512). When a tool has a
+recursive schema (such as `"arguments": {"type": "object"}`), an optional reasoning block followed by
+unguarded `until(tool_marker)` lets content without reasoning begin with the reasoning opener and
+overrun unclosed or closed reasoning in GBNF, degrading the grammar to character-level Earley rules
+that can exceed llguidance's item limit over large vocabularies (e.g. GLM-5.3-Flash). When the
+generation prompt already leaves the reasoning opener unclosed (or the format is delimiter-only with
+no opening tag), closed reasoning is now mandatory before content and tool calls; when the model
+chooses whether to open reasoning, unwrapped content on the no-reasoning path is guarded with
+`unopened_text_grammar` and tool turns join directly without inserting leading `space` before the
+reasoning/content choice. `unopened_text_grammar` now decodes UTF-8 codepoints instead of raw bytes
+so multi-byte delimiters (such as DeepSeek's `<｜DSML｜...>`) emit valid Unicode GBNF character
+classes.
+
+Patch 0044 preserves typed `media_marker` content parts for the Inkling 2 specialized handler in
+`common/chat.cpp` (`render_message_to_json` / `msg_to_json_preserving_media`) instead of flattening
+them into plain strings, and deletes the string-splitting fallback in `common/parsers/inkling2.cpp`
+that hijacked plain user text containing literal `<|content_image|><|unused_200054|><|end_message|>`
+into `{"type": "image"}` (#520). When typed `media_marker` parts carry custom out-of-band sentinels,
+`inkling2.cpp` masks literal image placeholders inside text/tool strings across template rendering,
+substitutes each template-emitted image placeholder with its sentinel in prompt order, and unmasks
+literal text verbatim.
+
 To refresh the extraction, use the provenance record and patch series in a maintainer workflow,
 then check in the resulting patched sources. Source preparation is deliberately not part of a
 consumer build.

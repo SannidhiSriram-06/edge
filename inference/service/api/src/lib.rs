@@ -39,11 +39,11 @@ use magnitude_service_contracts::models::{
 };
 use magnitude_service_contracts::{
     DeviceSelectionMode, ExecutionBackend, HardwareDeviceController, HardwareDeviceSelection,
-    HardwareInterconnect, HardwareProvider, HardwareSnapshot, HuggingFaceCredential,
-    HuggingFaceModelCatalog, HuggingFaceModelSearchRequest, HuggingFaceModelSearchResults,
+    HardwareInterconnect, HardwareMemoryLimits, HardwareMemoryLimitsController, HardwareProvider,
+    HardwareSnapshot, HardwareStoreMemoryLimit, HuggingFaceCredential, HuggingFaceModelCatalog, HuggingFaceModelSearchRequest, HuggingFaceModelSearchResults,
     HuggingFaceRepositoryCheck, HuggingFaceRepositoryCheckRequest, HuggingFaceRepositoryRequest,
-    HuggingFaceRepositorySnapshot, InventoryError, ModelStoreController, ModelStoreLocation,
-    SetHardwareDevicesRequest, SetModelStoreRequest,
+    HuggingFaceRepositorySnapshot, InventoryError, ModelIdleTimeout, ModelIdleTimeoutController,
+    ModelStoreController, ModelStoreLocation, SetHardwareDevicesRequest, SetModelStoreRequest,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::openapi::extensions::Extensions;
@@ -91,7 +91,9 @@ pub struct AppState {
     model_candidates: Option<Arc<dyn ModelCandidates>>,
     hardware: Option<Arc<dyn HardwareProvider>>,
     hardware_devices: Option<Arc<dyn HardwareDeviceController>>,
+    hardware_memory_limits: Option<Arc<dyn HardwareMemoryLimitsController>>,
     model_store: Option<Arc<dyn ModelStoreController>>,
+    model_idle_timeout: Option<Arc<dyn ModelIdleTimeoutController>>,
     hugging_face_catalog: Option<Arc<dyn HuggingFaceModelCatalog>>,
     model_controller: Option<Arc<dyn ModelInstanceController>>,
     identity: ServerIdentity,
@@ -219,7 +221,9 @@ impl AppState {
             model_candidates: None,
             hardware: None,
             hardware_devices: None,
+            hardware_memory_limits: None,
             model_store: None,
+            model_idle_timeout: None,
             hugging_face_catalog: None,
             model_controller: None,
             identity: ServerIdentity::default(),
@@ -266,8 +270,24 @@ impl AppState {
         self
     }
 
+    pub fn with_hardware_memory_limits(
+        mut self,
+        hardware_memory_limits: Arc<dyn HardwareMemoryLimitsController>,
+    ) -> Self {
+        self.hardware_memory_limits = Some(hardware_memory_limits);
+        self
+    }
+
     pub fn with_model_store(mut self, model_store: Arc<dyn ModelStoreController>) -> Self {
         self.model_store = Some(model_store);
+        self
+    }
+
+    pub fn with_model_idle_timeout(
+        mut self,
+        model_idle_timeout: Arc<dyn ModelIdleTimeoutController>,
+    ) -> Self {
+        self.model_idle_timeout = Some(model_idle_timeout);
         self
     }
 
@@ -306,8 +326,16 @@ pub fn app(state: AppState, serving: magnitude_serving::Serving) -> Router {
             get(get_hardware_devices).put(set_hardware_devices),
         )
         .route(
+            "/api/v1/hardware/memory-limits",
+            get(get_hardware_memory_limits).put(set_hardware_memory_limits),
+        )
+        .route(
             "/api/v1/model-store",
             get(get_model_store).put(set_model_store),
+        )
+        .route(
+            "/api/v1/residency/idle-timeout",
+            get(get_model_idle_timeout).put(set_model_idle_timeout),
         )
         .route("/api/v1/explore", get(get_explore))
         .route(
@@ -394,25 +422,33 @@ pub fn app(state: AppState, serving: magnitude_serving::Serving) -> Router {
         ))
 }
 
-async fn authorize(State(capability): State<Arc<str>>, request: Request, next: Next) -> Response {
+/// Whether `headers` present `capability` as their bearer credential, compared without
+/// short-circuiting on the first differing byte.
+fn carries_capability(capability: &str, headers: &axum::http::HeaderMap) -> bool {
     let expected = format!("Bearer {capability}");
-    let supplied = request
-        .headers()
+    let supplied = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
-    let matches = supplied.len() == expected.len()
+    supplied.len() == expected.len()
         && supplied
             .bytes()
             .zip(expected.bytes())
             .fold(0_u8, |difference, (left, right)| {
                 difference | (left ^ right)
             })
-            == 0;
-    if matches {
+            == 0
+}
+
+async fn authorize(State(capability): State<Arc<str>>, request: Request, next: Next) -> Response {
+    if carries_capability(&capability, request.headers()) {
         next.run(request).await
     } else {
-        StatusCode::UNAUTHORIZED.into_response()
+        (
+            StatusCode::UNAUTHORIZED,
+            [(axum::http::header::WWW_AUTHENTICATE, "Bearer realm=\"magnitude\"")],
+        )
+            .into_response()
     }
 }
 
@@ -466,10 +502,21 @@ fn until_shutdown<S: futures_util::Stream + Send + 'static>(
 pub struct HealthResponse {
     status: &'static str,
     ready: bool,
-    version: &'static str,
-    api_version: u32,
-    instance_id: String,
-    native_build: String,
+    // The fields below identify the build and instance. They are absent from
+    // an answer that did not carry the owner capability: a peer on the LAN
+    // sees only that the service is up (see `health`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    version: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    api_version: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    instance_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    native_build: Option<String>,
 }
 
 pub trait ModelInstanceController: Send + Sync + 'static {
@@ -638,14 +685,25 @@ impl IntoResponse for ApiError {
 #[utoipa::path(get, path = "/health", operation_id = "health", tag = "system", responses(
     (status = 200, description = "ICN is running", body = HealthResponse)
 ))]
-async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
+async fn health(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Json<HealthResponse> {
+    // Liveness is public; who is running is not. Without the owner capability
+    // (when one is configured) the answer carries no build or instance identity,
+    // so a peer on the LAN cannot fingerprint the service. With no capability
+    // configured every route is open and there is no boundary to withhold past.
+    let identified = state
+        .authorization
+        .as_deref()
+        .is_none_or(|capability| carries_capability(capability, &headers));
     Json(HealthResponse {
         status: "ok",
         ready: true,
-        version: env!("CARGO_PKG_VERSION"),
-        api_version: state.identity.api_version,
-        instance_id: state.identity.instance_id,
-        native_build: state.identity.native_build,
+        version: identified.then_some(env!("CARGO_PKG_VERSION")),
+        api_version: identified.then_some(state.identity.api_version),
+        instance_id: identified.then(|| state.identity.instance_id.clone()),
+        native_build: identified.then(|| state.identity.native_build.clone()),
     })
 }
 
@@ -937,6 +995,50 @@ async fn set_hardware_devices(
         .map_err(ApiError::from_inventory)
 }
 
+#[utoipa::path(get, path = "/api/v1/hardware/memory-limits", operation_id = "getHardwareMemoryLimits", tag = "system", responses(
+    (status = 200, description = "Active RAM and VRAM memory limits on the inference host", body = HardwareMemoryLimits),
+    (status = 500, description = "Memory limits control unavailable", body = ErrorResponse)
+))]
+#[tracing::instrument(name = "icn.hardware.memory_limits.get", skip_all, err(Debug))]
+async fn get_hardware_memory_limits(
+    State(state): State<AppState>,
+) -> Result<Json<HardwareMemoryLimits>, ApiError> {
+    let controller = state
+        .hardware_memory_limits
+        .as_ref()
+        .ok_or_else(|| ApiError::server("memory limits control is not configured"))?;
+    controller
+        .current()
+        .await
+        .map(Json)
+        .map_err(ApiError::from_inventory)
+}
+
+#[utoipa::path(put, path = "/api/v1/hardware/memory-limits", operation_id = "setHardwareMemoryLimits", tag = "system",
+    request_body = HardwareMemoryLimits,
+    responses(
+        (status = 200, description = "Updated RAM and VRAM memory limits without restarting", body = HardwareMemoryLimits),
+        (status = 400, description = "Invalid memory limits", body = ErrorResponse),
+        (status = 409, description = "Cannot update memory limits right now", body = ErrorResponse),
+        (status = 500, description = "Failed to update memory limits", body = ErrorResponse)
+    )
+)]
+#[tracing::instrument(name = "icn.hardware.memory_limits.set", skip_all, err(Debug))]
+async fn set_hardware_memory_limits(
+    State(state): State<AppState>,
+    Json(request): Json<HardwareMemoryLimits>,
+) -> Result<Json<HardwareMemoryLimits>, ApiError> {
+    let controller = state
+        .hardware_memory_limits
+        .as_ref()
+        .ok_or_else(|| ApiError::server("memory limits control is not configured"))?;
+    controller
+        .set_memory_limits(request)
+        .await
+        .map(Json)
+        .map_err(ApiError::from_inventory)
+}
+
 #[utoipa::path(get, path = "/api/v1/model-store", operation_id = "getModelStore", tag = "system", responses(
     (status = 200, description = "Active Magnitude-owned model store root", body = ModelStoreLocation),
     (status = 500, description = "Model store control unavailable", body = ErrorResponse)
@@ -976,6 +1078,49 @@ async fn set_model_store(
         .ok_or_else(|| ApiError::server("model store control is not configured"))?;
     controller
         .set_root(request)
+        .await
+        .map(Json)
+        .map_err(ApiError::from_inventory)
+}
+
+#[utoipa::path(get, path = "/api/v1/residency/idle-timeout", operation_id = "getModelIdleTimeout", tag = "system", responses(
+    (status = 200, description = "Active idle-unload timeout for resident models", body = ModelIdleTimeout),
+    (status = 500, description = "Idle-unload timeout control unavailable", body = ErrorResponse)
+))]
+#[tracing::instrument(name = "icn.residency.idle_timeout.get", skip_all, err(Debug))]
+async fn get_model_idle_timeout(
+    State(state): State<AppState>,
+) -> Result<Json<ModelIdleTimeout>, ApiError> {
+    let controller = state
+        .model_idle_timeout
+        .as_ref()
+        .ok_or_else(|| ApiError::server("model idle timeout control is not configured"))?;
+    controller
+        .current()
+        .await
+        .map(Json)
+        .map_err(ApiError::from_inventory)
+}
+
+#[utoipa::path(put, path = "/api/v1/residency/idle-timeout", operation_id = "setModelIdleTimeout", tag = "system",
+    request_body = ModelIdleTimeout,
+    responses(
+        (status = 200, description = "Updated idle-unload timeout for resident models without restarting", body = ModelIdleTimeout),
+        (status = 400, description = "Invalid idle-unload timeout", body = ErrorResponse),
+        (status = 500, description = "Failed to update idle-unload timeout", body = ErrorResponse)
+    )
+)]
+#[tracing::instrument(name = "icn.residency.idle_timeout.set", skip_all, err(Debug))]
+async fn set_model_idle_timeout(
+    State(state): State<AppState>,
+    Json(request): Json<ModelIdleTimeout>,
+) -> Result<Json<ModelIdleTimeout>, ApiError> {
+    let controller = state
+        .model_idle_timeout
+        .as_ref()
+        .ok_or_else(|| ApiError::server("model idle timeout control is not configured"))?;
+    controller
+        .set_idle_timeout(request)
         .await
         .map(Json)
         .map_err(ApiError::from_inventory)
@@ -1772,8 +1917,12 @@ mod document {
             hardware,
             get_hardware_devices,
             set_hardware_devices,
+            get_hardware_memory_limits,
+            set_hardware_memory_limits,
             get_model_store,
             set_model_store,
+            get_model_idle_timeout,
+            set_model_idle_timeout,
             get_explore,
             local_models_configuration,
             configure_local_models,
@@ -1914,8 +2063,11 @@ mod document {
             DeviceSelectionMode,
             HardwareDeviceSelection,
             SetHardwareDevicesRequest,
+            HardwareMemoryLimits,
+            HardwareStoreMemoryLimit,
             ModelStoreLocation,
-            SetModelStoreRequest
+            SetModelStoreRequest,
+            ModelIdleTimeout
         ))
     )]
     pub(super) struct IcnOpenApi;
@@ -2243,8 +2395,8 @@ mod tests {
         ModelAssessmentsInvalidation, ModelInstanceAllocation, ModelInstanceLifecycle,
     };
     use magnitude_serving::{
-        HostChat, LoadProgress, ModelInvocation, ModelUnavailable, ServedModels, Serving,
-        ServingError,
+        BoundInvocation, HostChat, LoadProgress, ModelLookup, ModelUnavailable, ServedModels,
+        Serving, ServingError,
     };
     use serde_json::{Value, json};
     use tower::ServiceExt;
@@ -2255,15 +2407,21 @@ mod tests {
     impl ServedModels for NoModels {
         fn invoke(
             &self,
-            model: &str,
+            model: Option<&str>,
             _progress: Option<LoadProgress>,
-        ) -> BoxFuture<'_, Result<Box<dyn ModelInvocation>, ServingError>> {
-            let model = model.to_owned();
+        ) -> BoxFuture<'_, Result<BoundInvocation, ServingError>> {
+            let model = model.unwrap_or_default().to_owned();
             Box::pin(async move { Err(ServingError::Model(ModelUnavailable::NotFound(model))) })
         }
 
-        fn host(&self, model: &str) -> BoxFuture<'_, Result<Arc<dyn HostChat>, ServingError>> {
-            let model = model.to_owned();
+        fn host(
+            &self,
+            lookup: ModelLookup<'_>,
+        ) -> BoxFuture<'_, Result<Arc<dyn HostChat>, ServingError>> {
+            let model = match lookup {
+                ModelLookup::Inference(model) => model.unwrap_or_default().to_owned(),
+                ModelLookup::Exact(model) => model.to_owned(),
+            };
             Box::pin(async move { Err(ServingError::Model(ModelUnavailable::NotFound(model))) })
         }
     }
@@ -2857,12 +3015,39 @@ mod tests {
                 .with_model_controller(Arc::new(StubModelInstanceController))
                 .with_authorization("private-capability"),
         );
-        let health = service
+        // Health stays reachable without the capability, but answers only
+        // liveness: no version, build or instance identity.
+        let public_health = service
             .clone()
             .oneshot(Request::get("/health").body(Body::empty()).unwrap())
             .await
             .unwrap();
-        assert_eq!(health.status(), StatusCode::OK);
+        assert_eq!(public_health.status(), StatusCode::OK);
+        let public: Value =
+            serde_json::from_slice(&public_health.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(public, json!({ "status": "ok", "ready": true }));
+
+        // The owner's capability still reads the identity readiness checks compare.
+        let owned_health = service
+            .clone()
+            .oneshot(
+                Request::get("/health")
+                    .header("authorization", "Bearer private-capability")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(owned_health.status(), StatusCode::OK);
+        let owned: Value =
+            serde_json::from_slice(&owned_health.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(owned["status"], "ok");
+        assert_eq!(owned["ready"], true);
+        assert_eq!(owned["apiVersion"], API_VERSION);
+        assert_eq!(owned["instanceId"], "embedded");
+        assert_eq!(owned["nativeBuild"], "unknown");
 
         for (method, path) in [
             ("GET", "/api/v1/instances"),
@@ -2881,6 +3066,11 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(denied.status(), StatusCode::UNAUTHORIZED, "{method} {path}");
+            let challenge = denied
+                .headers()
+                .get(axum::http::header::WWW_AUTHENTICATE)
+                .and_then(|value| value.to_str().ok());
+            assert_eq!(challenge, Some("Bearer realm=\"magnitude\""), "{method} {path}");
         }
 
         let allowed = service
@@ -4022,6 +4212,8 @@ mod tests {
     fn exported_document_declares_every_custom_model_operation() {
         let value = serde_json::to_value(openapi().unwrap()).unwrap();
         for (path, method) in [
+            ("/api/v1/residency/idle-timeout", "get"),
+            ("/api/v1/residency/idle-timeout", "put"),
             ("/api/v1/local-models/configuration", "get"),
             ("/api/v1/local-models/configuration", "put"),
             ("/api/v1/local-models", "get"),
@@ -4057,11 +4249,96 @@ mod tests {
             "CandidateInspection",
             "DrafterCandidate",
             "DrafterWithheldReason",
+            "ModelIdleTimeout",
         ] {
             assert!(
                 schemas[schema].is_object(),
                 "schema {schema} is not exported"
             );
         }
+    }
+
+    struct StubModelIdleTimeout {
+        current: std::sync::Mutex<ModelIdleTimeout>,
+    }
+
+    impl ModelIdleTimeoutController for StubModelIdleTimeout {
+        fn current(&self) -> BoxFuture<'_, Result<ModelIdleTimeout, InventoryError>> {
+            let value = *self.current.lock().unwrap();
+            Box::pin(async move { Ok(value) })
+        }
+
+        fn set_idle_timeout(
+            &self,
+            timeout: ModelIdleTimeout,
+        ) -> BoxFuture<'_, Result<ModelIdleTimeout, InventoryError>> {
+            *self.current.lock().unwrap() = timeout;
+            Box::pin(async move { Ok(timeout) })
+        }
+    }
+
+    #[tokio::test]
+    async fn model_idle_timeout_endpoints_read_update_and_reject_zero() {
+        let controller = Arc::new(StubModelIdleTimeout {
+            current: std::sync::Mutex::new(ModelIdleTimeout {
+                minutes: std::num::NonZeroU16::new(60),
+            }),
+        });
+        let state = AppState::new()
+            .with_model_idle_timeout(controller)
+            .with_authorization("secret-token");
+
+        let unauth = test_app(state.clone())
+            .oneshot(
+                Request::get("/api/v1/residency/idle-timeout")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let initial = test_app(state.clone())
+            .oneshot(
+                Request::get("/api/v1/residency/idle-timeout")
+                    .header("authorization", "Bearer secret-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(initial.status(), StatusCode::OK);
+        let initial_body: Value =
+            serde_json::from_slice(&initial.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(initial_body, json!({ "minutes": 60 }));
+
+        let updated = test_app(state.clone())
+            .oneshot(
+                Request::put("/api/v1/residency/idle-timeout")
+                    .header("authorization", "Bearer secret-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "minutes": null }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.status(), StatusCode::OK);
+        let updated_body: Value =
+            serde_json::from_slice(&updated.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(updated_body, json!({ "minutes": null }));
+
+        let zero = test_app(state)
+            .oneshot(
+                Request::put("/api/v1/residency/idle-timeout")
+                    .header("authorization", "Bearer secret-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "minutes": 0 }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(zero.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 }

@@ -1,5 +1,7 @@
 #include "parsers.h"
 
+#include <functional>
+
 // Inkling 2 (Thinking Machines) format:
 //
 // Each assistant turn is a sequence of role-prefixed messages terminated by
@@ -32,48 +34,14 @@ common_chat_params common_chat_params_init_inkling2(const common_chat_template &
     auto extract_reasoning   = inputs.reasoning_format != COMMON_REASONING_FORMAT_NONE;
     auto include_grammar     = has_response_format || (has_tools && inputs.tool_choice != COMMON_CHAT_TOOL_CHOICE_NONE);
 
-    // Convert internal `media_marker` image parts (whether preserved as typed
-    // parts or flattened into a string by `messages_inp_normalizer`) into typed
-    // `{"type": "image"}` + `{"type": "text"}` parts so the template renders
-    // `<|content_image|><|unused_200054|><|end_message|>` as its own image
-    // message rather than inside `<|content_text|>`, and ensure historical
-    // tool call arguments are parsed JSON objects (the template rejects strings).
+    // Ensure historical tool call arguments are parsed JSON objects (the
+    // template rejects strings), then let the shared image-marker renderer
+    // map typed `media_marker` parts to `{"type": "image"}` so the template
+    // renders `<|content_image|><|unused_200054|><|end_message|>` as its own
+    // image message rather than inside `<|content_text|>`.
     const std::string IMG_PLACEHOLDER = CONTENT_IMG + "<|unused_200054|>" + END_MSG;
     auto adjusted_messages = json::array();
     for (auto msg : inputs.messages) {
-        const std::string role = msg.value("role", "");
-        if ((role == "user" || role == "tool") && msg.contains("content")) {
-            if (msg.at("content").is_array()) {
-                auto parts = json::array();
-                for (const auto & part : msg.at("content")) {
-                    if (part.is_object() && part.value("type", "") == "media_marker") {
-                        parts.push_back(json{ { "type", "image" } });
-                    } else {
-                        parts.push_back(part);
-                    }
-                }
-                msg["content"] = std::move(parts);
-            } else if (msg.at("content").is_string()) {
-                const std::string text = msg.at("content").get<std::string>();
-                if (text.find(IMG_PLACEHOLDER) != std::string::npos) {
-                    auto parts = json::array();
-                    size_t pos = 0;
-                    while (pos < text.size()) {
-                        size_t found = text.find(IMG_PLACEHOLDER, pos);
-                        if (found == std::string::npos) {
-                            parts.push_back(json{ { "type", "text" }, { "text", text.substr(pos) } });
-                            break;
-                        }
-                        if (found > pos) {
-                            parts.push_back(json{ { "type", "text" }, { "text", text.substr(pos, found - pos) } });
-                        }
-                        parts.push_back(json{ { "type", "image" } });
-                        pos = found + IMG_PLACEHOLDER.size();
-                    }
-                    msg["content"] = std::move(parts);
-                }
-            }
-        }
         if (msg.contains("tool_calls") && msg.at("tool_calls").is_array()) {
             for (auto & tc : msg["tool_calls"]) {
                 if (tc.contains("function") && tc["function"].contains("arguments")) {
@@ -99,7 +67,14 @@ common_chat_params common_chat_params_init_inkling2(const common_chat_template &
         additional_context = json{ { "reasoning_effort", "none" } };
     }
 
-    data.prompt             = common_chat_template_direct_apply_impl(tmpl, inputs, adjusted_messages, std::nullopt, additional_context);
+    auto rendered = common_chat_render_with_image_markers(
+        tmpl,
+        inputs,
+        std::move(adjusted_messages),
+        IMG_PLACEHOLDER,
+        additional_context,
+        /* render_generation_prompt= */ false);
+    data.prompt             = std::move(rendered.prompt);
     data.generation_prompt  = "";
     data.format             = COMMON_CHAT_FORMAT_PEG_NATIVE;
     data.supports_thinking  = true;

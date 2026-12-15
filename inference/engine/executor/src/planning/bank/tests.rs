@@ -2657,10 +2657,11 @@ fn causal_head_sublayer_banks_when_streamable_and_falls_back_when_transformed() 
     assert_eq!(bank.layers().len(), 4, "3 target layers + 1 HeadSublayer");
     let (_, head_layer) = bank.layer(head_scope).expect("HeadSublayer is banked");
     assert!(head_layer.is_draft());
-    let head_vram = bank.layer_vram_slots(head_layer, 64);
+    let head_vram = bank.layer_vram_slots(head_layer, bank.max_slots() / 2);
     assert!(
         head_vram > 0 && head_vram < head_layer.experts,
-        "HeadSublayer must stream partially at slots=64 instead of pinning whole: got {head_vram}"
+        "HeadSublayer must stream partially at half-bank slots ({}) instead of pinning whole: got {head_vram}",
+        bank.max_slots() / 2
     );
 
     // 2. Transformed HeadSublayer (`ImportTransform::DraftQ4_0`, upload != source):
@@ -2781,7 +2782,7 @@ fn banked_mtp_head_sizes_routing_records_for_max_head_steps() {
             make_15(),
             |_| crate::experts::StepRoute::DraftDecode,
             |_| crate::operation::LaunchWork::Generation,
-            || Ok(false),
+            || Ok(crate::experts::GroupServing::streamed(false)),
         )
         .map_err(|(error, _)| error)
         .expect("first 15-step head group must fit in 30 routing records");
@@ -2790,7 +2791,7 @@ fn banked_mtp_head_sizes_routing_records_for_max_head_steps() {
             make_15(),
             |_| crate::experts::StepRoute::DraftDecode,
             |_| crate::operation::LaunchWork::Generation,
-            || Ok(false),
+            || Ok(crate::experts::GroupServing::streamed(false)),
         )
         .map_err(|(error, _)| error)
         .expect("second concurrent 15-step head group must fit in 30 routing records");
@@ -3972,4 +3973,114 @@ fn radeon_780m_3heap_unmapped_carveout_uses_device_only_bank_and_upload_conveyor
     assert_eq!(bank.bank_contract(), seismic::Contract::DeviceOnly);
     assert_eq!(bank.lent_contract(BankTier::Bank), seismic::Contract::Upload);
     assert!(bank.tables.is_empty());
+}
+
+/// Regression for Issue #355: single-owner `ExpertBankPlan::launches_routed_round`
+/// and `prefill_gpu_rounds` must match runtime dispatch:
+/// - Discrete Vulkan with `tier_copy_dma` never launches `routed_round` (host
+///   repacks into `HostTier` + async DMA; `OnceStage::Fill` is skipped).
+/// - Discrete CUDA with `tier_copy_dma` launches non-spinning GPU `routed_round`
+///   (`PrefillConverter`) while `!whole()`.
+/// - Whole banks never launch `routed_round`.
+/// - Non-`tier_copy_dma` streamed banks (unified / single-queue) launch
+///   `routed_round` via `OnceStage::Fill` (`prefill_gpu_rounds == false`).
+#[test]
+fn launches_routed_round_matches_runtime_dispatch_single_owner() {
+    use crate::planning::fixtures::{qwen4exp_fixture_definition, streamed_experts_manifest};
+    let definition = qwen4exp_fixture_definition();
+    let manifest = streamed_experts_manifest(&definition);
+    let selection = crate::ComponentSelection { head: false, vision: false };
+    let resident = ModelLoadPlan::derive(
+        &manifest,
+        &definition,
+        selection,
+        Layout::Rows32,
+        crate::PlannedMethod::Plain,
+        crate::planning::fixtures::LIMITS,
+    )
+    .unwrap();
+
+    let discrete_vulkan = resident
+        .clone()
+        .with_expert_bank_at_floor(
+            &definition,
+            BankSubstrate {
+                backend: seismic::BackendName::Vulkan,
+                allocations: seismic::NativeAllocations::EXACT,
+                host: HostTier::Linked,
+                has_side_queue: true,
+                wddm: true,
+                site_workers: 1,
+                mapped_bank: false,
+            },
+        )
+        .unwrap();
+    let bank = discrete_vulkan.expert_bank().unwrap();
+    assert!(bank.tier_copy_dma() && !bank.whole());
+    assert!(!bank.launches_routed_round(), "discrete Vulkan tier_copy_dma must never launch routed_round");
+    assert!(!bank.prefill_gpu_rounds());
+
+    let discrete_cuda = resident
+        .clone()
+        .with_expert_bank_at_floor(
+            &definition,
+            BankSubstrate {
+                backend: seismic::BackendName::Cuda,
+                allocations: seismic::NativeAllocations::EXACT,
+                host: HostTier::Linked,
+                has_side_queue: true,
+                wddm: false,
+                site_workers: 1,
+                mapped_bank: false,
+            },
+        )
+        .unwrap();
+    let bank = discrete_cuda.expert_bank().unwrap();
+    assert!(bank.tier_copy_dma() && !bank.whole());
+    assert!(bank.launches_routed_round(), "discrete CUDA tier_copy_dma must launch routed_round");
+    assert!(bank.prefill_gpu_rounds());
+
+    let whole_slots = bank.layers()[0].experts;
+    let whole_cuda = resident
+        .clone()
+        .with_expert_bank(
+            &definition,
+            whole_slots,
+            None,
+            1,
+            FlightDepth::PIPELINED,
+            BankSubstrate {
+                backend: seismic::BackendName::Cuda,
+                allocations: seismic::NativeAllocations::EXACT,
+                host: HostTier::Linked,
+                has_side_queue: true,
+                wddm: false,
+                site_workers: 1,
+                mapped_bank: false,
+            },
+        )
+        .unwrap();
+    let bank = whole_cuda.expert_bank().unwrap();
+    assert!(bank.whole());
+    assert!(!bank.launches_routed_round(), "whole bank must never launch routed_round");
+    assert!(!bank.prefill_gpu_rounds());
+
+    let single_queue_vulkan = resident
+        .with_expert_bank_at_floor(
+            &definition,
+            BankSubstrate {
+                backend: seismic::BackendName::Vulkan,
+                allocations: seismic::NativeAllocations::EXACT,
+                host: HostTier::Linked,
+                has_side_queue: false,
+                wddm: true,
+                site_workers: 1,
+                mapped_bank: false,
+            },
+        )
+        .unwrap();
+    let bank = single_queue_vulkan.expert_bank().unwrap();
+    assert!(!bank.tier_copy_dma() && !bank.whole());
+    assert!(bank.launches_routed_round(), "non-tier_copy_dma streamed bank launches OnceStage::Fill routed_round");
+    assert!(!bank.prefill_gpu_rounds());
 }

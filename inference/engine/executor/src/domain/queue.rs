@@ -731,6 +731,7 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
         let experts = self.measures.as_ref().and_then(|measures| measures.experts.as_ref());
         let concluded = self.queue.conclude(&mut self.requests, experts, self.family.expert_bank());
         self.sync_queue_pinned();
+        self.sync_protected_steps();
         concluded.and_then(|()| self.close_group())
     }
 
@@ -1115,7 +1116,7 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
         {
             return Ok(None);
         }
-        Ok(match behind {
+        let queued = match behind {
             Behind::Nothing | Behind::Chain { .. } => None,
             // A launch's forwards chain all or none (`requirements`).
             Behind::Continuation { operations } if operations.iter().any(|operation| operation.chain().is_some()) => {
@@ -1134,7 +1135,13 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
                     .map(|selected| (operations, TokenSource::Selected(selected)))
             }
             Behind::NextChunk { operations } => Some((operations, TokenSource::Host)),
-        })
+        };
+        // Never pipeline a step whose summed target forward rows require an
+        // elastic `prefill_arena` that is not already committed in `group_class`
+        // (e.g. concurrent multi-request batches crossing `VERIFY_ROWS` after
+        // `IdleClass` detached): break the pipeline for one flight boundary so
+        // `open_group` runs at a quiet gap and backs the required arena first.
+        Ok(queued.filter(|(queued_ops, _)| self.committed_group_covers_prefill_arena(queued_ops)))
     }
 
     #[cfg(test)]
@@ -1149,10 +1156,12 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
 
     /// Whether a plain pipelined decode continuation should pause so the next
     /// launch returns to [`ExecutorDomain::front_pass`]: only on a fronting
-    /// load (`head_store.is_some()`) once [`TwoRowPricing`] wants a non-plain
-    /// pass or a backed-off plain-streak verify re-probe is due.
-    fn plain_continuation_blocked(&self, requests: usize) -> Result<bool, DomainError> {
-        if self.head_store.is_none() {
+    /// load (`self.fronts()`) once [`TwoRowPricing`] wants a non-plain
+    /// pass or a backed-off plain-streak verify re-probe is due. Non-fronting
+    /// loads (e.g. DFlash or adaptive non-fronting MTP) are driven by
+    /// `DraftController` and must keep plain continuations pipelined.
+    pub(super) fn plain_continuation_blocked(&self, requests: usize) -> Result<bool, DomainError> {
+        if !self.fronts() || self.head_store.is_none() || self.drafter_is_runtime_yielded() {
             return Ok(false);
         }
         match self.two_row_pricing()? {

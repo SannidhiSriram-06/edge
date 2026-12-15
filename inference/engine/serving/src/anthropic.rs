@@ -28,7 +28,7 @@ use crate::chat::{ReasoningEffortRequest, admitted, collect, ended_without_outco
 use crate::error::{ApiError, ServingError, insert_retry_after};
 use crate::sampling::{SamplingRequest, sampling};
 use crate::source::{GenerationEvent, GenerationStream};
-use crate::{Serving, media, wire};
+use crate::{Serving, media, or_shutdown, shutdown_triggered, until_shutdown, wire};
 
 const LOCAL_THINKING_SIGNATURE: &str = "magnitude-local-v1";
 
@@ -51,7 +51,9 @@ mod schema {
 
     #[derive(Debug, Deserialize, ToSchema)]
     pub struct MessagesRequest {
-        pub model: String,
+        #[serde(default)]
+        #[schema(nullable = false)]
+        pub model: Option<String>,
         pub messages: Vec<Message>,
         #[serde(default)]
         #[schema(nullable = false)]
@@ -84,7 +86,9 @@ mod schema {
     /// such as `max_tokens` belong to Messages alone.
     #[derive(Debug, Deserialize, ToSchema)]
     pub struct CountTokensRequest {
-        pub model: String,
+        #[serde(default)]
+        #[schema(nullable = false)]
+        pub model: Option<String>,
         pub messages: Vec<Message>,
         #[serde(default)]
         #[schema(nullable = false)]
@@ -317,7 +321,7 @@ mod schema {
 }
 
 pub struct AdaptedRequest {
-    pub model: String,
+    pub model: Option<String>,
     pub request: GenerationRequest,
     pub stream: bool,
 }
@@ -329,7 +333,7 @@ fn invalid(error: magnitude_chat::ChatError) -> ApiError {
 /// The model input a request renders, shared by Messages and `count_tokens`
 /// so counting renders exactly as generation does.
 struct AdaptedInput {
-    model: String,
+    model: Option<String>,
     input: ChatInput,
     reasoning_budget: Option<NonZeroU32>,
 }
@@ -375,6 +379,7 @@ pub fn adapt(request: MessagesRequest) -> Result<AdaptedRequest, ApiError> {
                 stops: request.stop_sequences,
                 end_of_generation: EndOfGeneration::Stop,
                 reasoning_budget: adapted.reasoning_budget,
+                suppressed_tokens: BTreeSet::new(),
                 prompt_cache: PromptCache::Allowed { partition },
             },
         },
@@ -383,9 +388,7 @@ pub fn adapt(request: MessagesRequest) -> Result<AdaptedRequest, ApiError> {
 }
 
 fn adapt_input(request: CountTokensRequest) -> Result<AdaptedInput, ApiError> {
-    if request.model.is_empty() {
-        return Err(ApiError::invalid("model is required"));
-    }
+    let model = crate::source::normalize_model(request.model);
     if request.messages.is_empty() {
         return Err(ApiError::invalid("messages must not be empty"));
     }
@@ -447,7 +450,7 @@ fn adapt_input(request: CountTokensRequest) -> Result<AdaptedInput, ApiError> {
         (Some(Thinking::Adaptive) | None, None) => ReasoningIntent::ModelDefault,
     };
     Ok(AdaptedInput {
-        model: request.model,
+        model,
         input: ChatInput {
             conversation,
             tools,
@@ -1145,7 +1148,7 @@ impl StreamProjector {
                 "error",
                 &StreamEvent::Error {
                     error: StreamError {
-                        r#type: anthropic_error_type(error.status),
+                        r#type: anthropic_error_type(&error),
                         message: error.body.message,
                     },
                     request_id: self.request_id.clone(),
@@ -1166,9 +1169,15 @@ impl From<Disconnected> for ProjectionError {
     }
 }
 
-async fn project(mut stream: GenerationStream, mut projector: StreamProjector) {
+async fn project(
+    mut stream: GenerationStream,
+    mut projector: StreamProjector,
+    mut shutdown: Option<tokio::sync::watch::Receiver<bool>>,
+) {
     loop {
         let event = tokio::select! {
+            biased;
+            () = shutdown_triggered(&mut shutdown) => return,
             event = stream.next() => event,
             () = projector.sender.closed() => return,
         };
@@ -1200,23 +1209,39 @@ fn with_anthropic_request_id(mut response: Response, request_id: &str) -> Respon
     response
 }
 
+/// Anthropic's overloaded refusal: HTTP 529 with `error.type = overloaded_error`.
+/// See https://platform.claude.com/docs/en/api/errors.
+fn anthropic_overloaded_status() -> StatusCode {
+    StatusCode::from_u16(529).expect("529 is a valid HTTP status")
+}
+
 /// The Anthropic error type for a classified failure, before or during a stream. Claude Code
 /// retries `overloaded_error` wherever it appears, including before a stream's first content.
-fn anthropic_error_type(status: StatusCode) -> &'static str {
-    match status {
-        StatusCode::BAD_REQUEST => "invalid_request_error",
-        StatusCode::NOT_FOUND => "not_found_error",
-        StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
-        StatusCode::SERVICE_UNAVAILABLE => "overloaded_error",
+fn anthropic_error_type(error: &ApiError) -> &'static str {
+    if error.is_transient_unavailable() {
+        return "overloaded_error";
+    }
+    match error.status.as_u16() {
+        400 => "invalid_request_error",
+        404 => "not_found_error",
+        429 => "rate_limit_error",
+        529 => "overloaded_error",
         _ => "api_error",
     }
 }
 
 fn anthropic_error_response(request_id: String, error: ApiError) -> Response {
-    let error_type = anthropic_error_type(error.status);
+    let error_type = anthropic_error_type(&error);
     let transient = error.is_transient_unavailable();
+    // Anthropic publishes overloaded_error as HTTP 529, not 503.
+    // Non-retryable 503s (such as server shutdown) remain HTTP 503 `api_error`.
+    let status = if error_type == "overloaded_error" {
+        anthropic_overloaded_status()
+    } else {
+        error.status
+    };
     let mut response = (
-        error.status,
+        status,
         Json(ErrorEnvelope {
             r#type: "error",
             error: ErrorBody {
@@ -1231,6 +1256,11 @@ fn anthropic_error_response(request_id: String, error: ApiError) -> Response {
         insert_retry_after(&mut response);
     }
     with_anthropic_request_id(response, &request_id)
+}
+
+/// Admission shed on an Anthropic route: same envelope handlers use, with HTTP 529.
+pub(crate) fn admission_overloaded() -> Response {
+    anthropic_error_response(crate::error::next_http_request_id(), ApiError::overloaded())
 }
 
 #[utoipa::path(
@@ -1258,7 +1288,7 @@ pub async fn anthropic_count_tokens(
         let adapted = adapt_input(request)?;
         let host = state
             .models
-            .host(&adapted.model)
+            .host(crate::source::ModelLookup::Inference(adapted.model.as_deref()))
             .await
             .map_err(ApiError::from)?;
         let input = adapted.input;
@@ -1291,7 +1321,7 @@ pub async fn anthropic_count_tokens(
         (status = 404, description = "Requested model is unavailable", body = ErrorEnvelope),
         (status = 409, description = "Model unavailable", body = ErrorEnvelope),
         (status = 500, description = "Inference failed", body = ErrorEnvelope),
-        (status = 503, description = "Memory or request capacity is temporarily unavailable", body = ErrorEnvelope)
+        (status = 529, description = "Server is temporarily overloaded", body = ErrorEnvelope)
     )
 )]
 pub async fn anthropic_messages(
@@ -1319,24 +1349,29 @@ async fn messages(
     request_id: String,
 ) -> Result<Response, ApiError> {
     let adapted = adapt(request)?;
+    let bound = or_shutdown(
+        state.shutdown(),
+        state.models.invoke(adapted.model.as_deref(), None),
+    )
+    .await?
+    .map_err(ApiError::from)?;
     let response_model = headers
         .get("Magnitude-Gateway-Model")
         .and_then(|value| value.to_str().ok())
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| adapted.model.clone());
-    let invocation = state
-        .models
-        .invoke(&adapted.model, None)
-        .await
-        .map_err(ApiError::from)?;
+        .unwrap_or(bound.model);
     let id = state.next_id("msg_icn_");
-    let mut stream = invocation.generate(adapted.request);
+    let mut stream = bound.invocation.generate(adapted.request);
     if !adapted.stream {
-        let (output, completion) = collect(stream).await.map_err(ApiError::from)?;
+        let (output, completion) = or_shutdown(state.shutdown(), collect(stream))
+            .await?
+            .map_err(ApiError::from)?;
         return Ok(Json(message(&id, &response_model, &output, &completion)).into_response());
     }
-    let (input_tokens, _) = admitted(&mut stream).await.map_err(ApiError::from)?;
+    let (input_tokens, _) = or_shutdown(state.shutdown(), admitted(&mut stream))
+        .await?
+        .map_err(ApiError::from)?;
     let (sender, receiver) = mpsc::channel::<Result<Event, Infallible>>(32);
     let projector = StreamProjector {
         id,
@@ -1346,12 +1381,16 @@ async fn messages(
         started: 0,
         open: Vec::new(),
     };
+    let sse_shutdown = state.shutdown();
+    let task_shutdown = state.shutdown();
     tokio::spawn(async move {
         if projector.start(input_tokens).await.is_ok() {
-            project(stream, projector).await;
+            project(stream, projector, task_shutdown).await;
         }
     });
-    Ok(Sse::new(ReceiverStream::new(receiver))
-        .keep_alive(KeepAlive::default())
-        .into_response())
+    Ok(
+        Sse::new(until_shutdown(ReceiverStream::new(receiver), sse_shutdown))
+            .keep_alive(KeepAlive::default())
+            .into_response(),
+    )
 }

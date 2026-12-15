@@ -21,6 +21,36 @@ $origin = '@MAGNITUDE_INSTALL_ORIGIN@'
 $publisher = '@MAGNITUDE_WINDOWS_PUBLISHER@'
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) { throw 'This installer requires 64-bit Windows.' }
 if (-not $origin.StartsWith('https://') -or $publisher.StartsWith('@MAGNITUDE_')) { throw 'The installer has no publisher configuration.' }
+# Windows PowerShell 5.1 on Windows 11 ARM64 runs under Prism emulation where $env:PROCESSOR_ARCHITECTURE
+# can report AMD64; the machine Environment registry key always holds the native OS architecture.
+function Get-NativeArchitecture {
+  $raw = ''
+  try {
+    $envKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment')
+    if ($null -ne $envKey) {
+      try { $raw = [string]$envKey.GetValue('PROCESSOR_ARCHITECTURE', '') }
+      finally { $envKey.Dispose() }
+    }
+  } catch {}
+  if ([string]::IsNullOrWhiteSpace($raw)) {
+    try {
+      $osArch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+      if ($null -ne $osArch) { $raw = $osArch.ToString() }
+    } catch {}
+  }
+  if ([string]::IsNullOrWhiteSpace($raw)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:PROCESSOR_ARCHITEW6432)) { $raw = $env:PROCESSOR_ARCHITEW6432 }
+    else { $raw = [string]$env:PROCESSOR_ARCHITECTURE }
+  }
+  switch ($raw.Trim().ToUpperInvariant()) {
+    'ARM64' { return 'arm64' }
+    'AMD64' { return 'x64' }
+    'X64'   { return 'x64' }
+    default { throw "Unsupported Windows architecture: $raw. Magnitude requires 64-bit Windows (x64 or arm64)." }
+  }
+}
+$script:Arch = Get-NativeArchitecture
+$script:HostId = "windows-${script:Arch}-msvc"
 Add-Type -AssemblyName System.Net.Http
 $client = [Net.Http.HttpClient]::new()
 # Downloads end only when they stall; see Get-InstallerFile.
@@ -256,6 +286,38 @@ function Initialize-CommandDirectory {
   if ($directory.PSObject.Methods['SetAccessControl']) { $directory.SetAccessControl($security) }
   else { [IO.FileSystemAclExtensions]::SetAccessControl($directory, $security) }
 }
+# Retries filesystem moves/deletes when Windows Defender or a freshly exited binary briefly holds a handle.
+function Test-FileLockException($Exception) {
+  for ($current = $Exception; $null -ne $current; $current = $current.InnerException) {
+    if ($current -is [UnauthorizedAccessException]) { return $true }
+    if ($current -is [IO.IOException] -and
+        $current -isnot [IO.FileNotFoundException] -and
+        $current -isnot [IO.DirectoryNotFoundException] -and
+        $current -isnot [IO.PathTooLongException] -and
+        $current -isnot [IO.DriveNotFoundException]) { return $true }
+  }
+  return $false
+}
+function Invoke-WithFileLockRetry([scriptblock]$Action, [string]$Description) {
+  $delays = @(50, 100, 200, 400, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500)
+  for ($attempt = 0; ; $attempt++) {
+    try {
+      & $Action
+      return
+    } catch {
+      $ex = $_.Exception
+      $isLock = Test-FileLockException $ex
+      if ($isLock -and $attempt -lt $delays.Length) {
+        Start-Sleep -Milliseconds $delays[$attempt]
+        continue
+      }
+      if ($isLock) {
+        throw "$Description because another process (such as a running Magnitude process or antivirus scanner) is locking it. Stop any running Magnitude processes and run the installer again. ($($ex.Message))"
+      }
+      throw
+    }
+  }
+}
 # A running launcher (a serve started at login, say) cannot be overwritten, but it can be renamed away.
 function Install-Launcher([string]$Source) {
   Initialize-CommandDirectory
@@ -270,10 +332,10 @@ function Install-Launcher([string]$Source) {
   Copy-Item -LiteralPath $Source -Destination $incoming
   if (Test-Path -LiteralPath $target) {
     $retired = Join-Path $commandDirectory "magnitude-retired-$suffix.exe"
-    Move-Item -LiteralPath $target -Destination $retired
+    Invoke-WithFileLockRetry { Move-Item -LiteralPath $target -Destination $retired -ErrorAction Stop } "Could not retire $target"
     Remove-Item -LiteralPath $retired -Force -ErrorAction SilentlyContinue
   }
-  Move-Item -LiteralPath $incoming -Destination $target
+  Invoke-WithFileLockRetry { Move-Item -LiteralPath $incoming -Destination $target -ErrorAction Stop } "Could not install $target"
 }
 # Names the version in one replacement, so the launcher reads either the old or the new version.
 function Set-CurrentVersion([string]$TargetVersion) {
@@ -281,8 +343,15 @@ function Set-CurrentVersion([string]$TargetVersion) {
   Get-ChildItem -LiteralPath $cliRoot -Force -Filter '.current-*' | Remove-Item -Force -ErrorAction SilentlyContinue
   $temporary = Join-Path $cliRoot ('.current-' + [Guid]::NewGuid().ToString('N'))
   [IO.File]::WriteAllText($temporary, "$TargetVersion`n")
-  if (Test-Path -LiteralPath $current) { [IO.File]::Replace($temporary, $current, [NullString]::Value) }
-  else { [IO.File]::Move($temporary, $current) }
+  try {
+    Invoke-WithFileLockRetry {
+      if (Test-Path -LiteralPath $current) { [IO.File]::Replace($temporary, $current, [NullString]::Value) }
+      else { [IO.File]::Move($temporary, $current) }
+    } "Could not switch the current version at $current"
+  } catch {
+    Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+    throw
+  }
 }
 function Assert-CliFiles([string]$Directory) {
   $allowed = $cliFiles + @('LICENSE')
@@ -376,13 +445,13 @@ function Install-MagnitudeCli {
   }
   [Console]::Error.WriteLine('Installing the Magnitude CLI only (for servers and headless use). For the desktop app, press Ctrl-C and rerun with -Desktop:')
   [Console]::Error.WriteLine('  & ([scriptblock]::Create((irm https://magnitude.dev/install.ps1))) -Desktop')
-  [Console]::Error.WriteLine("`nInstalling the Magnitude CLI`nWindows $([char]0xb7) x64`n")
+  [Console]::Error.WriteLine("`nInstalling the Magnitude CLI`nWindows $([char]0xb7) ${script:Arch}`n")
   $offerPath = Join-Path $scratch 'offer.json'
   # The landing server counts each request and answers with the publisher-signed offer.
   $selectorQuery = Get-InstallerQuery
   $checkLabel = if ($script:RequestedVersion) { "Checking release $script:RequestedVersion" } else { 'Checking latest release' }
   $checkedLabel = if ($script:RequestedVersion) { "Checked release $script:RequestedVersion" } else { 'Checked latest release' }
-  Get-InstallerFile "$origin/api/installer?os=windows&arch=x64&package=cli-only$selectorQuery&offer=1" $offerPath 16384 $checkLabel $checkedLabel
+  Get-InstallerFile "$origin/api/installer?os=windows&arch=${script:Arch}&package=cli-only$selectorQuery&offer=1" $offerPath 16384 $checkLabel $checkedLabel
   $offer = Get-Content -LiteralPath $offerPath -Raw | ConvertFrom-Json
   $resolvedVersion = [string]$offer.release.version
   if ($resolvedVersion.Length -gt 96 -or $resolvedVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$') { throw 'Invalid application version.' }
@@ -411,7 +480,9 @@ function Install-MagnitudeCli {
     Complete-InstallerProgress 'Verified download checksum'
     [IO.Directory]::CreateDirectory($cliRoot) | Out-Null
     $script:Staging = Join-Path $cliRoot ".staging-$resolvedVersion"
-    if (Test-Path -LiteralPath $script:Staging) { Remove-Item -LiteralPath $script:Staging -Recurse -Force }
+    if (Test-Path -LiteralPath $script:Staging) {
+      Invoke-WithFileLockRetry { Remove-Item -LiteralPath $script:Staging -Recurse -Force -ErrorAction Stop } "Could not clear $script:Staging"
+    }
     [IO.Directory]::CreateDirectory($script:Staging) | Out-Null
     # Windows' bsdtar refuses members that climb out of the folder; only regular top-level files are kept.
     Invoke-InstallerProcess (Join-Path $env:SystemRoot 'System32\tar.exe') @('-xzf', $archive, '-C', $script:Staging) 'Extracting CLI' 'Extracted CLI'
@@ -425,8 +496,10 @@ function Install-MagnitudeCli {
     Invoke-InstallerProcess $staged (@('_verify-windows-installation', $offerPath, $archive) + $verifySelector + @('cli-only')) 'Verifying CLI release' 'Verified CLI release'
     $reported = Get-CliVersion $staged
     if ($reported -ne $resolvedVersion) { throw "The downloaded magnitude command reports version '$reported', not $resolvedVersion." }
-    if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
-    Move-Item -LiteralPath $script:Staging -Destination $target
+    if (Test-Path -LiteralPath $target) {
+      Invoke-WithFileLockRetry { Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop } "Could not replace $target"
+    }
+    Invoke-WithFileLockRetry { Move-Item -LiteralPath $script:Staging -Destination $target -ErrorAction Stop } "Could not move the update into place"
     $script:Staging = $null
     Set-CurrentVersion $resolvedVersion
     # Keep the version a running serve may still use; a folder still in use stays for the next run.
@@ -459,11 +532,11 @@ function Install-MagnitudeDesktop {
   }
   $offerPath = Join-Path $scratch 'offer.json'
   # The landing server counts each request and answers with the publisher-signed offer.
-  [Console]::Error.WriteLine("`nInstalling Magnitude`nWindows $([char]0xb7) x64`n")
+  [Console]::Error.WriteLine("`nInstalling Magnitude`nWindows $([char]0xb7) ${script:Arch}`n")
   $selectorQuery = Get-InstallerQuery
   $checkLabel = if ($script:RequestedVersion) { "Checking release $script:RequestedVersion" } else { 'Checking latest release' }
   $checkedLabel = if ($script:RequestedVersion) { "Checked release $script:RequestedVersion" } else { 'Checked latest release' }
-  Get-InstallerFile "$origin/api/installer?os=windows&arch=x64&package=windows-exe$selectorQuery&offer=1" $offerPath 16384 $checkLabel $checkedLabel
+  Get-InstallerFile "$origin/api/installer?os=windows&arch=${script:Arch}&package=windows-exe$selectorQuery&offer=1" $offerPath 16384 $checkLabel $checkedLabel
   $offer = Get-Content -LiteralPath $offerPath -Raw | ConvertFrom-Json
   $resolvedVersion = [string]$offer.release.version
   if ($resolvedVersion.Length -gt 96 -or $resolvedVersion -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$') { throw 'Invalid application version.' }
@@ -473,7 +546,7 @@ function Install-MagnitudeDesktop {
   if ($download -notmatch '^https://github\.com/magnitudedev/magnitude/releases/download/[^\s?#]+$') { throw 'Unexpected installer download location.' }
   $archive = Join-Path $scratch 'cli.tar.gz'
   $tag = [Uri]::EscapeDataString('@magnitudedev') + '/' + [Uri]::EscapeDataString('cli@' + $resolvedVersion)
-  Get-InstallerFile "https://github.com/magnitudedev/magnitude/releases/download/$tag/magnitude-cli-windows-x64-msvc.tar.gz" $archive 268435456 'Downloading installer helper' 'Downloaded installer helper'
+  Get-InstallerFile "https://github.com/magnitudedev/magnitude/releases/download/$tag/magnitude-cli-${script:HostId}.tar.gz" $archive 268435456 'Downloading installer helper' 'Downloaded installer helper'
   # Extract only the expected command, then authenticate it before executing any bootstrap code.
   Invoke-InstallerProcess (Join-Path $env:SystemRoot 'System32\tar.exe') @('-xf', $archive, '-C', $scratch, 'bin/magnitude-cli.exe') 'Extracting installer helper' 'Extracted installer helper'
   $verifier = Join-Path $scratch 'bin\magnitude-cli.exe'

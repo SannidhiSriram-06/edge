@@ -120,7 +120,7 @@ pub use device_resources::{
     ResourceError, WeakFeatureRef,
 };
 pub use domain::{
-    MEMORY_TRACE, BankHolding, BankResize, BankResized, BankStep, Followed, FrontRegime, MemoryStanding, StreamedVerifyPrior, TwoRowPricing, Yielded, TableResidency, DeviceReader, LoadRoom, MachineReading, DomainError, DomainRequirements, DomainReservation, ExecutorDomain, Unchained,
+    MEMORY_TRACE, BankHolding, BankResize, BankResized, BankStep, DrafterYieldSignal, Followed, FrontRegime, MemoryStanding, StreamedVerifyPrior, TwoRowPricing, Yielded, TableResidency, DeviceReader, LoadRoom, MachineReading, DomainError, DomainRequirements, DomainReservation, ExecutorDomain, Unchained,
     ExpertMeasures, LoadCosts, LoadMeasures, ExpertCover, ExpertResidency, ExpertResizes, HeldBy, HostResidency, ThreadHeld, OptionalComponent,
     ExpertTargets, HeadFlight, LaunchDuration, LoadCharge, MemoryRead, MemoryReading, MemoryResponse, NativeFamily, OpenRequirements,
     PendingOperationOutcome, PhysicalDecision, PrimingCompletionFlight, ProgramFamily,
@@ -130,8 +130,8 @@ pub use domain::{
 #[cfg(any(test, feature = "fixtures"))]
 pub use domain::{SlotRelease, StateShrink, StateYield};
 pub use error::{
-    CapacityError, DeviceError, InvariantError, PlanError, ResourceKind, SubmitError,
-    UnstreamedExperts, WeightReadError,
+    CapacityError, DeviceError, InvariantError, PlanError, ResourceKind, ResourceMeasure,
+    SubmitError, UnstreamedExperts, WeightReadError,
 };
 pub use execution_path::ExecutionPath;
 pub use inventory::kernel_inventory;

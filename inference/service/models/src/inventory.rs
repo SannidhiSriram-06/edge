@@ -38,6 +38,9 @@ pub(crate) const UNSUPPORTED_FORMAT_CODE: &str = "unsupported_format";
 /// The failure code of a found model whose file can't be opened.
 const UNREADABLE_CODE: &str = "unreadable";
 const MAX_SCAN_ENTRIES: usize = 100_000;
+/// Upper bound on total filesystem entries visited during one recursive model scan, keeping
+/// broad directories (such as a drive root) bounded even when few `.gguf` files are present.
+const MAX_SCAN_VISITED_ENTRIES: usize = 100_000;
 const MAX_SCAN_DEPTH: usize = 8;
 const BACKGROUND_RECONCILIATION_RETRY_DELAY: std::time::Duration =
     std::time::Duration::from_secs(1);
@@ -1921,22 +1924,22 @@ pub(crate) fn catalog_components_present(
         let blob = repository_root
             .join("blobs")
             .join(blob_key(&component.content));
-        let Ok(canonical_blob) = blob.canonicalize() else {
-            return false;
-        };
-        if !canonical_blob.starts_with(&canonical_blobs)
-            || !blob
-                .metadata()
-                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == component.size_bytes)
+        let destination = snapshot.join(&component.path);
+        if !destination
+            .metadata()
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == component.size_bytes)
         {
             return false;
         }
-        let destination = snapshot.join(&component.path);
-        destination.metadata().is_ok_and(|metadata| {
-            metadata.is_file()
-                && metadata.len() == component.size_bytes
+        let linked = blob.canonicalize().is_ok_and(|canonical_blob| {
+            canonical_blob.starts_with(&canonical_blobs)
+                && blob
+                    .metadata()
+                    .is_ok_and(|metadata| metadata.is_file() && metadata.len() == component.size_bytes)
                 && same_file::is_same_file(&destination, &canonical_blob).unwrap_or(false)
-        })
+        });
+        // On a volume without hard links the blob's bytes were moved into the entry.
+        linked || crate::snapshot_blobs::publishes(repository_root, &blob, &destination)
     })
 }
 
@@ -2268,6 +2271,29 @@ pub(crate) fn build_model(
             .and_then(gguf::LocalGguf::complete)
         {
             Ok(inspection) => {
+                let sibling_shards = sibling_weight_shard_paths(&location, primary);
+                let (quantization, quantization_name) = if sibling_shards.is_empty() {
+                    (
+                        inspection.quantization.clone(),
+                        inspection.quantization_name.clone(),
+                    )
+                } else {
+                    let mut all_shards = Vec::with_capacity(1 + sibling_shards.len());
+                    all_shards.push(inspection.clone());
+                    for shard_path in sibling_shards {
+                        if let Ok(shard) = shard_path
+                            .metadata()
+                            .map_err(gguf::GgufError::from)
+                            .and_then(|metadata| {
+                                local_gguf_of(cache, &shard_path, &metadata, |_| {})
+                            })
+                            .and_then(gguf::LocalGguf::complete)
+                        {
+                            all_shards.push(shard);
+                        }
+                    }
+                    gguf::quantization_for_shards(&all_shards)
+                };
                 let evidence = fingerprint(&inspection.fingerprint_material);
                 let name = inspection.name.clone().unwrap_or_else(|| {
                     primary
@@ -2280,8 +2306,8 @@ pub(crate) fn build_model(
                     name,
                     properties: InventoryProperties::Inspected {
                         architecture: inspection.architecture,
-                        quantization: inspection.quantization,
-                        quantization_name: inspection.quantization_name,
+                        quantization,
+                        quantization_name,
                         parameter_count: inspection.parameter_count,
                         active_parameter_count: inspection.active_parameter_count,
                         training_context_length: inspection.training_context_length,
@@ -2350,6 +2376,55 @@ fn model_metadata_evidence(
 ) -> Result<String, InventoryError> {
     serde_json::to_string(&(gguf::RULES, &content_id.0, primary_name))
         .map_err(|error| InventoryError::Internal(error.to_string()))
+}
+
+/// Non-primary weight shard paths belonging to `location`, sorted by `shard_index`, so split GGUF
+/// quantization weighs decoder body tensors across all shards rather than shard 1 alone.
+fn sibling_weight_shard_paths(location: &ModelLocation, primary: &Path) -> Vec<PathBuf> {
+    let base: PathBuf = match location {
+        ModelLocation::File { .. } => return Vec::new(),
+        ModelLocation::Directory { root, .. }
+        | ModelLocation::External { root, .. }
+        | ModelLocation::HuggingFaceCache {
+            cache_root: root, ..
+        } => root.clone(),
+        ModelLocation::MagnitudeCache { components, .. } => {
+            let Some(primary_component) = primary_weight_component(components) else {
+                return Vec::new();
+            };
+            let Some(stripped) = strip_path_suffix(primary, &primary_component.path) else {
+                return Vec::new();
+            };
+            stripped
+        }
+    };
+    let mut shards = location
+        .components()
+        .iter()
+        .filter(|component| {
+            matches!(
+                component.role,
+                ComponentRole::Weights | ComponentRole::Shard
+            )
+        })
+        .map(|component| (component.shard_index.unwrap_or(0), base.join(&component.path)))
+        .filter(|(_, path)| path != primary)
+        .collect::<Vec<_>>();
+    shards.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    shards.into_iter().map(|(_, path)| path).collect()
+}
+
+fn strip_path_suffix(path: &Path, suffix: &Path) -> Option<PathBuf> {
+    let suffix_count = suffix.components().count();
+    let mut current = path;
+    for expected in suffix.components().rev() {
+        let actual = current.components().next_back()?;
+        if actual != expected {
+            return None;
+        }
+        current = current.parent()?;
+    }
+    (suffix_count > 0).then(|| current.to_path_buf())
 }
 
 fn model_metadata_evidence_for_model(model: &InventoryModel) -> Result<String, InventoryError> {
@@ -2853,12 +2928,40 @@ fn collect_gguf(
     output: &mut Vec<PathBuf>,
     unreadable: &mut UnreadableDirectories,
 ) {
-    if depth > MAX_SCAN_DEPTH || output.len() >= MAX_SCAN_ENTRIES {
+    let mut visited = 0_usize;
+    collect_gguf_bounded(
+        directory,
+        containment_root,
+        linked_files,
+        depth,
+        MAX_SCAN_VISITED_ENTRIES,
+        &mut visited,
+        output,
+        unreadable,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_gguf_bounded(
+    directory: &Path,
+    containment_root: &Path,
+    linked_files: LinkedFiles,
+    depth: usize,
+    max_visited: usize,
+    visited: &mut usize,
+    output: &mut Vec<PathBuf>,
+    unreadable: &mut UnreadableDirectories,
+) {
+    if depth > MAX_SCAN_DEPTH || output.len() >= MAX_SCAN_ENTRIES || *visited >= max_visited {
         return;
     }
     for entry in readable_entries(directory, unreadable) {
+        if *visited >= max_visited || output.len() >= MAX_SCAN_ENTRIES {
+            break;
+        }
+        *visited += 1;
         let path = entry.path();
-        if entry.file_name().to_string_lossy().starts_with('.')
+        if crate::local_roots::is_ignored_dir_name(&entry.file_name())
             || crate::local_roots::is_partial_download(&path)
         {
             continue;
@@ -2885,11 +2988,13 @@ fn collect_gguf(
                 output.push(path);
             }
         } else if file_type.is_dir() {
-            collect_gguf(
+            collect_gguf_bounded(
                 &path,
                 containment_root,
                 linked_files,
                 depth + 1,
+                max_visited,
+                visited,
                 output,
                 unreadable,
             );
@@ -2901,7 +3006,7 @@ fn collect_gguf(
         {
             output.push(path);
         }
-        if output.len() >= MAX_SCAN_ENTRIES {
+        if output.len() >= MAX_SCAN_ENTRIES || *visited >= max_visited {
             break;
         }
     }
@@ -5090,5 +5195,71 @@ mod tests {
         assert!(HUB_HTTP_REQUEST_TIMEOUT >= HUB_HTTP_CONNECT_TIMEOUT);
         assert!(HUB_HTTP_REQUEST_TIMEOUT <= std::time::Duration::from_secs(120));
         let _client = build_metadata_http_client().expect("metadata http client builds");
+    }
+
+    #[test]
+    fn collect_gguf_skips_volume_system_dirs_and_dot_dirs() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        let good = root.join("models").join("valid.gguf");
+        fs::create_dir_all(good.parent().unwrap()).unwrap();
+        fs::write(&good, b"gguf").unwrap();
+
+        for ignored_dir in [
+            "$RECYCLE.BIN",
+            "System Volume Information",
+            "$WinREAgent",
+            "Config.Msi",
+            "Recovery",
+            "lost+found",
+            ".Spotlight-V100",
+            ".Trashes",
+        ] {
+            let dir = root.join(ignored_dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("ignored.gguf"), b"gguf").unwrap();
+        }
+
+        let mut files = Vec::new();
+        let mut unreadable = UnreadableDirectories::new();
+        collect_gguf(
+            root,
+            &stable_path(root),
+            LinkedFiles::Anywhere,
+            0,
+            &mut files,
+            &mut unreadable,
+        );
+        assert_eq!(files, vec![good]);
+        assert!(unreadable.is_empty());
+    }
+
+    #[test]
+    fn collect_gguf_enforces_total_visited_entry_bound() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        for idx in 0..20 {
+            fs::write(root.join(format!("file-{idx:02}.txt")), b"x").unwrap();
+        }
+        // Sorted after all `file-*.txt` entries, so a cap of 5 visited entries must stop before
+        // reaching `zzz-model.gguf`.
+        fs::write(root.join("zzz-model.gguf"), b"gguf").unwrap();
+
+        let mut visited = 0;
+        let mut files = Vec::new();
+        let mut unreadable = UnreadableDirectories::new();
+        collect_gguf_bounded(
+            root,
+            &stable_path(root),
+            LinkedFiles::Anywhere,
+            0,
+            5,
+            &mut visited,
+            &mut files,
+            &mut unreadable,
+        );
+        assert_eq!(visited, 5);
+        assert!(files.is_empty());
+        assert!(unreadable.is_empty());
     }
 }

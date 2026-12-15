@@ -194,7 +194,7 @@ impl ComputeCapability {
         minor: 0,
     };
 
-    /// Unified-memory Blackwell (`sm_121`, e.g. NVIDIA GB10).
+    /// Unified-memory Blackwell (`sm_121`, e.g. NVIDIA GB10, RTX Spark N1X).
     pub const SM121: Self = Self {
         major: 12,
         minor: 1,
@@ -237,8 +237,8 @@ pub struct DriverApiVersion(pub u32);
 impl DriverApiVersion {
     /// The oldest driver guaranteed to load the bundled NVRTC's CUBIN: the
     /// first driver of the bundled CUDA major (minor-version compatibility;
-    /// R525 for CUDA 12). It also covers the PTX 7.1 of generated kernels
-    /// (CUDA 11.1).
+    /// R525 for CUDA 12 on Linux and Windows x64, R580 for CUDA 13 on Windows
+    /// ARM64). It also covers the PTX 7.1 of generated kernels (CUDA 11.1).
     pub const MINIMUM: Self = Self(nvrtc::BUNDLED_MAJOR * 1000);
     /// The 32 KiB kernel parameter space arrived with CUDA 12.1.
     pub const LARGE_PARAMETERS_MINIMUM: Self = Self(12_010);
@@ -258,22 +258,32 @@ impl DriverApiVersion {
 /// 1. the `sm_80` emission floor,
 /// 2. the CUDA driver floor for direct CUBINs (`DriverApiVersion::MINIMUM`),
 /// 3. an installed NVRTC toolchain able to target the device's architecture
-///    (either directly to CUBIN or via forward-compatible baseline PTX), and
+///    (either directly to CUBIN or via forward-compatible baseline PTX),
 /// 4. when using forward-compatible PTX, a driver at least as new as NVRTC's
-///    own release so the driver JIT accepts the emitted PTX ISA.
+///    own release so the driver JIT accepts the emitted PTX ISA, and
+/// 5. driver support for the CUDA graph lifecycle required by execution and
+///    graph-memory measurement (rejecting incomplete CUDA shims such as ZLUDA
+///    that stub `cuGraphAddKernelNode` / `cuGraphCreate` with
+///    `CUDA_ERROR_NOT_SUPPORTED` 801).
 ///
-/// Checking NVRTC readiness here ensures discovery rejects an unformable CUDA
-/// device with a typed reason so automatic selection can fall back cleanly to
-/// Vulkan instead of admitting CUDA and failing during model load.
+/// Checking NVRTC readiness and CUDA graph support here ensures discovery
+/// rejects an unusable CUDA device with a typed reason so automatic selection
+/// can fall back cleanly to Vulkan instead of admitting CUDA and failing
+/// during model load.
 fn admit_device(
+    ordinal: u32,
     name: &str,
     compute_capability: ComputeCapability,
     driver_api: DriverApiVersion,
 ) -> Result<(), TargetError> {
     let architecture = compute_capability.architecture();
-    admit_device_with(name, compute_capability, driver_api, || {
-        nvrtc::formation(architecture)
-    })
+    admit_device_with(
+        name,
+        compute_capability,
+        driver_api,
+        || nvrtc::formation(architecture),
+        || crate::graph_cost::probe_graph_support(ordinal),
+    )
 }
 
 fn admit_device_with(
@@ -281,6 +291,7 @@ fn admit_device_with(
     compute_capability: ComputeCapability,
     driver_api: DriverApiVersion,
     formation: impl FnOnce() -> Result<nvrtc::Formation, nvrtc::NvrtcError>,
+    graph_support: impl FnOnce() -> Result<(), crate::graph_cost::GraphSupportError>,
 ) -> Result<(), TargetError> {
     if compute_capability < ComputeCapability::SM80 {
         return Err(TargetError::UnsupportedDevice(format!(
@@ -297,16 +308,27 @@ fn admit_device_with(
         }
         other => TargetError::DeviceUnavailable(other.to_string()),
     })?;
-    let required_driver = formation.minimum_driver_api();
-    if driver_api < required_driver {
-        return Err(TargetError::UnsupportedDriver(format!(
-            "{name}: driver API {driver_api} is below {required_driver}: \
-             forward-compatible PTX from NVRTC {}.{} for sm_{} requires a CUDA {required_driver} driver",
-            formation.release.0,
-            formation.release.1,
-            compute_capability.architecture(),
-        )));
-    }
+    formation
+        .check_driver_api(driver_api)
+        .map_err(|reason| TargetError::UnsupportedDriver(format!("{name}: {reason}")))?;
+    graph_support().map_err(|error| match error {
+        crate::graph_cost::GraphSupportError::MissingSymbol(symbol) => {
+            TargetError::UnsupportedDriver(format!(
+                "{name}: CUDA driver lacks required graph entry point `{symbol}`"
+            ))
+        }
+        crate::graph_cost::GraphSupportError::Unsupported(driver_error) => {
+            TargetError::UnsupportedDriver(format!(
+                "{name}: CUDA driver does not support required CUDA graph operations ({driver_error})"
+            ))
+        }
+        crate::graph_cost::GraphSupportError::ProbeFailed(detail) => {
+            TargetError::UnsupportedDriver(format!(
+                "{name}: CUDA graph support probe failed: {detail}"
+            ))
+        }
+        crate::graph_cost::GraphSupportError::Busy(detail) => TargetError::DeviceBusy(detail),
+    })?;
     Ok(())
 }
 
@@ -579,7 +601,12 @@ impl DeviceDescriptor {
     /// Whether the backend's kernels can run on the device: the reason when
     /// they cannot.
     pub fn admission(&self) -> Result<(), TargetError> {
-        admit_device(&self.name, self.compute_capability, self.driver_api)
+        admit_device(
+            self.ordinal,
+            &self.name,
+            self.compute_capability,
+            self.driver_api,
+        )
     }
 
     /// Whether the device's memory is the host's: an integrated device's,
@@ -832,7 +859,7 @@ pub(crate) fn discover(ordinal: u32) -> Result<DiscoveredTarget<Cuda>, TargetErr
         DriverApiVersion(u32::try_from(version).map_err(|_| {
             TargetError::UnsupportedDriver(format!("driver API version {version}"))
         })?);
-    admit_device(&hardware, compute_capability, driver_api)?;
+    admit_device(ordinal, &hardware, compute_capability, driver_api)?;
     let blackwell_100_family = in_blackwell_100_family(compute_capability, driver_api);
     let ptx = if blackwell_100_family {
         PtxTarget::BLACKWELL_100_FAMILY
@@ -2680,15 +2707,18 @@ mod floor_tests {
 
     #[test]
     fn the_driver_floor_is_the_bundled_nvrtc_major() {
-        assert_eq!(DriverApiVersion::MINIMUM, DriverApiVersion(12_000));
-        for rejected in [11_010, 11_080, 11_090] {
+        let major = nvrtc::BUNDLED_MAJOR;
+        let floor = major * 1000;
+        let expected_version = format!("{major}.0");
+        assert_eq!(DriverApiVersion::MINIMUM, DriverApiVersion(floor));
+        for rejected in [floor - 990, floor - 920, floor - 910] {
             let error = admit_driver(DriverApiVersion(rejected)).unwrap_err();
             assert!(
-                matches!(&error, TargetError::UnsupportedDriver(reason) if reason.contains("12.0")),
+                matches!(&error, TargetError::UnsupportedDriver(reason) if reason.contains(&expected_version)),
                 "{error:?}"
             );
         }
-        for admitted in [12_000, 12_020, 12_090, 13_000] {
+        for admitted in [floor, floor + 20, floor + 90, floor + 1000] {
             admit_driver(DriverApiVersion(admitted)).unwrap();
         }
     }
@@ -2760,53 +2790,111 @@ mod floor_tests {
                 })
         };
 
-        // Pre-sm_80 and pre-CUDA-12 drivers are rejected before NVRTC is consulted.
+        // Pre-sm_80 and pre-CUDA-12 drivers are rejected before NVRTC or the
+        // CUDA graph probe is consulted.
         let turing = ComputeCapability { major: 7, minor: 5 };
         assert!(matches!(
-            admit_device_with("RTX 2080", turing, DriverApiVersion(12_090), || {
-                panic!("pre-sm_80 must not consult NVRTC")
-            }),
+            admit_device_with(
+                "RTX 2080",
+                turing,
+                DriverApiVersion(12_090),
+                || panic!("pre-sm_80 must not consult NVRTC"),
+                || panic!("pre-sm_80 must not run graph probe"),
+            ),
             Err(TargetError::UnsupportedDevice(_))
         ));
         assert!(matches!(
-            admit_device_with("RTX 4090", ComputeCapability { major: 8, minor: 9 }, DriverApiVersion(11_080), || {
-                panic!("pre-12.0 driver must not consult NVRTC")
-            }),
+            admit_device_with(
+                "RTX 4090",
+                ComputeCapability { major: 8, minor: 9 },
+                DriverApiVersion(11_080),
+                || panic!("pre-12.0 driver must not consult NVRTC"),
+                || panic!("pre-12.0 driver must not run graph probe"),
+            ),
             Err(TargetError::UnsupportedDriver(_))
         ));
 
-        // Direct CUBIN architecture (sm_89) is admitted on any CUDA 12.0+ driver.
+        // Direct CUBIN architecture (sm_89) is admitted on any driver meeting
+        // DriverApiVersion::MINIMUM once graph support is verified.
+        let major = nvrtc::BUNDLED_MAJOR;
         admit_device_with(
             "RTX 4090",
             ComputeCapability { major: 8, minor: 9 },
-            DriverApiVersion(12_000),
-            || formation_for(89, (12, 9), &nvrtc_12_9),
+            DriverApiVersion::MINIMUM,
+            || formation_for(89, (major, 9), &nvrtc_12_9),
+            || Ok(()),
         )
-        .expect("direct CUBIN sm_89 passes on CUDA 12.0 driver");
+        .expect("direct CUBIN sm_89 passes on DriverApiVersion::MINIMUM");
 
-        // Jetson AGX Thor (sm_110) with NVRTC 12.9 + CUDA 13.0 driver (580.00):
+        // Jetson AGX Thor (sm_110) with NVRTC M.9 + driver (M+1).0:
         // resolves to forward-compatible compute_100 PTX and passes admission.
         let thor = ComputeCapability { major: 11, minor: 0 };
-        admit_device_with("NVIDIA Jetson AGX Thor", thor, DriverApiVersion(13_000), || {
-            formation_for(110, (12, 9), &nvrtc_12_9)
-        })
-        .expect("sm_110 passes admission via forward-compatible PTX on CUDA 13.0 driver");
+        admit_device_with(
+            "NVIDIA Jetson AGX Thor",
+            thor,
+            DriverApiVersion((major + 1) * 1000),
+            || formation_for(110, (major, 9), &nvrtc_12_9),
+            || Ok(()),
+        )
+        .expect("sm_110 passes admission via forward-compatible PTX on newer driver");
 
-        // Same sm_110 PTX formation on an older CUDA 12.6 driver is rejected at
-        // discovery time because NVRTC 12.9 PTX requires a CUDA 12.9+ driver.
+        // Same sm_110 PTX formation on an older M.6 driver (above MINIMUM M.0
+        // but below the PTX M.9 floor) is rejected at discovery time before
+        // running the graph probe.
         let old_driver_err = admit_device_with(
             "NVIDIA Jetson AGX Thor",
             thor,
-            DriverApiVersion(12_060),
-            || formation_for(110, (12, 9), &nvrtc_12_9),
+            DriverApiVersion(major * 1000 + 60),
+            || formation_for(110, (major, 9), &nvrtc_12_9),
+            || panic!("driver below PTX floor must not run graph probe"),
         )
         .unwrap_err();
+        let expected_floor = format!("{major}.9");
         assert!(
-            matches!(&old_driver_err, TargetError::UnsupportedDriver(reason) if reason.contains("12.9") && reason.contains("sm_110")),
+            matches!(
+                &old_driver_err,
+                TargetError::UnsupportedDriver(reason)
+                    if reason.contains(&expected_floor)
+                        && reason.contains("sm_110")
+                        && reason.contains("forward-compatible PTX")
+            ),
             "unexpected error: {old_driver_err:?}"
         );
 
-        // Missing NVRTC is rejected at discovery time with a typed reason.
+        // NVRTC 13.5 direct CUBIN loaded via SEISMIC_NVRTC_DIRECTORY is
+        // admitted on a CUDA 13.0+ driver and rejected with a CUBIN-specific
+        // message on a CUDA 12.x driver (not "forward-compatible PTX").
+        let nvrtc_13_5 = [75, 80, 86, 87, 89, 90, 100, 103, 110, 120, 121];
+        admit_device_with(
+            "RTX 5080",
+            ComputeCapability { major: 12, minor: 0 },
+            DriverApiVersion(13_000),
+            || formation_for(120, (13, 5), &nvrtc_13_5),
+            || Ok(()),
+        )
+        .expect("NVRTC 13.5 CUBIN passes admission on a CUDA 13.0 driver");
+        if DriverApiVersion::MINIMUM < DriverApiVersion(13_000) {
+            let cubin_driver_err = admit_device_with(
+                "RTX 5080",
+                ComputeCapability { major: 12, minor: 0 },
+                DriverApiVersion(12_090),
+                || formation_for(120, (13, 5), &nvrtc_13_5),
+                || panic!("driver below NVRTC 13 CUBIN floor must not run graph probe"),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(
+                    &cubin_driver_err,
+                    TargetError::UnsupportedDriver(reason)
+                        if reason.contains("13.0")
+                            && reason.contains("CUBIN")
+                            && !reason.contains("forward-compatible PTX")
+                ),
+                "unexpected error: {cubin_driver_err:?}"
+            );
+        }
+
+        // Missing NVRTC is rejected at discovery time before running the graph probe.
         let missing_err = admit_device_with(
             "NVIDIA Jetson AGX Thor",
             thor,
@@ -2819,6 +2907,7 @@ mod floor_tests {
                     },
                 ))
             },
+            || panic!("missing NVRTC must not run graph probe"),
         )
         .unwrap_err();
         assert!(
@@ -2826,17 +2915,86 @@ mod floor_tests {
             "unexpected error: {missing_err:?}"
         );
 
-        // Unsupported architecture (no baseline >= sm_80 in NVRTC) is rejected at discovery time.
+        // Unsupported architecture (no baseline >= sm_80 in NVRTC) is rejected at
+        // discovery time before running the graph probe.
         let unsupported_err = admit_device_with(
             "Future GPU",
             ComputeCapability { major: 11, minor: 0 },
             DriverApiVersion(13_000),
             || formation_for(110, (12, 9), &[50, 60, 70, 75]),
+            || panic!("unsupported architecture must not run graph probe"),
         )
         .unwrap_err();
         assert!(
             matches!(&unsupported_err, TargetError::UnsupportedDevice(reason) if reason.contains("sm_110")),
             "unexpected error: {unsupported_err:?}"
+        );
+
+        // Incomplete CUDA shim (e.g. ZLUDA returning CUDA_ERROR_NOT_SUPPORTED
+        // 801 on cuGraphAddKernelNode_v2) is rejected at discovery time with a
+        // typed UnsupportedDriver reason so automatic selection falls back to
+        // Vulkan instead of failing every model load (#458).
+        let zluda_err = admit_device_with(
+            "AMD Radeon 780M Graphics [ZLUDA]",
+            ComputeCapability { major: 8, minor: 8 },
+            DriverApiVersion(13_000),
+            || formation_for(88, (12, 9), &nvrtc_12_9),
+            || {
+                Err(crate::graph_cost::GraphSupportError::Unsupported(
+                    DriverError {
+                        operation: "kernel graph node",
+                        code: NOT_SUPPORTED,
+                        description: "operation not supported".into(),
+                    },
+                ))
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                &zluda_err,
+                TargetError::UnsupportedDriver(reason)
+                    if reason.contains("AMD Radeon 780M Graphics [ZLUDA]")
+                        && reason.contains("CUDA graph operations")
+                        && reason.contains("801")
+            ),
+            "unexpected ZLUDA admission error: {zluda_err:?}"
+        );
+
+        // Missing graph entry point symbol is rejected as UnsupportedDriver.
+        let missing_symbol_err = admit_device_with(
+            "Incomplete CUDA Shim",
+            ComputeCapability { major: 8, minor: 9 },
+            DriverApiVersion(12_060),
+            || formation_for(89, (12, 9), &nvrtc_12_9),
+            || {
+                Err(crate::graph_cost::GraphSupportError::MissingSymbol(
+                    "cuGraphAddKernelNode_v2",
+                ))
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                &missing_symbol_err,
+                TargetError::UnsupportedDriver(reason)
+                    if reason.contains("cuGraphAddKernelNode_v2")
+            ),
+            "unexpected missing-symbol error: {missing_symbol_err:?}"
+        );
+
+        // Transiently busy device maps to DeviceBusy rather than UnsupportedDriver.
+        let busy_err = admit_device_with(
+            "RTX 4090",
+            ComputeCapability { major: 8, minor: 9 },
+            DriverApiVersion(12_060),
+            || formation_for(89, (12, 9), &nvrtc_12_9),
+            || Err(crate::graph_cost::GraphSupportError::Busy("device busy".into())),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&busy_err, TargetError::DeviceBusy(reason) if reason.contains("device busy")),
+            "unexpected busy error: {busy_err:?}"
         );
     }
 }

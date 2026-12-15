@@ -36,6 +36,28 @@ float reduce_group_sum(float value, const uint partials) {
     return total;
 }
 
+// Inlined fixed-order workgroup sum directly inside the caller's function body
+// (exact same xor-16..1 butterfly + subgroup-index sum as `reduce_group_sum`).
+// Placing the leading `barrier()` before the butterfly both drains prior LDS
+// reads and hardware-reconverges lanes ahead of `subgroupShuffleXor` (without
+// relying on `MaximallyReconvergesKHR`), while keeping every `OpControlBarrier`
+// and subgroup operation out of non-inlined helper calls on drivers with
+// `inline_calls = false` (`AMD_PROPRIETARY` LLPC).
+#define REDUCE_GROUP_SUM_INLINE(VALUE, PARTIALS, OUT_TOTAL)                  \
+    {                                                                        \
+        barrier();                                                           \
+        float _rgs_val = (VALUE);                                            \
+        [[unroll]] for (uint _rgs_m = 16u; _rgs_m > 0u; _rgs_m >>= 1u)       \
+            _rgs_val = _rgs_val + subgroupShuffleXor(_rgs_val, _rgs_m);      \
+        if (SEISMIC_LANE == 0u)                                              \
+            seismic_shared_f32[(PARTIALS) + SEISMIC_SUBGROUP] = _rgs_val;    \
+        barrier();                                                           \
+        float _rgs_tot = 0.0;                                                \
+        for (uint _rgs_s = 0u; _rgs_s < SEISMIC_SUBGROUPS; ++_rgs_s)         \
+            _rgs_tot += seismic_shared_f32[(PARTIALS) + _rgs_s];             \
+        OUT_TOTAL = _rgs_tot;                                                \
+    }
+
 float reduce_group_max(float value, const uint partials) {
     value = seismic_subgroup_max(value);
     barrier();
@@ -50,16 +72,18 @@ float reduce_group_max(float value, const uint partials) {
 
 // Maximum of one unsigned value per invocation, as `reduce_group_max` (a
 // group's peak, `nvfp4_peak`: its bits order NaN above +Inf, which no
-// float maximum here keeps).
+// float maximum here keeps). `partials` is an offset in words into
+// `seismic_shared_u32` with room for one word per subgroup; keeping integer
+// bit patterns in `seismic_shared_u32` avoids float LDS NaN canonicalization.
 uint reduce_group_max_u32(uint value, const uint partials) {
     value = seismic_redux_max_u32(value);
     barrier();
     if (SEISMIC_LANE == 0u)
-        seismic_shared_f32[partials + SEISMIC_SUBGROUP] = uintBitsToFloat(value);
+        seismic_shared_u32[partials + SEISMIC_SUBGROUP] = value;
     barrier();
-    uint maximum = floatBitsToUint(seismic_shared_f32[partials]);
+    uint maximum = seismic_shared_u32[partials];
     for (uint s = 1u; s < SEISMIC_SUBGROUPS; ++s)
-        maximum = max(maximum, floatBitsToUint(seismic_shared_f32[partials + s]));
+        maximum = max(maximum, seismic_shared_u32[partials + s]);
     return maximum;
 }
 

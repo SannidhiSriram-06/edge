@@ -35,6 +35,29 @@ use crate::storage_thread::StorageThread;
 pub use open::LoadPools;
 pub(crate) use served::ServedBank;
 
+/// Lightweight per-stack import descriptors retained on `may_hold_homes()`
+/// elastic banks (`!plan.resident`) so post-startup settlement and post-shrink
+/// regrowth can import missing experts directly into `home(stack) + expert`
+/// via the bounded `<= 16 MiB` native import path (`import_expert_ranges_bounded`).
+pub(crate) struct HomeRegionImport {
+    pub(crate) region: usize,
+    pub(crate) weight: crate::WeightPlan,
+    pub(crate) stored: crate::Stored,
+    pub(crate) entry: crate::native::AttestedImport,
+}
+
+pub(crate) struct HomeStackImport {
+    pub(crate) group: usize,
+    pub(crate) rep_layer: usize,
+    pub(crate) home: u64,
+    pub(crate) regions: Vec<HomeRegionImport>,
+}
+
+pub(crate) struct HomeImporter {
+    /// Indexed by physical stack id (`0..stack_count`).
+    pub(crate) stacks: Vec<HomeStackImport>,
+}
+
 /// Proof token that all mandatory load-phase allocations, uploads,
 /// `bind_head`, `measure_load`, and `warm_up` have completed.
 ///
@@ -240,6 +263,11 @@ pub(crate) struct ExpertBank {
     /// Single-owner device-VRAM mirror of `policy`, `tier`, and `map` words
     /// `0..5` on discrete CUDA (`None` on unified-memory / non-CUDA backends).
     mirror: Option<Arc<super::mirror::DeviceTableMirror>>,
+    /// Bounded disk importer for elastic `may_hold_homes()` banks (`!plan.resident`).
+    home_importer: Option<Arc<HomeImporter>>,
+    /// Ledger reclaimer holding the `CacheKind::Table` claim for pageable
+    /// `HostOverflow` RAM beyond the driver's pinned host-tier aperture.
+    overflow_reclaimer: Mutex<Option<Arc<super::overflow::HostOverflowReclaimer>>>,
     /// Hard load-phase barrier (`PHASE_LOADING` until [`Self::seal_load`] is
     /// called with [`LoadComplete`], then `PHASE_SERVING`).
     phase: std::sync::atomic::AtomicU8,
@@ -255,6 +283,9 @@ impl Drop for ExpertBank {
     /// the bank's fields join as they drop, backs nothing more for a bank
     /// that is gone.
     fn drop(&mut self) {
+        if let Some(reclaimer) = self.overflow_reclaimer.lock().expect("overflow reclaimer").take() {
+            reclaimer.release_claim();
+        }
         for tier in BankTier::ALL {
             self.stop_growth(tier);
         }
@@ -334,6 +365,196 @@ impl ExpertBank {
         self.phase.store(PHASE_SERVING, Ordering::Release);
     }
 
+    /// Whether every streamed layer currently has `POLICY_WHOLE == 1` published
+    /// (every expert seated at `home(stack) + expert` and dispatching
+    /// `RunStage::Resident`).
+    pub(crate) fn all_whole_published(&self) -> bool {
+        self.watcher.shared().all_whole_published()
+    }
+
+    /// Whether this elastic bank has grown enough backed VRAM records for at
+    /// least one group to fit all of its experts (`group_fits_all_experts`)
+    /// while `POLICY_WHOLE` is not yet published across all layers.
+    pub(crate) fn needs_rehome(&self) -> bool {
+        if !self.is_serving() || !self.plan.may_hold_homes() || self.all_whole_published() {
+            return false;
+        }
+        let slots = self.slots();
+        (0..self.plan.groups().len()).any(|group| {
+            let total_experts: u64 = self.plan.member_experts(group).sum();
+            total_experts > 0 && self.counts.records_at(group, slots) >= total_experts
+        })
+    }
+
+    /// At a quiet step boundary (`steps_idle()`), rehome displaced experts to
+    /// `home(stack) + expert` (zero-copy pointer swaps for `>= lent`, wave
+    /// copies for `0..lent`) and load any missing experts directly into their
+    /// home slots (from `HostTier` first on discrete GPUs, then bounded
+    /// `<= 16 MiB` disk import), publishing `POLICY_WHOLE = 1` and syncing
+    /// `DeviceTableMirror`.
+    ///
+    /// When `allow_disk_fill` is `false` (during active request decode), any
+    /// group requiring synchronous SSD reads (`!plan.from_disk.is_empty()`) is
+    /// skipped so decode never stalls on disk I/O; groups whose missing experts
+    /// are already resident in VRAM or `HostTier` still rehome immediately.
+    /// On tiered banks while `HostTier` is actively growing (`host_growing()`),
+    /// disk fills are likewise deferred until `HostTier` lands.
+    pub(crate) fn rehome_and_fill_homes(
+        &self,
+        ledgers: &crate::memory::ledger::DeviceLedgers,
+        allow_disk_fill: bool,
+    ) -> Result<bool, String> {
+        if !self.needs_rehome() || !self.watcher.shared().in_gap() {
+            return Ok(false);
+        }
+        let allow_disk = allow_disk_fill && !(self.plan.tiered() && self.host_growing());
+        let changed = self.watcher.shared().run_rehome_transaction(|plans, committed| {
+            ledgers.with_transient_charges(&self.device, crate::memory::ledger::CommittedKind::Upload, |charges| {
+                let mut transfer: Option<seismic::Transfer> = None;
+                for plan in plans {
+                    if !allow_disk && !plan.from_disk.is_empty() {
+                        continue;
+                    }
+                    let group = plan.group;
+                    committed.push(super::watcher::CommittedGroupRehome {
+                        group,
+                        moved: Vec::new(),
+                        loaded: Vec::new(),
+                    });
+                    let group_commit = committed.last_mut().expect("just pushed");
+                    if !plan.moved.is_empty() {
+                        let slot_moves: Vec<(usize, usize)> =
+                            plan.moved.iter().map(|&(_, old, new)| (old, new)).collect();
+                        self.stores
+                            .permute_slots(group, &slot_moves, plan.free_slot, charges)
+                            .map_err(|error| format!("rehome permute_slots failed for group {group}: {error}"))?;
+                        group_commit.moved = plan.moved.clone();
+                    }
+                if !plan.from_host.is_empty() {
+                    if let Some(host_stores) = &self.host_stores {
+                        if transfer.is_none() {
+                            transfer = Some(
+                                seismic::Transfer::new(&self.device)
+                                    .map_err(|error| format!("rehome host->bank transfer open failed: {error}"))?,
+                            );
+                        }
+                        let transfer = transfer.as_ref().expect("transfer initialized");
+                        let region_count = self.stores.region_count(group);
+                        const BATCH_EXPERTS: usize = 64;
+                        for chunk in plan.from_host.chunks(BATCH_EXPERTS) {
+                            let mut pairs: Vec<(Tensor, Tensor)> = Vec::with_capacity(chunk.len() * region_count);
+                            for &(_, host_rec, home_slot) in chunk {
+                                for region in 0..region_count {
+                                    let src = host_stores
+                                        .view(group, region, host_rec as usize)
+                                        .ok_or_else(|| format!("host record {host_rec} of group {group} region {region} not held"))?;
+                                    let dst = self
+                                        .stores
+                                        .view(group, region, home_slot)
+                                        .ok_or_else(|| format!("home record {home_slot} of group {group} region {region} not held"))?;
+                                    pairs.push((src, dst));
+                                }
+                            }
+                            let items: Vec<seismic::TransferItem<'_>> = pairs
+                                .iter()
+                                .map(|(src, dst)| {
+                                    seismic::TransferItem::Run(seismic::TransferRun {
+                                        source: src,
+                                        source_offset: 0,
+                                        destination: dst,
+                                        destination_offset: 0,
+                                        bytes: src.byte_len(),
+                                    })
+                                })
+                                .collect();
+                            let ticket = transfer
+                                .copy(&items)
+                                .map_err(|error| format!("rehome host->bank copy failed for group {group}: {error}"))?;
+                            let done = transfer
+                                .wait(ticket, std::time::Duration::from_secs(60))
+                                .map_err(|error| format!("rehome host->bank wait failed for group {group}: {error}"))?;
+                            if !done {
+                                return Err(format!("rehome host->bank copy timed out for group {group}"));
+                            }
+                            group_commit
+                                .loaded
+                                .extend(chunk.iter().map(|&(staged, _, home_slot)| (staged, home_slot)));
+                        }
+                    }
+                }
+                if !plan.from_disk.is_empty() {
+                    let importer = self
+                        .home_importer
+                        .as_ref()
+                        .ok_or_else(|| format!("rehome disk import requested for group {group} without HomeImporter"))?;
+                    let homes = self
+                        .homes
+                        .as_ref()
+                        .ok_or_else(|| format!("rehome disk import requested for group {group} without homes"))?;
+                    for (stack, experts) in &plan.from_disk {
+                        if experts.is_empty() {
+                            continue;
+                        }
+                        let stack_import = importer
+                            .stacks
+                            .get(*stack)
+                            .ok_or_else(|| format!("rehome disk import stack {stack} out of range"))?;
+                        let mut ranges: Vec<(u64, u64)> = Vec::new();
+                        for &e in experts {
+                            match ranges.last_mut() {
+                                Some((_, end)) if *end == e => *end = e + 1,
+                                _ => ranges.push((e, e + 1)),
+                            }
+                        }
+                        let first = stack_import.home;
+                        let home_tensors = &homes[stack_import.rep_layer];
+                        for region_import in &stack_import.regions {
+                            let (_, home_tensor) = home_tensors
+                                .iter()
+                                .nth(region_import.region)
+                                .ok_or_else(|| format!("home tensor missing for stack {stack} region {}", region_import.region))?;
+                            let region = region_import.region;
+                            crate::programs::native_import::import_expert_ranges_bounded(
+                                &region_import.entry,
+                                charges,
+                                &region_import.weight,
+                                &region_import.stored,
+                                home_tensor,
+                                &ranges,
+                                &|expert| {
+                                    let slot = usize::try_from(first + expert)
+                                        .map_err(|_| "an expert record exceeds the host".to_owned())?;
+                                    self.stores
+                                        .view(stack_import.group, region, slot)
+                                        .ok_or_else(|| format!("home record {slot} of group {} is not held", stack_import.group))
+                                },
+                            )?;
+                        }
+                        let first_usize = usize::try_from(first)
+                            .map_err(|_| "an expert record exceeds the host".to_owned())?;
+                        group_commit
+                            .loaded
+                            .extend(experts.iter().map(|&e| ((*stack, e as usize), first_usize + e as usize)));
+                    }
+                }
+            }
+            Ok(())
+            })
+        })?;
+        if changed {
+            if let Some(mirror) = &self.mirror {
+                mirror.sync()?;
+            }
+            tracing::info!(
+                slots = self.slots(),
+                max_slots = self.plan.max_slots(),
+                all_whole = self.all_whole_published(),
+                "rehomed elastic expert bank into home records"
+            );
+        }
+        Ok(changed)
+    }
+
     /// A tier copy takes `blocks` from now on (`assessment::TierCopyCosts`,
     /// which the job measured).
     pub fn tier_copy_blocks(&self, blocks: u32) -> Result<(), seismic::TensorError> {
@@ -371,11 +592,12 @@ impl ExpertBank {
         direct_tier: bool,
     ) -> Result<UnifiedDecodeFlight, String> {
         let group = self.plan.layers()[layer].group;
+        let layer_resolved = self.watcher.shared().layer_resolved(layer);
         let reactor = self
             .decode_reactor
             .as_ref()
             .ok_or_else(|| "prepare_unified_decode_flight called without async DecodeReactor".to_string())?;
-        reactor.prepare_flight(group, layer, sequence, rows, mask_hits_back, direct_tier)
+        reactor.prepare_flight(group, layer, sequence, rows, mask_hits_back, direct_tier, layer_resolved)
     }
 
     /// Commit a reserved unified decode flight after its GPU submission
@@ -583,6 +805,98 @@ impl ExpertBank {
         self.watcher.shared().device_convert(lines);
     }
 
+    /// Install measured tier-copy launch blocks and copy costs (`TierCopyCosts`)
+    /// into this bank, updating both GPU copy-grid block counts and
+    /// `ExpertTransport`'s tier-service prices. Single owner shared by
+    /// `ServedBank` (`P = 1`) and `ShardedMeshExecutor` (`P >= 2`).
+    pub(crate) fn apply_tier_copy(&self, costs: &crate::assessment::TierCopyCosts) -> Result<(), seismic::TensorError> {
+        // The grid first: a copy is priced only by the blocks the device
+        // launches it with.
+        self.tier_copy_blocks(costs.blocks)?;
+        let shared = self.watcher.shared();
+        if let Some(priced) = shared.priced() {
+            let launch = shared.launch_prices();
+            self.transport.update_tier_service_prices(
+                costs,
+                &priced,
+                launch.as_ref(),
+                self.slots(),
+                self.plan.selected(),
+            );
+        }
+        shared.price_copy(costs);
+        Ok(())
+    }
+
+    /// Install measured per-layer expert lines, pass timings, and launch prices
+    /// into this bank. Single owner shared by `ServedBank` (`P = 1`) and
+    /// `ShardedMeshExecutor` (`P >= 2`).
+    pub(crate) fn apply_price(
+        &self,
+        lines: Option<std::sync::Arc<[magnitude_cost_model::ExpertLines]>>,
+        pass: Option<magnitude_cost_model::ExpertPass>,
+        prices: Option<magnitude_cost_model::LaunchPrices>,
+    ) {
+        let shared = self.watcher.shared();
+        if let (Some(copy), Some(priced)) = (shared.copy(), lines.as_deref()) {
+            let launch = prices.clone().or_else(|| shared.launch_prices());
+            self.transport.update_tier_service_prices(
+                &copy,
+                priced,
+                launch.as_ref(),
+                self.slots(),
+                self.plan.selected(),
+            );
+        }
+        shared.price(lines, pass, prices);
+    }
+
+    /// Apply a complete [`crate::LoadMeasures`] snapshot (`tier_copy`, `price`,
+    /// `device_convert`) to this bank.
+    pub fn apply_measures(&self, measures: &crate::LoadMeasures) -> Result<(), String> {
+        let Some(experts) = measures.experts.as_ref() else {
+            return Ok(());
+        };
+        tracing::info!(
+            read = experts.read.why().as_deref().unwrap_or("measured"),
+            lines = experts.lines.why().as_deref().unwrap_or("measured"),
+            pass = experts.pass.why().as_deref().unwrap_or("measured"),
+            tier_copy = experts.tier_copy.why().as_deref().unwrap_or("measured"),
+            convert = experts.convert.why().as_deref().unwrap_or("measured"),
+            "the experts are priced"
+        );
+        if let Some(Some(costs)) = experts.tier_copy.measured() {
+            self.apply_tier_copy(costs)
+                .map_err(|error| format!("a list grid's blocks: {error}"))?;
+        }
+        let prices = measures.costs.as_ref().ok().map(|costs| costs.prices.clone());
+        self.apply_price(
+            experts.lines.measured().cloned(),
+            experts.pass.measured().cloned(),
+            prices,
+        );
+        if let Some(Some(lines)) = experts.convert.measured() {
+            self.device_convert(lines);
+        }
+        Ok(())
+    }
+
+    /// Notify this bank's watcher that a drafter pass is running for
+    /// approximately `estimated_seconds`, opening idle carryover prefetching.
+    pub(crate) fn draft_window(&self, estimated_seconds: f64) {
+        self.watcher.shared().draft_window(estimated_seconds);
+    }
+
+    /// Notify this bank's watcher of drafted/anchor tokens for `request` so
+    /// token-conditioned cross-burst foresight prefetches ahead of verify.
+    pub(crate) fn draft_tokens(
+        &self,
+        request: crate::operation::RequestId,
+        tokens: &[crate::operation::TokenId],
+    ) {
+        self.watcher.shared().draft_tokens(request, tokens.to_vec());
+    }
+
     /// Each streamed layer's host lines as the load measured them: what the
     /// load's misses are priced along, with the GPU's.
     pub fn lines(&self) -> std::sync::Arc<[crate::assessment::BankLines]> {
@@ -647,9 +961,11 @@ impl ExpertBank {
                 .ok_or_else(|| DomainError::invariant(format!("the {tier:?} pool's contract places in no store")))
                 .and_then(identity)
         };
+        let overflow = self.watcher.shared().overflow();
+        let overflow_bytes = overflow.bytes_held();
         charge(pooled(BankTier::Bank)?, self.charged());
         if self.host.is_some() {
-            charge(pooled(BankTier::Host)?, self.host_charged());
+            charge(pooled(BankTier::Host)?, self.host_charged().saturating_add(overflow_bytes));
         }
         for tensor in self.layout.lent.iter().flat_map(|lent| lent.iter().map(|(_, tensor)| tensor)) {
             let charges = tensor
@@ -661,13 +977,17 @@ impl ExpertBank {
             }
         }
         // Each physical stack's experts the bank holds and those its host tier
-        // holds alone, as the watcher published them together: the rest only
-        // the file holds. Count each physical stack once.
+        // or pageable `HostOverflow` holds alone (strictly disjoint:
+        // `VRAM ⊥ HostTier ⊥ HostOverflow`): the rest only the file holds.
+        // Count each physical stack once.
         let (held, alone) = self.watcher.shared().holdings();
         let mut disk_bytes = 0u64;
-        for &rep in self.plan.layers().stack_representatives() {
+        for (stack, &rep) in self.plan.layers().stack_representatives().iter().enumerate() {
             let layer = &self.plan.layers()[rep];
-            disk_bytes += (layer.experts - held[rep] as u64 - alone[rep] as u64) * self.stored_bytes_of(layer.group)?;
+            let resident = (held[rep] as u64)
+                .saturating_add(alone[rep] as u64)
+                .saturating_add(overflow.held_in_layer(stack) as u64);
+            disk_bytes += layer.experts.saturating_sub(resident) * self.stored_bytes_of(layer.group)?;
         }
         Ok(ExpertResidency {
             experts: self.plan.widest(),
@@ -686,7 +1006,7 @@ impl ExpertBank {
                     HostResidency {
                         slots,
                         ceiling: tier.ceiling,
-                        bytes: tier.stores.charged(),
+                        bytes: tier.stores.charged().saturating_add(overflow_bytes),
                         backing: tier.commitment.backing_running(),
                         last_resize: tier.last_resize,
                     }
@@ -729,7 +1049,8 @@ impl ExpertBank {
         let mut whole: Arc<[bool]> = Arc::from([]);
         let (steps, merges) = self.watcher.shared().begin(launches, &route, work, || {
             whole = self.resident()?;
-            Ok(ChainServing { whole: Arc::clone(&whole), has_homes, grouped }.scratch())
+            let serving = ChainServing { whole: Arc::clone(&whole), has_homes, grouped };
+            Ok(super::watcher::GroupServing { scratch: serving.scratch(), all_whole: serving.all_whole() })
         })?;
         if let Some(mirror) = &self.mirror {
             if let Err(err) = mirror.sync() {

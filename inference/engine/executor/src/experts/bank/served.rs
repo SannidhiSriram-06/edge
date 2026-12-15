@@ -1,7 +1,7 @@
 use super::{ExpertBank, HeldTable};
 use magnitude_cost_model::LiveDecode;
 use crate::planning::BankTier;
-use crate::domain::{BankHolding, BankResize, BankResized, BankStep, DomainError, ElasticBank, ExpertResidency, ResizeTimes, TableResidency};
+use crate::domain::{BankHolding, BankResize, BankResized, BankStep, DomainError, ElasticBank, ExpertResidency, GrowthMode, ResizeTimes, TableResidency};
 use crate::experts::derived::{BankShape, HoldingTarget};
 use crate::memory::ledger::{CacheReclaimer, Claim, CommittedKind, DeviceLedgers, ReclaimError, ReclaimOutcome, Recorded, ReliefBoundary};
 use crate::CompletionWake;
@@ -96,6 +96,9 @@ impl CacheReclaimer for TableReclaimer {
 pub(crate) struct ServedBank {
     bank: Arc<ExpertBank>,
     tables: Vec<HeldTable>,
+    /// Whether the domain's ledgers have a separate host-staging store
+    /// (discrete GPUs) rather than unified device+host memory.
+    split_host: bool,
     /// The resizes of tables done when asked, each until an advance
     /// reports it, in the order they were done.
     finished: Mutex<std::collections::VecDeque<BankResized>>,
@@ -136,6 +139,7 @@ impl ServedBank {
         let served = Self {
             bank,
             tables,
+            split_host: ledgers.has_separate_host(),
             finished: Mutex::default(),
             _floors: Vec::new(),
         };
@@ -378,6 +382,10 @@ impl ElasticBank for ServedBank {
         self.bank.slots()
     }
 
+    fn all_whole_published(&self) -> bool {
+        self.bank.all_whole_published()
+    }
+
     #[cfg(test)]
     fn starve(&self, duration: std::time::Duration) -> bool {
         self.bank.starve(duration);
@@ -395,18 +403,7 @@ impl ElasticBank for ServedBank {
     }
 
     fn price(&self, lines: Option<std::sync::Arc<[magnitude_cost_model::ExpertLines]>>, pass: Option<magnitude_cost_model::ExpertPass>, prices: Option<magnitude_cost_model::LaunchPrices>) {
-        let shared = self.bank.watcher.shared();
-        if let (Some(copy), Some(priced)) = (shared.copy(), lines.as_deref()) {
-            let launch = prices.clone().or_else(|| shared.launch_prices());
-            self.bank.transport.update_tier_service_prices(
-                &copy,
-                priced,
-                launch.as_ref(),
-                self.bank.slots(),
-                self.bank.plan.selected(),
-            );
-        }
-        shared.price(lines, pass, prices);
+        self.bank.apply_price(lines, pass, prices);
     }
 
     fn value(&self, value: crate::memory::ledger::Value) {
@@ -426,11 +423,11 @@ impl ElasticBank for ServedBank {
     }
 
     fn draft_window(&self, estimated_seconds: f64) {
-        self.bank.watcher.shared().draft_window(estimated_seconds);
+        self.bank.draft_window(estimated_seconds);
     }
 
     fn draft_tokens(&self, request: crate::operation::RequestId, tokens: &[crate::operation::TokenId]) {
-        self.bank.watcher.shared().draft_tokens(request, tokens.to_vec());
+        self.bank.draft_tokens(request, tokens);
     }
 
     fn stop_growths(&self) {
@@ -456,24 +453,9 @@ impl ElasticBank for ServedBank {
     }
 
     fn tier_copy(&self, costs: &crate::assessment::TierCopyCosts) -> Result<(), DomainError> {
-        // The grid first: a copy is priced only by the blocks the device
-        // launches it with.
         self.bank
-            .tier_copy_blocks(costs.blocks)
-            .map_err(|error| DomainError::from_tensor("a list grid's blocks", error))?;
-        let shared = self.bank.watcher.shared();
-        if let Some(priced) = shared.priced() {
-            let launch = shared.launch_prices();
-            self.bank.transport.update_tier_service_prices(
-                costs,
-                &priced,
-                launch.as_ref(),
-                self.bank.slots(),
-                self.bank.plan.selected(),
-            );
-        }
-        shared.price_copy(costs);
-        Ok(())
+            .apply_tier_copy(costs)
+            .map_err(|error| DomainError::from_tensor_for("a list grid's blocks", error, self.split_host))
     }
 
     fn device_convert(&self, lines: &[magnitude_cost_model::RecordLine]) {
@@ -583,7 +565,12 @@ impl ElasticBank for ServedBank {
                 owed: owed_for(BankHolding::Host, self.above_floor(BankHolding::Host, host)?),
                 prefill_reserve: plan.prefill_idle_host_bytes,
                 device_headroom: self.bank.device.host_tier_headroom(),
-                shape: BankShape::host(host_block, ceiling, bound, plan.whole_at(at)),
+                shape: BankShape::host(
+                    host_block,
+                    ceiling,
+                    bound,
+                    plan.whole_at(at) && self.bank.all_whole_published(),
+                ),
                 charge: Box::new(move |slots| counts.host_charge(slots)),
             });
         }
@@ -651,7 +638,7 @@ impl ElasticBank for ServedBank {
         self.bank.plan.streamed_layers(lines)
     }
 
-    fn grow(&self, ledgers: &DeviceLedgers, holding: BankHolding, to: u64, wake: CompletionWake) -> Result<BankStep, DomainError> {
+    fn grow(&self, ledgers: &DeviceLedgers, holding: BankHolding, to: u64, mode: GrowthMode, wake: CompletionWake) -> Result<BankStep, DomainError> {
         // Hard load-phase barrier: refuse elastic growth until `seal_load(LoadComplete)`.
         if !self.bank.is_serving() {
             return Ok(BankStep::Deferred);
@@ -684,7 +671,7 @@ impl ElasticBank for ServedBank {
         // synchronous admission reclaim can reclaim a running growth.
         self.bank.cache.grow(holding, claim);
         let step = match holding {
-            BankHolding::Experts => self.bank.grow(to, ledger.clone(), wake),
+            BankHolding::Experts => self.bank.grow(to, ledger.clone(), mode, wake),
             BankHolding::Table { table: index } => self.resize_table(index, to, Instant::now(), Duration::ZERO, wake),
             BankHolding::Host => self.bank.grow_host(to, ledger.clone(), wake),
         };
@@ -737,6 +724,13 @@ impl ElasticBank for ServedBank {
 
     fn wants_gap(&self) -> bool {
         self.bank.watcher.shared().policy_staged()
+            || (self.bank.needs_rehome() && !(self.bank.plan.tiered() && self.bank.host_growing()))
+    }
+
+    fn settle_homes(&self, ledgers: &DeviceLedgers, allow_disk_fill: bool) -> Result<bool, DomainError> {
+        self.bank
+            .rehome_and_fill_homes(ledgers, allow_disk_fill)
+            .map_err(DomainError::invariant)
     }
 
     fn cover(&self) -> crate::ExpertCover {
