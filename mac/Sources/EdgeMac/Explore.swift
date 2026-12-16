@@ -167,6 +167,7 @@ struct ModelDetail: View {
     @ObservedObject var pages: PagesStore
     let model: LocalModel
     @StateObject private var store = RungStore()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let assessment = model.servingState.assessment
@@ -195,6 +196,8 @@ struct ModelDetail: View {
                     ForEach(store.rungs.filter(\.fits)) { rung in Text("\(contextLabel(rung.tokens)) · \(formatBytes(rung.memoryBytes))").tag(rung.tokens) }
                 }
             }
+            Button { pages.detail = nil; openWindow(id: "versions", value: model.modelId) } label: { Label("All versions on this Mac", systemImage: "square.stack") }
+                .buttonStyle(EdgeButton(height: 30))
             if model.modelId.hasPrefix("hf:") {
                 Button("Explore other versions") {
                     pages.exploreQuery = model.modelId.dropFirst(3).split(separator: "/").prefix(2).joined(separator: "/")

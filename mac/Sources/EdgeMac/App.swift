@@ -418,6 +418,10 @@ struct MainWindow: View {
                     Button("Settings…") { AppModel.shared.openSettings() }.keyboardShortcut(",")
                 }
             }
+        WindowGroup("Model versions", id: "versions", for: String.self) { $modelId in
+            if let modelId { VersionsView(modelId: modelId, pages: AppModel.shared.pages) }
+        }
+        .defaultSize(width: 1080, height: 660)
         MenuBarExtra("Edge", systemImage: "cpu") { TrayMenu(app: .shared, pages: AppModel.shared.pages) }
     }
 }

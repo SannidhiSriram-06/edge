@@ -187,12 +187,20 @@ struct Assessment: Decodable {
         let performance: Performance?
     }
     struct Served: Decodable { let contextLength: Int? }
-    struct Placement: Decodable { let deviceBytes: Double; let hostBytes: Double; let diskBytes: Double }
+    struct Placement: Decodable { let deviceBytes: Double; let hostBytes: Double; let diskBytes: Double; let lookupDiskBytes: Double? }
     let _tag: String
     let memory: Memory?
     let residency: Residency?
     let served: Served?
     let placement: Placement?
+    /// Only on a version that doesn't fit: what it would need, and how far short this Mac is.
+    let totalRequiredBytes: Double?
+    let deficitBytes: Double?
+
+    /// Memory the version takes while loaded: weights kept in memory, context and overhead.
+    var memoryBytes: Double? { memory?.totalRequiredBytes ?? totalRequiredBytes }
+    /// What it reads from the SSD while running instead of holding in memory.
+    var diskBytes: Double? { placement.map { $0.diskBytes + ($0.lookupDiskBytes ?? 0) } }
 
     var wordsPerSecond: Int? { residency?.performance?.samples?.first.map { Int(($0.estimatedTokensPerSecond * 0.75).rounded()) } }
 }
@@ -233,6 +241,8 @@ struct ContextRungs: Decodable {
         let tokens: Int
         let fits: Bool
         let memoryBytes: Double
+        let shortfallBytes: Double?
+        let placement: Assessment.Placement?
         var id: Int { tokens }
     }
     let rungs: [Rung]

@@ -158,6 +158,7 @@ import SwiftUI
 private let installedStates = ["Installed", "External"]
 
 struct ModelsPage: View {
+    @Environment(\.openWindow) private var openWindow
     @ObservedObject var store: PagesStore
     @ObservedObject var chat: ChatStore
 
@@ -273,6 +274,8 @@ struct ModelsPage: View {
             Text(formatBytes(model.storageBytes > 0 ? model.storageBytes : model.acquisitionState.progress?.totalBytes ?? 0)).font(.mono(13)).foregroundStyle(Palette.soft).frame(width: 80, alignment: .leading)
             Group { if let assessment = model.servingState.assessment { FitPill(fit: Fit(assessment, unifiedBytes: store.hardware?.unifiedGpuCapacityBytes)) } }.frame(width: 130, alignment: .leading)
             HStack(spacing: 8) { actions(model) }.frame(width: 190, alignment: .trailing)
+            Button { openWindow(id: "versions", value: model.modelId) } label: { Image(systemName: "square.stack") }
+                .buttonStyle(EdgeButton(kind: .ghost, height: 34, square: true)).help("All versions and how they load on this Mac")
             Button { store.detail = model.modelId } label: { Image(systemName: "info.circle") }
                 .buttonStyle(EdgeButton(kind: .ghost, height: 34, square: true)).help("Details")
                 .popover(isPresented: Binding(get: { store.detail == model.modelId }, set: { if !$0 { store.detail = nil } })) {
