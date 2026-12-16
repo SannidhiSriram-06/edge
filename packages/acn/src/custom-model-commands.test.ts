@@ -362,7 +362,7 @@ const harness = (options: {
 describe("finding models", () => {
   it("lists search results as Hugging Face does, with their uploader, developer, and base", async () => {
     const { run } = harness()
-    const result = await run((commands) => commands.searchHuggingFace({ query: "qwen", limit: Option.none(), cursor: Option.none() }))
+    const result = await run((commands) => commands.searchHuggingFace({ query: "qwen", limit: Option.none(), cursor: Option.none(), sort: Option.none(), task: Option.none(), license: Option.none(), minParameters: Option.none(), maxParameters: Option.none() }))
     expect(result.results[0]).toMatchObject({
       repository: "HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive",
       commit: "c",
@@ -385,7 +385,7 @@ describe("finding models", () => {
         body: { error: { type: "server_error", code: "inventory_error", message: "reqwest::Error { kind: Request, url: https://huggingface.co/api/models, source: dns error }" } },
       },
     })
-    const result = await run((commands) => commands.searchHuggingFace({ query: "qwen", limit: Option.none(), cursor: Option.none() }).pipe(Effect.either))
+    const result = await run((commands) => commands.searchHuggingFace({ query: "qwen", limit: Option.none(), cursor: Option.none(), sort: Option.none(), task: Option.none(), license: Option.none(), minParameters: Option.none(), maxParameters: Option.none() }).pipe(Effect.either))
     expect(result._tag === "Left" && result.left).toMatchObject({
       _tag: "ModelSourceUnavailable",
       reason: "SourceUnreachable",
@@ -396,7 +396,7 @@ describe("finding models", () => {
     const unreachableService = harness({
       searchFailure: { _tag: "GeneratedClientTransportError", message: "ECONNREFUSED" },
     })
-    const serviceResult = await unreachableService.run((commands) => commands.searchHuggingFace({ query: "qwen", limit: Option.none(), cursor: Option.none() }).pipe(Effect.either))
+    const serviceResult = await unreachableService.run((commands) => commands.searchHuggingFace({ query: "qwen", limit: Option.none(), cursor: Option.none(), sort: Option.none(), task: Option.none(), license: Option.none(), minParameters: Option.none(), maxParameters: Option.none() }).pipe(Effect.either))
     expect(serviceResult._tag === "Left" && serviceResult.left).toMatchObject({
       _tag: "ModelSourceUnavailable",
       reason: "ServiceUnreachable",

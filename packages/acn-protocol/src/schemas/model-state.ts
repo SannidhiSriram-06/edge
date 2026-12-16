@@ -1458,6 +1458,16 @@ export type HuggingFaceSearchResult = typeof HuggingFaceSearchResultSchema.Type
 /** The longest search query Hugging Face accepts, in UTF-8 bytes. */
 export const HUGGING_FACE_SEARCH_QUERY_MAXIMUM_BYTES = 200
 
+/** The order of search results, each Hugging Face's own, most first. */
+export const HuggingFaceSearchSortSchema = Schema.Literal("trending", "downloads", "likes", "updated", "created")
+export type HuggingFaceSearchSort = typeof HuggingFaceSearchSortSchema.Type
+
+export const HuggingFaceSearchTaskSchema = Schema.Literal("text_generation", "image_text_to_text")
+export type HuggingFaceSearchTask = typeof HuggingFaceSearchTaskSchema.Type
+
+/** A license identifier as Hugging Face tags it, such as `apache-2.0`. */
+export const HuggingFaceLicenseSchema = Schema.String.pipe(Schema.pattern(/^[A-Za-z0-9._-]{1,64}$/))
+
 /** A Hugging Face search query: within the length Hugging Face accepts. */
 export const HuggingFaceSearchQuerySchema = Schema.String.pipe(Schema.filter(
   (query) => new TextEncoder().encode(query).length <= HUGGING_FACE_SEARCH_QUERY_MAXIMUM_BYTES,

@@ -6501,6 +6501,27 @@
           },
           "cursor": {
             "type": "string"
+          },
+          "sort": {
+            "$ref": "#/components/schemas/HuggingFaceSearchSort",
+            "description": "Absent: trending for an empty query, else most downloaded."
+          },
+          "task": {
+            "$ref": "#/components/schemas/HuggingFaceSearchTask"
+          },
+          "license": {
+            "type": "string",
+            "description": "A license identifier as the Hub tags it, such as `apache-2.0`."
+          },
+          "minParameters": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "maxParameters": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -6800,6 +6821,25 @@
           }
         },
         "additionalProperties": false
+      },
+      "HuggingFaceSearchSort": {
+        "type": "string",
+        "description": "The order of search results, each the Hub's own, most first.",
+        "enum": [
+          "trending",
+          "downloads",
+          "likes",
+          "updated",
+          "created"
+        ]
+      },
+      "HuggingFaceSearchTask": {
+        "type": "string",
+        "description": "The Hub task a search is narrowed to.",
+        "enum": [
+          "text_generation",
+          "image_text_to_text"
+        ]
       },
       "IcnBinaryIdentity": {
         "type": "object",

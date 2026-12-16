@@ -196,6 +196,21 @@ struct Assessment: Decodable {
     /// Only on a version that doesn't fit: what it would need, and how far short this Mac is.
     let totalRequiredBytes: Double?
     let deficitBytes: Double?
+    /// Only on a version the engine can't run: every feature of its files it lacks.
+    struct Reason: Decodable { let _tag: String }
+    let reasons: [Reason]?
+
+    /// Why the engine can't run this version, so that it doesn't read as a lack of memory.
+    var refusal: String? {
+        reasons?.first.map {
+            switch $0._tag {
+            case "WeightTypes": "weight format not supported"
+            case "Architecture": "architecture not supported"
+            case "Tokenizer", "ChatTemplate": "tokenizer not supported"
+            default: "model feature not supported"
+            }
+        }
+    }
 
     /// Memory the version takes while loaded: weights kept in memory, context and overhead.
     var memoryBytes: Double? { memory?.totalRequiredBytes ?? totalRequiredBytes }

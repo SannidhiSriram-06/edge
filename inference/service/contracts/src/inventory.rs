@@ -17,6 +17,7 @@ pub use schema::{
     HuggingFaceAccess,
     HuggingFaceBaseRelation, HuggingFaceCredential, HuggingFaceModelBase,
     HuggingFaceModelSearchRequest, HuggingFaceModelSearchResult, HuggingFaceModelSearchResults,
+    HuggingFaceSearchSort, HuggingFaceSearchTask,
     HuggingFaceRecommendedVersion, HuggingFaceRepositoryCheck, HuggingFaceRepositoryCheckRequest,
     HuggingFaceRepositoryFile, HuggingFaceRepositoryRequest, HuggingFaceRepositorySnapshot,
     MemoryDomainId, SetHardwareDevicesRequest,
@@ -462,7 +463,7 @@ mod schema {
     }
 
     #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
     pub struct HuggingFaceModelSearchRequest {
         pub query: String,
@@ -470,6 +471,44 @@ mod schema {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "openapi", schema(nullable = false))]
         pub cursor: Option<String>,
+        /// Absent: trending for an empty query, else most downloaded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false))]
+        pub sort: Option<HuggingFaceSearchSort>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false))]
+        pub task: Option<HuggingFaceSearchTask>,
+        /// A license identifier as the Hub tags it, such as `apache-2.0`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false))]
+        pub license: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false))]
+        pub min_parameters: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "openapi", schema(nullable = false))]
+        pub max_parameters: Option<u64>,
+    }
+
+    /// The order of search results, each the Hub's own, most first.
+    #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum HuggingFaceSearchSort {
+        Trending,
+        Downloads,
+        Likes,
+        Updated,
+        Created,
+    }
+
+    /// The Hub task a search is narrowed to.
+    #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum HuggingFaceSearchTask {
+        TextGeneration,
+        ImageTextToText,
     }
 
     /// How a repository derives from its base model, as the Hub's `baseModels` states it; `unknown`

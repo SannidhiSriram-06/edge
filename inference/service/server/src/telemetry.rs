@@ -542,6 +542,7 @@ mod tests {
                 query: "model".to_owned(),
                 limit: 5,
                 cursor: None,
+                ..Default::default()
             })
             .await;
         tracing::warn!(?search, "search");

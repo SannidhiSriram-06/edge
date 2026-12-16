@@ -5879,6 +5879,7 @@ async fn a_check_refuses_a_repository_whose_header_the_engine_refuses() {
             query: "llama".to_owned(),
             limit: 10,
             cursor: None,
+            ..Default::default()
         },
     )
     .await
@@ -6022,6 +6023,7 @@ async fn a_check_does_not_refuse_a_split_gguf_for_tensors_in_sibling_shards() {
             query: "llama".to_owned(),
             limit: 10,
             cursor: None,
+            ..Default::default()
         },
     )
     .await

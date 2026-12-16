@@ -13,6 +13,7 @@ use magnitude_service_contracts::{
     ComponentRelationship, ComponentRole, ContentIdentity, HuggingFaceCredential,
     HuggingFaceModelCatalog,
     HuggingFaceBaseRelation, HuggingFaceModelBase, HuggingFaceModelSearchRequest,
+    HuggingFaceSearchSort, HuggingFaceSearchTask,
     HuggingFaceModelSearchResult, HuggingFaceModelSearchResults, HuggingFaceRepositoryCheck,
     HuggingFaceRepositoryCheckRequest, HuggingFaceRepositoryFile, HuggingFaceRepositoryRequest, HuggingFaceRepositorySnapshot,
     Integrity, InventoryEntryId, InventoryError, ModelComponent, ModelLocation, ModelPreviewSource,
@@ -53,6 +54,23 @@ const CONCURRENT_CHECKS: usize = 6;
 /// Times a check is run again after Hugging Face's rate limit cut it short, each once the limit's
 /// pause has passed.
 const RATE_LIMITED_CHECK_RETRIES: usize = 2;
+
+fn sort_parameter(sort: HuggingFaceSearchSort) -> &'static str {
+    match sort {
+        HuggingFaceSearchSort::Trending => "trendingScore",
+        HuggingFaceSearchSort::Downloads => "downloads",
+        HuggingFaceSearchSort::Likes => "likes",
+        HuggingFaceSearchSort::Updated => "lastModified",
+        HuggingFaceSearchSort::Created => "createdAt",
+    }
+}
+
+fn valid_license_tag(license: &str) -> bool {
+    (1..=64).contains(&license.len())
+        && license
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
 
 /// Live Hub search and immutable resolution for the service's API. Catalog publication and
 /// managed inventory do not depend on these queries.
@@ -109,9 +127,29 @@ impl HuggingFaceDiscovery {
             }
             pairs
                 .append_pair("filter", "gguf")
-                .append_pair("sort", if query.is_empty() { "trendingScore" } else { "downloads" })
+                .append_pair("sort", sort_parameter(request.sort.unwrap_or(if query.is_empty() {
+                    HuggingFaceSearchSort::Trending
+                } else {
+                    HuggingFaceSearchSort::Downloads
+                })))
                 .append_pair("direction", "-1")
                 .append_pair("limit", &request.limit.to_string());
+            if let Some(task) = request.task {
+                pairs.append_pair("pipeline_tag", match task {
+                    HuggingFaceSearchTask::TextGeneration => "text-generation",
+                    HuggingFaceSearchTask::ImageTextToText => "image-text-to-text",
+                });
+            }
+            if let Some(license) = &request.license {
+                pairs.append_pair("filter", &format!("license:{license}"));
+            }
+            if request.min_parameters.is_some() || request.max_parameters.is_some() {
+                let bounds: Vec<String> = [("min", request.min_parameters), ("max", request.max_parameters)]
+                    .into_iter()
+                    .filter_map(|(name, bound)| bound.map(|bound| format!("{name}:{bound}")))
+                    .collect();
+                pairs.append_pair("num_parameters", &bounds.join(","));
+            }
         }
         if let Some(cursor) = &request.cursor {
             url.query_pairs_mut().append_pair("cursor", cursor);
@@ -371,12 +409,18 @@ impl HuggingFaceModelCatalog for HuggingFaceDiscovery {
                     "Hugging Face search requires a query of at most {MAX_HUB_SEARCH_QUERY_BYTES} bytes and a limit between 1 and {MAX_HUB_SEARCH_RESULTS}"
                 )));
             }
+            if request.license.as_deref().is_some_and(|license| !valid_license_tag(license)) {
+                return Err(InventoryError::InvalidRequest(
+                    "a Hugging Face license filter is a license identifier".to_owned(),
+                ));
+            }
+            // The request is all the search reads, its query as normalized.
             let cache_key = format!(
-                "{}:{}:{}:{}",
-                query.to_lowercase(),
-                include_catalog,
-                request.limit,
-                request.cursor.as_deref().unwrap_or_default()
+                "{include_catalog}:{:?}",
+                HuggingFaceModelSearchRequest {
+                    query: query.to_lowercase(),
+                    ..request.clone()
+                }
             );
             {
                 let mut searches = self.searches.lock().await;
@@ -3980,6 +4024,7 @@ mod tests {
                     query: "repo".to_owned(),
                     limit: 5,
                     cursor: None,
+                    ..Default::default()
                 })
                 .await
                 .expect("search");
@@ -4255,6 +4300,7 @@ mod tests {
                 query: "llama".to_owned(),
                 limit: 10,
                 cursor: None,
+                ..Default::default()
             },
         )
         .await;
@@ -4327,6 +4373,59 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_search_sends_its_sort_and_filters_to_the_hub() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen_for_hub = Arc::clone(&seen);
+        let (endpoint, _) = serve_hub(move |path, query| {
+            (path == "/api/models").then(|| {
+                seen_for_hub.lock().unwrap().push(query.to_owned());
+                serde_json::json!([])
+            })
+        });
+        let (_temporary, store) = stub_store(endpoint).await;
+        let discovery = HuggingFaceDiscovery::new(
+            Arc::clone(&store),
+            RecognizedArchitectures::new(["llama"], []),
+            NoRefusals::new(),
+            CatalogLineage::new(Arc::clone(&store), catalog_with_target("catalog/Llama-GGUF", &"a".repeat(40))),
+            StubCatalog::empty(),
+            Arc::new(StubRecommendations(crate::search_shape::SearchRecommendation::Unknown)),
+        );
+        let plain = HuggingFaceModelSearchRequest {
+            query: "llama".to_owned(),
+            limit: 10,
+            ..Default::default()
+        };
+        let filtered = HuggingFaceModelSearchRequest {
+            sort: Some(HuggingFaceSearchSort::Likes),
+            task: Some(HuggingFaceSearchTask::ImageTextToText),
+            license: Some("apache-2.0".to_owned()),
+            min_parameters: Some(3_000_000_000),
+            max_parameters: Some(9_000_000_000),
+            ..plain.clone()
+        };
+        discovery.search(plain.clone()).await.expect("plain search");
+        discovery.search(filtered).await.expect("filtered search");
+        let recorded = seen.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 2, "a filtered search is not answered from the plain one's cache");
+        for part in [
+            "sort=likes",
+            "pipeline_tag=image-text-to-text",
+            "filter=license%3Aapache-2.0",
+            "num_parameters=min%3A3000000000%2Cmax%3A9000000000",
+        ] {
+            assert!(recorded[1].contains(part), "{part}: {}", recorded[1]);
+        }
+        let error = discovery
+            .search(HuggingFaceModelSearchRequest {
+                license: Some("mit&private=true".to_owned()),
+                ..plain
+            })
+            .await;
+        assert!(matches!(error, Err(InventoryError::InvalidRequest(_))), "{error:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn empty_search_queries_trending_ggufs_and_pasted_catalog_link_is_not_excluded() {
         let seen_queries = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let seen_for_hub = Arc::clone(&seen_queries);
@@ -4370,6 +4469,7 @@ mod tests {
                 query: "   ".to_owned(),
                 limit: 10,
                 cursor: None,
+                ..Default::default()
             })
             .await
             .expect("empty query trending search");
@@ -4388,6 +4488,7 @@ mod tests {
                 query: "https://huggingface.co/catalog/Llama-GGUF".to_owned(),
                 limit: 10,
                 cursor: None,
+                ..Default::default()
             })
             .await
             .expect("pasted catalog URL search");
@@ -4764,6 +4865,7 @@ mod tests {
                 query: "model".to_owned(),
                 limit: 10,
                 cursor: None,
+                ..Default::default()
             },
         )
         .await
@@ -5070,6 +5172,7 @@ mod tests {
                     query: query.to_owned(),
                     limit: 10,
                     cursor: None,
+                    ..Default::default()
                 })
                 .await
                 .unwrap();
@@ -5485,6 +5588,7 @@ mod tests {
                 query: "llama 8b".to_owned(),
                 limit: 10,
                 cursor: None,
+                ..Default::default()
             })
             .await
             .unwrap();

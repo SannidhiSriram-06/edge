@@ -1,8 +1,73 @@
 import SwiftUI
 
+/// How the search is ordered and narrowed, each choice one of Hugging Face's own.
+struct SearchOptions: Equatable {
+    enum Sort: String, CaseIterable {
+        case trending, downloads, likes, updated, created
+        var label: String {
+            switch self {
+            case .trending: "Trending"
+            case .downloads: "Most downloads"
+            case .likes: "Most likes"
+            case .updated: "Recently updated"
+            case .created: "Recently created"
+            }
+        }
+    }
+    enum ModelTask: String, CaseIterable {
+        case any, text_generation, image_text_to_text
+        var label: String {
+            switch self {
+            case .any: "Any task"
+            case .text_generation: "Text generation"
+            case .image_text_to_text: "Vision"
+            }
+        }
+    }
+    /// Parameter count, in billions.
+    enum Size: CaseIterable {
+        case any, small, medium, large, huge
+        var label: String {
+            switch self {
+            case .any: "Any size"
+            case .small: "Under 4B"
+            case .medium: "4B to 10B"
+            case .large: "10B to 35B"
+            case .huge: "Over 35B"
+            }
+        }
+        var billions: (min: Int?, max: Int?) {
+            switch self {
+            case .any: (nil, nil)
+            case .small: (nil, 4)
+            case .medium: (4, 10)
+            case .large: (10, 35)
+            case .huge: (35, nil)
+            }
+        }
+    }
+    static let licenses = [("", "Any license"), ("apache-2.0", "Apache 2.0"), ("mit", "MIT"), ("llama3.1", "Llama 3.1"),
+                           ("llama3.2", "Llama 3.2"), ("llama3.3", "Llama 3.3"), ("gemma", "Gemma")]
+
+    var sort = Sort.trending
+    var task = ModelTask.any
+    var size = Size.any
+    var license = ""
+
+    var payload: [String: Any] {
+        var fields: [String: Any] = ["sort": sort.rawValue]
+        if task != .any { fields["task"] = task.rawValue }
+        if !license.isEmpty { fields["license"] = license }
+        if let min = size.billions.min { fields["minParameters"] = min * 1_000_000_000 }
+        if let max = size.billions.max { fields["maxParameters"] = max * 1_000_000_000 }
+        return fields
+    }
+}
+
 /// Finding any GGUF model on Hugging Face, picking a version and context, and downloading it.
 @MainActor final class ExploreStore: ObservableObject {
     @Published var query = ""
+    @Published var options = SearchOptions()
     @Published var results: [SearchResults.Result] = []
     @Published var cursor: String?
     @Published var searching = false
@@ -14,14 +79,22 @@ import SwiftUI
     @Published var message: String?
     private var search: Task<Void, Never>?
 
+    /// A changed sort or filter searches, unless nothing is asked for any more: then the page is as it opened.
+    func narrow() {
+        if query.trimmingCharacters(in: .whitespaces).isEmpty && options == SearchOptions() {
+            search?.cancel()
+            searching = false; results = []; cursor = nil; inspection = nil; message = nil
+        } else { find() }
+    }
+
     func find(more: Bool = false) {
         let text = query.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { results = []; cursor = nil; return }
         // A link or `owner/repo` names one repository: inspect it instead of searching.
         if text.hasPrefix("http") || text.hasPrefix("/") || text.contains("/") { inspect(text); return }
         search?.cancel()
         searching = true; message = nil
-        var payload: [String: Any] = ["query": text, "limit": 20]
+        if !more { inspection = nil; results = []; cursor = nil }
+        var payload = options.payload.merging(["query": text, "limit": 20]) { $1 }
         if more, let cursor { payload["cursor"] = cursor }
         search = Task {
             do {
@@ -30,7 +103,10 @@ import SwiftUI
                 results = more ? results + page.results : page.results
                 cursor = page.nextCursor
                 if results.isEmpty { message = "No GGUF models match." }
-            } catch { message = error.localizedDescription }
+            } catch {
+                if Task.isCancelled { return }
+                message = error.localizedDescription
+            }
             searching = false
         }
     }
@@ -91,6 +167,23 @@ struct HuggingFaceSearch: View {
                 Button("Search") { store.find() }.buttonStyle(EdgeButton(kind: .primary))
                 if store.searching || store.inspecting != nil { ProgressView().controlSize(.small) }
             }
+            HStack(spacing: 10) {
+                Picker("Sort", selection: $store.options.sort) {
+                    ForEach(SearchOptions.Sort.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Task", selection: $store.options.task) {
+                    ForEach(SearchOptions.ModelTask.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Size", selection: $store.options.size) {
+                    ForEach(SearchOptions.Size.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("License", selection: $store.options.license) {
+                    ForEach(SearchOptions.licenses, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                if store.options != SearchOptions() { Button("Reset") { store.options = SearchOptions() }.buttonStyle(EdgeButton(kind: .ghost, height: 28)) }
+            }
+            .pickerStyle(.menu).labelsHidden().fixedSize().font(.sans(12.5))
+            .onChange(of: store.options) { _, _ in store.narrow() }
             Color.clear.frame(height: 0).task(id: pages.exploreQuery) {
                 if !pages.exploreQuery.isEmpty { store.query = pages.exploreQuery; pages.exploreQuery = ""; store.find() }
             }
@@ -140,6 +233,7 @@ struct HuggingFaceSearch: View {
                         Text(formatBytes(version.downloadBytes)).font(.mono(12.5)).foregroundStyle(Palette.soft).frame(width: 90, alignment: .leading)
                         if let assessment = version.assessment {
                             FitPill(fit: inspection.unsupportedArchitecture == nil ? Fit(assessment, unifiedBytes: pages.hardware?.unifiedGpuCapacityBytes) : .unsupported)
+                            if let why = assessment.refusal { Text(why).font(.sans(12.5)).foregroundStyle(Palette.faint) }
                             if let speed = assessment.wordsPerSecond { Text("~\(speed) words/s").font(.sans(12.5)).foregroundStyle(Palette.faint) }
                         }
                         if version.recommended { Pill(text: "Recommended", icon: "star") }
@@ -153,10 +247,11 @@ struct HuggingFaceSearch: View {
                     ForEach(store.rungs) { rung in Text("\(contextLabel(rung.tokens)) · \(formatBytes(rung.memoryBytes))\(rung.fits ? "" : " (too big)")").tag(rung.tokens) }
                 }.fixedSize()
                 Spacer()
-                let tooBig = inspection.versions.first { $0.label == store.version }?.assessment?._tag == "DoesNotFit"
+                let chosen = inspection.versions.first { $0.label == store.version }?.assessment
+                let tooBig = chosen?._tag == "DoesNotFit"
                 Button(tooBig ? "Download anyway" : "Download") {
                     store.download(force: tooBig) { pages.tab = "Your models"; Task { await pages.refreshModels() } }
-                }.buttonStyle(EdgeButton(kind: .primary, height: 44)).disabled(store.version == nil || inspection.unsupportedArchitecture != nil)
+                }.buttonStyle(EdgeButton(kind: .primary, height: 44)).disabled(store.version == nil || inspection.unsupportedArchitecture != nil || chosen?._tag == "Unsupported")
             }
         }.padding(22).frame(maxWidth: .infinity, alignment: .leading).card(30)
     }

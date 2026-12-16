@@ -43,6 +43,8 @@ import {
   type HuggingFaceFormModelId,
   type HuggingFaceRepositoryId,
   type HuggingFaceSearchResponse,
+  type HuggingFaceSearchSort,
+  type HuggingFaceSearchTask,
   type HuggingFaceRepositoryCheck,
   HuggingFaceRepositoryCheckSchema,
   type LocalInferenceError,
@@ -129,6 +131,11 @@ export interface CustomModelCommandsApi {
     readonly query: string
     readonly limit: Option.Option<number>
     readonly cursor: Option.Option<string>
+    readonly sort: Option.Option<HuggingFaceSearchSort>
+    readonly task: Option.Option<HuggingFaceSearchTask>
+    readonly license: Option.Option<string>
+    readonly minParameters: Option.Option<number>
+    readonly maxParameters: Option.Option<number>
   }) => Effect.Effect<HuggingFaceSearchResponse, ModelCandidateError>
   readonly checkHuggingFace: (request: {
     readonly repository: HuggingFaceRepositoryId
@@ -776,10 +783,15 @@ export const CustomModelCommandsLive: Layer.Layer<
   })
 
   const commands = CustomModelCommands.of({
-    searchHuggingFace: ({ query, limit, cursor }) => icn.search({
+    searchHuggingFace: ({ query, limit, cursor, sort, task, license, minParameters, maxParameters }) => icn.search({
       query,
       limit: Option.getOrElse(limit, () => 20),
       cursor,
+      sort,
+      task,
+      license,
+      minParameters,
+      maxParameters,
     }).pipe(
       Effect.catchAll((cause) => candidateFailed(query)(cause).pipe(
         Effect.catchTag("ModelSourceUnavailable", (error) => Effect.fail(

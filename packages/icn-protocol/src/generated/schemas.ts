@@ -1712,8 +1712,19 @@ export type HuggingFaceModelBaseEncoded = S.Schema.Encoded<typeof HuggingFaceMod
 
 export const HuggingFaceModelSearchRequest = S.Struct({
   cursor: S.optionalWith(S.String, { exact: true, as: "Option" }),
+  license: S.optionalWith(S.String, { exact: true, as: "Option" }),
   limit: S.Number.pipe(S.int(), S.greaterThanOrEqualTo(0)),
+  maxParameters: S.optionalWith(S.Number.pipe(S.int(), S.greaterThanOrEqualTo(0)), { exact: true, as: "Option" }),
+  minParameters: S.optionalWith(S.Number.pipe(S.int(), S.greaterThanOrEqualTo(0)), { exact: true, as: "Option" }),
   query: S.String,
+  sort: S.optionalWith(
+    S.suspend((): S.Schema<HuggingFaceSearchSort, HuggingFaceSearchSortEncoded> => HuggingFaceSearchSort),
+    { exact: true, as: "Option" },
+  ),
+  task: S.optionalWith(
+    S.suspend((): S.Schema<HuggingFaceSearchTask, HuggingFaceSearchTaskEncoded> => HuggingFaceSearchTask),
+    { exact: true, as: "Option" },
+  ),
 })
 export type HuggingFaceModelSearchRequest = S.Schema.Type<typeof HuggingFaceModelSearchRequest>
 export type HuggingFaceModelSearchRequestEncoded = S.Schema.Encoded<typeof HuggingFaceModelSearchRequest>
@@ -1840,6 +1851,20 @@ export const HuggingFaceRepositorySnapshot = S.Struct({
 })
 export type HuggingFaceRepositorySnapshot = S.Schema.Type<typeof HuggingFaceRepositorySnapshot>
 export type HuggingFaceRepositorySnapshotEncoded = S.Schema.Encoded<typeof HuggingFaceRepositorySnapshot>
+
+export const HuggingFaceSearchSort = S.Union(
+  S.Literal("trending"),
+  S.Literal("downloads"),
+  S.Literal("likes"),
+  S.Literal("updated"),
+  S.Literal("created"),
+)
+export type HuggingFaceSearchSort = S.Schema.Type<typeof HuggingFaceSearchSort>
+export type HuggingFaceSearchSortEncoded = S.Schema.Encoded<typeof HuggingFaceSearchSort>
+
+export const HuggingFaceSearchTask = S.Union(S.Literal("text_generation"), S.Literal("image_text_to_text"))
+export type HuggingFaceSearchTask = S.Schema.Type<typeof HuggingFaceSearchTask>
+export type HuggingFaceSearchTaskEncoded = S.Schema.Encoded<typeof HuggingFaceSearchTask>
 
 export const IcnBinaryIdentity = S.Struct({
   api_version: S.Number.pipe(S.int(), S.greaterThanOrEqualTo(1)),

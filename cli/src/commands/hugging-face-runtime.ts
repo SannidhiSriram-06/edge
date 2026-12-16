@@ -200,7 +200,10 @@ export const readSearch = (
   limit: Option.Option<number>,
   cursor: Option.Option<string>,
 ) => Effect.all({
-  page: client.models.searchHuggingFaceModels({ query, limit, cursor }).pipe(
+  page: client.models.searchHuggingFaceModels({
+    query, limit, cursor,
+    sort: Option.none(), task: Option.none(), license: Option.none(), minParameters: Option.none(), maxParameters: Option.none(),
+  }).pipe(
     Effect.catchIf(
       (error): error is ModelSourceUnavailable => error instanceof ModelSourceUnavailable && error.reason !== "ServiceUnreachable",
       (error) => Effect.fail(new ModelSourceUnavailable({
