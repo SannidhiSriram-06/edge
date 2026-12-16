@@ -3,9 +3,10 @@
 //! `llama` is a catch-all GGUF architecture string shared by many unrelated
 //! checkpoints, so this family is strict: it claims the architecture but
 //! admits exactly one feature set (plain grouped-query attention with full
-//! rotary, a dense SwiGLU feed-forward, pre-norm residuals and an untied
-//! head). Rope scaling, biases, per-layer variation, q/k norms, a tied head and
-//! any tensor role outside that set are refused, each by name.
+//! rotary, a dense SwiGLU feed-forward, pre-norm residuals and an output head,
+//! stored or tied to the embedding). Rope scaling stated in metadata, biases,
+//! per-layer variation, q/k norms and any tensor role outside that set are
+//! refused, each by name.
 //!
 //! GGUF stores `attn_q`/`attn_k` rows in the adjacent-pair (NORM) rotary
 //! layout; import permutes them into the engine's half-split (NEOX) pairs, so
@@ -59,15 +60,14 @@ pub const LLAMA: Dialect = Dialect {
 };
 
 /// A feature of a `llama` artifact outside the admitted set: an unknown
-/// key, an admitted key given per layer, rope scaling, a tensor no admitted
-/// role binds, or a head tied to the embedding.
+/// key, an admitted key given per layer, rope scaling or a tensor no admitted
+/// role binds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Feature {
     UnknownMetadata(String),
     PerLayerMetadata(String),
     RopeScaling(String),
     Tensor(String),
-    TiedOutput,
 }
 
 impl Feature {
@@ -78,7 +78,6 @@ impl Feature {
             }
             Self::RopeScaling(kind) => UnsupportedReason::RopeScaling { kind: kind.clone() },
             Self::Tensor(name) => UnsupportedReason::UnrecognizedTensor { name: name.clone() },
-            Self::TiedOutput => UnsupportedReason::TiedOutputHead,
         }
     }
 }
@@ -90,7 +89,6 @@ impl fmt::Display for Feature {
             Self::PerLayerMetadata(key) => write!(formatter, "per-layer metadata {key:?}"),
             Self::RopeScaling(kind) => write!(formatter, "rope scaling {kind:?}"),
             Self::Tensor(name) => write!(formatter, "tensor {name:?}"),
-            Self::TiedOutput => formatter.write_str("a head tied to the embedding"),
         }
     }
 }
@@ -313,19 +311,31 @@ pub fn inspect_dialect(
     let query_rows = product(&[heads, width])?;
     let key_rows = product(&[kv_heads, width])?;
     let rms = |weight: WeightDescriptor| RmsNorm { weight, epsilon };
-    // Pair `p` rotates dimensions `(p, p + W/2)` at `base^(-2p/W)`.
-    let rotary = rotary::table(width, width, base)?;
     // GGUF stores the query and key rows of each head in adjacent pairs.
     let half_split = rotary::half_split_rows(width, width);
 
     let mut tensors = Tensors::new(&m)?;
     let vocabulary = m.vocab_size(tensors.rows("token_embd.weight")?)?;
-    if !tensors.contains("output.weight") {
-        return Err(Error::Unadmitted(vec![Feature::TiedOutput]));
-    }
     let embedding = tensors.bind("token_embd.weight", &[vocabulary, hidden])?;
     let output_norm = tensors.bind("output_norm.weight", &[hidden])?;
-    let output = tensors.bind("output.weight", &[vocabulary, hidden])?;
+    // A checkpoint that stores no head of its own ties it to the embedding
+    // (Llama 3.2 1B and 3B).
+    let output = tensors.bind(
+        if tensors.contains("output.weight") {
+            "output.weight"
+        } else {
+            &embedding.name
+        },
+        &[vocabulary, hidden],
+    )?;
+    // Pair `p` rotates dimensions `(p, p + W/2)` at `base^(-2p/W)`, divided by
+    // the checkpoint's stored divisor where it scales its rotary (Llama 3.1).
+    let rotary = if tensors.contains("rope_freqs.weight") {
+        let divisors = tensors.bind("rope_freqs.weight", &[width / 2])?;
+        rotary::stored_scaling(width, base, divisors)?
+    } else {
+        rotary::table(width, width, base)?
+    };
     let physical = (0..block_count)
         .map(|index| {
             let role = |role: &str| format!("blk.{index}.{role}");

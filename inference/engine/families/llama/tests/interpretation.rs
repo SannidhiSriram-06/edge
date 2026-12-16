@@ -7,7 +7,7 @@ use magnitude_family_contracts::{
     ActivationFunction, AttentionGate, FeedForwardUp, HeadNorm, HistoryReads, HistoryRows,
     HistorySource, ImportTransform, InputNorm, ModelDefinition, ModelFamily, Operator, OutputForm,
     OutputProjection, ProjectedRows, QueryProjection, Rotary, RowProducer, ScaleCodes,
-    ScaledActivations, TokenDomain,
+    ScaledActivations, StoredDivisors, TokenDomain,
 };
 use magnitude_artifacts::UnsupportedReason;
 use magnitude_family_contracts::FamilyError;
@@ -27,6 +27,41 @@ fn inspect(directory: &Directory) -> Result<ModelDefinition, Error> {
 /// MiniCPM5 2B Q4_K_M, a pinned artifact: the catalog lists no llama target.
 fn minicpm5() -> Directory {
     headers::artifact("minicpm5-2b-q4")
+}
+
+/// Llama 3.1's GGUF states its rope scaling only as stored divisors.
+#[test]
+fn stored_rope_frequencies_are_bound_as_divisors_to_apply() {
+    let mut scaled = minicpm5();
+    let Operator::Attention(plain) = &inspect(&scaled).unwrap().decoder.blocks[0].sublayers[0].op
+    else {
+        panic!("mixer is attention");
+    };
+    let Rotary::Table { pairs, .. } = &plain.rotary else {
+        panic!("llama rotary is a table");
+    };
+    add_tensor(&mut scaled, "rope_freqs.weight", &[pairs.len() as u64]);
+    let model = inspect(&scaled).unwrap();
+    for block in &model.decoder.blocks {
+        let Operator::Attention(attention) = &block.sublayers[0].op else {
+            panic!("mixer is attention");
+        };
+        let Rotary::Table {
+            pairs: unscaled,
+            divisors: Some(divisors),
+            ..
+        } = &attention.rotary
+        else {
+            panic!("the stored frequencies are bound");
+        };
+        assert_eq!(divisors.weight.name, "rope_freqs.weight");
+        assert_eq!(divisors.stored, StoredDivisors::Apply);
+        assert_eq!(unscaled, pairs);
+        assert_eq!(
+            divisors.bases,
+            pairs.iter().map(|pair| pair.frequency).collect::<Vec<_>>()
+        );
+    }
 }
 
 #[test]
@@ -178,7 +213,6 @@ fn features_outside_the_admitted_set_are_each_refused_by_name() {
         "blk.0.attn_q.bias",
         "blk.0.attn_q_norm.weight",
         "blk.0.attn_k_norm.weight",
-        "rope_freqs.weight",
     ] {
         let mut extra = minicpm5();
         add_tensor(&mut extra, role, &[128]);
@@ -190,7 +224,8 @@ fn features_outside_the_admitted_set_are_each_refused_by_name() {
 
     let mut tied = minicpm5();
     tied.tensors.retain(|tensor| tensor.name != "output.weight");
-    assert_eq!(inspect(&tied), Err(Error::Unadmitted(vec![Feature::TiedOutput])));
+    let decoder = inspect(&tied).unwrap().decoder;
+    assert_eq!(decoder.exit.output.name, decoder.entry.embedding.name);
 
     // The family still claims the architecture even on refused features, so the
     // refusal names the feature instead of disowning the file.

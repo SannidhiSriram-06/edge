@@ -518,7 +518,7 @@
     },
     {
       "name": "llama31-8b",
-      "description": "bartowski Meta Llama 3.1 8B Instruct Q4_K_M: rope frequency scaling stored as rope_freqs.weight. Its output head is untied.",
+      "description": "bartowski Meta Llama 3.1 8B Instruct Q4_K_M: rope frequency scaling stored as rope_freqs.weight. Its output head is untied; a load applies the stored divisors.",
       "target": [
         {
           "header": "headers/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf.gz",
@@ -528,15 +528,7 @@
         }
       ],
       "expected": {
-        "target": {
-          "unsupported": [
-            {
-              "UnrecognizedTensor": {
-                "name": "rope_freqs.weight"
-              }
-            }
-          ]
-        }
+        "target": "supported"
       }
     },
     {

@@ -19,7 +19,7 @@ use magnitude_chat::{
 };
 use magnitude_executor::{image_cell_limit, MAX_IMAGE_CELLS};
 use magnitude_family_contracts::{
-    FamilyError, MarkerTokens, ModelDefinition, ModelFamily, ModelInputAdapter,
+    DefinitionError, FamilyError, MarkerTokens, ModelDefinition, ModelFamily, ModelInputAdapter,
     PreparedModelInput, TokenPlan,
 };
 use std::{fmt, ops::Range, path::{Path, PathBuf}, sync::Arc};
@@ -283,10 +283,25 @@ impl HostArtifacts {
     ) -> Result<Self, ResolveError> {
         let (family, admitted) = package_definition(&package)?;
         let AdmittedDefinition {
-            definition: declared,
+            definition: mut declared,
             draft_unavailable,
             projector_unavailable,
         } = admitted;
+        declared
+            .apply_stored_divisors(|name| {
+                let bytes = package
+                    .target()
+                    .tensor(name)
+                    .and_then(|tensor| tensor.read())
+                    .map_err(|error| DefinitionError::new(format!("{name}: {error}")))?;
+                Ok(bytes
+                    .chunks_exact(4)
+                    .map(|value| f32::from_le_bytes(value.try_into().expect("four bytes")))
+                    .collect())
+            })
+            .map_err(|error| {
+                ResolveError::Unsupported(UnsupportedModel::unreadable(error.to_string()))
+            })?;
         if let Some(reason) = &draft_unavailable {
             tracing::warn!("separate drafter disabled: {reason}");
         }

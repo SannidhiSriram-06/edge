@@ -34,7 +34,7 @@ pub use decoder::{
     NGramGate, NGramHash, NGramInput, NGramMedia, Operator, OutputForm, OutputProjection,
     OutputRotary, PerLayerEntry, PerLayerInput, Pool, PoolNorm, PooledRows, ProjectedRows,
     QueryKeys, QueryProjection, RecurrentDecay, RecurrentGate, RecurrentHeadMapping, RelativeBias,
-    ResidualForm, RmsNorm, Rotary, RotaryDivisors, RotaryLayout, RotaryPair, RotaryPairing,
+    ResidualForm, RmsNorm, Rotary, RotaryDivisors, RotaryLayout, RotaryPair, RotaryPairing, StoredDivisors,
     RotaryPlacement, RouteNormalization, RoutedFfn, RoutedInputBasis, Router, RouterInput,
     RowProducer, RowRounding,
     ScoreFunction, Selection, SharedExpert, SharedExpertGate, ShortConv, SinkhornInput,
@@ -1403,6 +1403,46 @@ pub struct ModelDefinition {
 }
 
 impl ModelDefinition {
+    /// Divide each table whose scaling is stored only in the payload
+    /// ([`StoredDivisors::Apply`]) by the divisors `read` returns for its
+    /// tensor, one per pair.
+    pub fn apply_stored_divisors(
+        &mut self,
+        mut read: impl FnMut(&str) -> Result<Vec<f32>, DefinitionError>,
+    ) -> Result<(), DefinitionError> {
+        for sublayer in self.decoder.blocks.iter_mut().flat_map(|block| &mut block.sublayers) {
+            let Operator::Attention(attention) = &mut sublayer.op else {
+                continue;
+            };
+            let Rotary::Table {
+                pairs,
+                divisors: Some(divisors),
+                ..
+            } = &mut attention.rotary
+            else {
+                continue;
+            };
+            if divisors.stored != StoredDivisors::Apply {
+                continue;
+            }
+            let stored = read(&divisors.weight.name)?;
+            if stored.len() != pairs.len() || divisors.bases.len() != pairs.len() {
+                return Err(DefinitionError::new(
+                    "stored rotary divisors disagree with the table's pairs",
+                ));
+            }
+            for ((pair, base), divisor) in pairs.iter_mut().zip(&divisors.bases).zip(stored) {
+                if !divisor.is_finite() || divisor <= 0.0 {
+                    return Err(DefinitionError::new(
+                        "a stored rotary divisor must be finite and positive",
+                    ));
+                }
+                pair.frequency = base / f64::from(divisor);
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), DefinitionError> {
         if self.family.0.is_empty() {
             return Err(DefinitionError::new("model family identity is empty"));

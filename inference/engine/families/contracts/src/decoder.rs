@@ -1214,15 +1214,27 @@ pub struct RotaryPair {
 }
 
 /// Stored per-pair frequency divisors (`rope_freqs`, `[P]` F32): pair `p`'s
-/// frequency is `bases[p] / d_p`. The family derives the table from headers
-/// alone; the importer checks the stored values reproduce it at load and
-/// rejects the artifact otherwise: a nonzero frequency must equal
-/// `bases[p] / d_p` rounded to f32, and a zero frequency (an unrotated pair)
-/// needs `bases[p] / d_p ≤ 1e-20`.
+/// frequency is `bases[p] / d_p`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RotaryDivisors {
     pub weight: WeightDescriptor,
     pub bases: Vec<f64>,
+    pub stored: StoredDivisors,
+}
+
+/// What the stored divisors are to the family's table. Either way the table a
+/// load runs satisfies the check the importer makes: a nonzero frequency equals
+/// `bases[p] / d_p` rounded to f32, and a zero frequency (an unrotated pair)
+/// needs `bases[p] / d_p ≤ 1e-20`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StoredDivisors {
+    /// Headers alone give the table; the stored values must reproduce it.
+    Confirm,
+    /// Headers do not state the scaling (Llama 3's rope scaling): the table
+    /// holds the unscaled `bases` until a load opens the payload and divides
+    /// them ([`ModelDefinition::apply_stored_divisors`]). Admission reads
+    /// only the pair count.
+    Apply,
 }
 
 // --- recurrent mixers --------------------------------------------------------

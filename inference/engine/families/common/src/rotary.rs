@@ -8,7 +8,7 @@
 use crate::{HeaderError, Metadata};
 use magnitude_family_contracts::{
     ImportTransform, OutputRotary, Rotary, RotaryDivisors, RotaryLayout, RotaryPair,
-    WeightDescriptor,
+    StoredDivisors, WeightDescriptor,
 };
 use std::f64::consts::PI;
 
@@ -22,6 +22,29 @@ pub fn table(rotated: u64, width: u64, base: f64) -> Result<Rotary, HeaderError>
         RotaryLayout::HALF_SPLIT_LEADING,
         OutputRotary::None,
     )
+}
+
+/// [`table`] over a whole head whose frequency scaling the checkpoint stores
+/// only as per-pair `divisors`, `[width/2]` F32, which a load applies.
+pub fn stored_scaling(
+    width: u64,
+    base: f64,
+    divisors: WeightDescriptor,
+) -> Result<Rotary, HeaderError> {
+    let mut rotary = table(width, width, base)?;
+    if let Rotary::Table {
+        pairs,
+        divisors: stored,
+        ..
+    } = &mut rotary
+    {
+        *stored = Some(RotaryDivisors {
+            weight: divisors,
+            bases: pairs.iter().map(|pair| pair.frequency).collect(),
+            stored: StoredDivisors::Apply,
+        });
+    }
+    Ok(rotary)
 }
 
 /// [`table`] over the `rotated` dimensions `layout` names, turning the
@@ -76,6 +99,7 @@ pub fn zero_tail(
         divisors: Some(RotaryDivisors {
             weight: divisors,
             bases,
+            stored: StoredDivisors::Confirm,
         }),
         output: OutputRotary::None,
     })

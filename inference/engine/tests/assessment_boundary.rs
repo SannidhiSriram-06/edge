@@ -7,6 +7,9 @@
 //! selected device; they run on the CPU backend, which every build has.
 
 use magnitude_artifacts::gguf::Encoding;
+use magnitude_engine::host::HostArtifacts;
+use magnitude_engine::options::{PackageOptions, ProjectorSelection};
+use magnitude_family_contracts::{Operator, Rotary};
 use magnitude_engine::{
     assessment::{
         assess_model, finish_model_assessment, header_refusal, kernel_inventory, prepare_model_assessment,
@@ -405,27 +408,65 @@ fn every_unbound_tensor_is_named() {
     );
 }
 
-/// Llama 3.1's GGUF carries its rope scaling as `rope_freqs.weight`.
+/// Llama 3.1 states its rope scaling only as stored divisors, which a load
+/// reads from the payload and divides into the rotary frequencies.
 #[test]
-fn llama_rope_frequencies_are_an_unrecognized_tensor() {
+fn a_load_divides_llama_rope_frequencies_by_the_stored_divisors() {
     let mut gguf = llama();
+    // The first tensor, so its values start the data section.
+    let tensors = std::mem::take(&mut gguf.tensors);
     gguf.tensor("rope_freqs.weight", &[WIDTH / 2], Encoding::F32);
-    assert_eq!(
-        refusal(&gguf, "rope-freqs").reasons,
-        [UnsupportedReason::UnrecognizedTensor {
-            name: "rope_freqs.weight".into()
-        }]
-    );
+    gguf.tensors.extend(tensors);
+    // A load builds the tokenizer: GPT-2's spelling of every byte.
+    let mut spelled = tokens();
+    let mut unprintable = 256;
+    for (id, byte) in (0u32..256).enumerate() {
+        let spelling = if matches!(byte, 33..=126 | 161..=172 | 174..=255) {
+            byte
+        } else {
+            unprintable += 1;
+            unprintable - 1
+        };
+        spelled[5 + id] = char::from_u32(spelling).unwrap().to_string();
+    }
+    gguf.set("tokenizer.ggml.tokens", Meta::Strings(spelled));
+    let mut bytes = gguf.bytes();
+    bytes.extend((0..WIDTH / 2).flat_map(|_| 8.0f32.to_le_bytes()));
+    let scratch = Scratch::new("rope-load");
+    let target = scratch.file("target.gguf");
+    std::fs::write(&target, bytes).unwrap();
+    // Every other tensor's payload is a hole: a load requires its length, not
+    // its values.
+    std::fs::File::options()
+        .write(true)
+        .open(&target)
+        .and_then(|file| file.set_len(4 << 30))
+        .unwrap();
+    let host = HostArtifacts::open(&PackageOptions::single(target, ProjectorSelection::Disabled, None))
+        .expect("the scaled target loads");
+    let Operator::Attention(attention) = &host.definition().decoder.blocks[0].sublayers[0].op else {
+        panic!("the first sublayer is attention");
+    };
+    let Rotary::Table { pairs, .. } = &attention.rotary else {
+        panic!("llama rotary is a table");
+    };
+    for (index, pair) in pairs.iter().enumerate() {
+        let unscaled = 500_000f64.powf(-(2.0 * index as f64) / WIDTH as f64);
+        assert_eq!(pair.frequency as f32, (unscaled / 8.0) as f32, "pair {index}");
+    }
 }
 
+/// Llama 3.2 1B and 3B store no output head: it is the embedding.
 #[test]
-fn a_tied_llama_head_is_named() {
+fn a_tied_llama_head_is_admitted() {
     let mut gguf = llama();
     gguf.remove_tensor("output.weight");
-    assert_eq!(
-        refusal(&gguf, "tied").reasons,
-        [UnsupportedReason::TiedOutputHead]
-    );
+    let scratch = Scratch::new("tied");
+    let target = gguf.write(&scratch.file("target.gguf"));
+    let KernelInventory::Requests(requests) = inventory(&package(target)) else {
+        panic!("the tied llama target is supported");
+    };
+    assert!(!requests.is_empty());
 }
 
 #[test]
@@ -479,7 +520,7 @@ fn an_unreadable_chat_template_is_named() {
 fn independent_checks_report_every_reason_together() {
     let mut gguf = llama();
     gguf.encode("blk.0.ffn_down.weight", Encoding::Q8_1);
-    gguf.tensor("rope_freqs.weight", &[WIDTH / 2], Encoding::F32);
+    gguf.tensor("blk.0.attn_q.bias", &[HEADS * WIDTH], Encoding::F32);
     gguf.set("tokenizer.ggml.pre", Meta::Str("deepseek-v3".into()));
     gguf.remove("tokenizer.chat_template");
     gguf.set("tokenizer.chat_template", Meta::Str("{{".into()));
@@ -494,7 +535,7 @@ fn independent_checks_report_every_reason_together() {
                 }]
             },
             UnsupportedReason::UnrecognizedTensor {
-                name: "rope_freqs.weight".into()
+                name: "blk.0.attn_q.bias".into()
             },
             UnsupportedReason::Tokenizer {
                 model: "gpt2".into(),
