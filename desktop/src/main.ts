@@ -1,5 +1,6 @@
 import { windowChrome, windowControlColors } from "./window-chrome"
 import { raiseWindow } from "./window-raise"
+import { makeQuickAsk, QUICK_ASK_HASH, quickAskBounds, registerQuickAskHotkey } from "./quick-ask"
 import { absorbStandaloneInstallation, makeMacCliRegistration } from "@magnitudedev/daemon-management/desktop-native"
 import { ApplicationUpdateControlFailed } from "@magnitudedev/sdk/desktop-host"
 import { makeRendererRecovery } from "./renderer-recovery"
@@ -26,7 +27,7 @@ import { slate } from "@magnitudedev/client-common"
 import { DESKTOP_APP_ORIGIN, handleAppProtocol, resolveRendererDir } from "./app-protocol"
 import { developmentRelaunchExitCode, rendererServedByDevServer } from "./development-relaunch"
 import { relaunchLinuxPackage } from "./linux-relaunch"
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, session, shell, Tray } from "electron"
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, screen, session, shell, Tray, type WebContents } from "electron"
 import { join, resolve, dirname } from "node:path"
 import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
@@ -338,11 +339,11 @@ const program = Effect.scoped(Effect.gen(function* () {
     : nativeQuitFailureDecision(options => dialog.showMessageBox(options)))
   let wantsWindow = !background
   let createWindow!: () => BrowserWindow
+  const preloadPath = join(here, "../preload/preload.mjs")
+  const rendererUrl = process.env.ELECTRON_RENDERER_URL ?? `${DESKTOP_APP_ORIGIN}/index.html`
   const loadRenderer = (target: BrowserWindow | undefined = window) => {
     if (!target || target.isDestroyed()) return Effect.void
-    return Effect.tryPromise(() => process.env.ELECTRON_RENDERER_URL
-      ? target.loadURL(process.env.ELECTRON_RENDERER_URL)
-      : target.loadURL(`${DESKTOP_APP_ORIGIN}/index.html`)).pipe(
+    return Effect.tryPromise(() => target.loadURL(rendererUrl)).pipe(
         Effect.catchAll(error => rendererRecovery.loadFailed.pipe(Effect.zipRight(Effect.logError("Renderer load failed", error)))),
       )
   }
@@ -374,13 +375,82 @@ const program = Effect.scoped(Effect.gen(function* () {
     // Raising the retained window must preserve the renderer's current page.
     if (page !== undefined) yield* hostActions.navigate(page)
   })))
+  const windowBackground = () => nativeTheme.shouldUseDarkColors ? slate[925] : slate[50]
+  const followTheme = (target: BrowserWindow, apply: () => void) => {
+    nativeTheme.on("updated", apply)
+    target.once("closed", () => nativeTheme.removeListener("updated", apply))
+  }
+  /** Both windows render replies and service text, so neither page may navigate or open anything but a link. */
+  const guardPage = (contents: WebContents) => {
+    contents.on("will-navigate", event => event.preventDefault())
+    // Links open in the browser: web pages (a model source, a page a chat links to, a server on localhost) and
+    // email addresses. Any other scheme could start another program, so it is not opened.
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^(https?:\/\/|mailto:)/i.test(url)) run(Effect.tryPromise(() => shell.openExternal(url)).pipe(
+        // Only the origin (the scheme for mailto, which has none): the rest of a link can carry tokens or an email address.
+        Effect.tapError(error => {
+          const link = URL.parse(url)
+          return Effect.logWarning("Could not open link", String(error.cause)).pipe(
+            Effect.annotateLogs({ origin: link?.origin === "null" ? link.protocol : link?.origin }))
+        }),
+        Effect.catchAll(() => showNotice({ title: "Could not open the link", description: "Open your browser and try the link again." })),
+      ))
+      return { action: "deny" }
+    })
+    contents.on("console-message", event => {
+      if (event.level === "warning") {
+        run(Effect.logWarning("Renderer console warning").pipe(Effect.annotateLogs({
+          message: event.message,
+          sourceId: event.sourceId,
+          lineNumber: event.lineNumber,
+        })))
+      } else if (event.level === "error") {
+        run(Effect.logError("Renderer console error").pipe(Effect.annotateLogs({
+          message: event.message,
+          sourceId: event.sourceId,
+          lineNumber: event.lineNumber,
+        })))
+      }
+    })
+    contents.on("preload-error", (_event, preload, error) => {
+      run(Effect.logError("Renderer preload error", error).pipe(Effect.annotateLogs({ preloadPath: preload })))
+    })
+  }
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => callback({ responseHeaders: {
+    ...details.responseHeaders,
+    "Content-Security-Policy": [`default-src 'self'; script-src 'self'${app.isPackaged ? "" : " 'unsafe-inline'"}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*`],
+  } }))
+  const createQuickAskWindow = () => {
+    const value = new BrowserWindow({
+      ...quickAskBounds(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea),
+      // A macOS panel takes the keyboard without activating Edge, so closing it leaves the other app in front.
+      ...(process.platform === "darwin" ? { type: "panel" } : {}),
+      show: false, frame: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      skipTaskbar: true, alwaysOnTop: true, title: "Edge Quick Ask", backgroundColor: windowBackground(),
+      webPreferences: { preload: preloadPath, contextIsolation: true, nodeIntegration: false, sandbox: false },
+    })
+    if (process.platform === "darwin") value.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+    followTheme(value, () => value.setBackgroundColor(windowBackground()))
+    guardPage(value.webContents)
+    value.webContents.on("render-process-gone", (_event, details) => run(Effect.logError("Quick Ask renderer process gone").pipe(
+      Effect.annotateLogs({ reason: details.reason, exitCode: details.exitCode }))))
+    value.loadURL(`${rendererUrl}${QUICK_ASK_HASH}`).catch(error => run(Effect.logError("Quick Ask failed to load", error)))
+    return value
+  }
+  // Set once the service bridge can answer a page; until then the tray item does nothing.
+  let quickAsk: ReturnType<typeof makeQuickAsk<BrowserWindow>> | undefined
+  let quickAskAccelerator: string | undefined
+  /** Runs a panel action unless the app is on its way out. */
+  const whileRunning = (action: () => void) => run(Ref.get(state).pipe(Effect.flatMap(current =>
+    current?._tag === "Stopping" || current?._tag === "Stopped" ? Effect.void : Effect.sync(action))))
   const tray = Context.get(yield* Layer.build(TrayOwnerLive.pipe(Layer.provide(nativeTray))), TrayOwner)
   const refreshTray = Effect.gen(function* () {
     const current = yield* Ref.get(state)
     const presentation = yield* Ref.get(model)
     const update = yield* updates.state
-    yield* tray.setMenu(buildTrayMenu({ service: current?._tag ?? "Unknown", model: presentation, updateReady: (update.transfer._tag === "Ready" || update.transfer._tag === "InstallationFailed") }, {
+    yield* tray.setMenu(buildTrayMenu({ service: current?._tag ?? "Unknown", model: presentation, updateReady: (update.transfer._tag === "Ready" || update.transfer._tag === "InstallationFailed"), quickAskAccelerator }, {
       open: page => run(show(page)),
+      quickAsk: () => whileRunning(() => quickAsk?.open()),
       stopModel: () => run(hostActions.publish({ _tag: "StopModel" })),
       quit: requestQuit,
       restartUpdate: () => run(updates.requireReady.pipe(Effect.zipRight(Queue.offer(quit, "RestartUpdate")), Effect.catchAll(() => Effect.void))),
@@ -516,20 +586,22 @@ const program = Effect.scoped(Effect.gen(function* () {
         reason: details.reason,
         exitCode: details.exitCode,
       }))
-      if (details.type === "GPU") yield* rendererRecovery.gpuGone
+      if (details.type === "GPU") {
+        yield* rendererRecovery.gpuGone
+        // Its surface was lost too; the next open makes a new one.
+        yield* Effect.sync(() => quickAsk?.discard())
+      }
     }))
   }
   app.on("child-process-gone", childProcessGone)
   yield* Effect.addFinalizer(() => Effect.sync(() => app.removeListener("child-process-gone", childProcessGone)))
   createWindow = () => {
-    const value = new BrowserWindow({ ...windowChrome(process.platform, nativeTheme.shouldUseDarkColors), width: 1120, height: 800, minWidth: 800, minHeight: 600, show: false, title: "Edge", icon: app.isPackaged ? join(process.resourcesPath, "application-icon.png") : join(root, "assets/brand/application-icon.png"), backgroundColor: nativeTheme.shouldUseDarkColors ? slate[925] : slate[50], webPreferences: { preload: join(here, "../preload/preload.mjs"), contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false } })
+    const value = new BrowserWindow({ ...windowChrome(process.platform, nativeTheme.shouldUseDarkColors), width: 1120, height: 800, minWidth: 800, minHeight: 600, show: false, title: "Edge", icon: app.isPackaged ? join(process.resourcesPath, "application-icon.png") : join(root, "assets/brand/application-icon.png"), backgroundColor: windowBackground(), webPreferences: { preload: preloadPath, contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false } })
     const isCurrentWindow = () => window === value
-    const syncWindowAppearance = () => {
-      value.setBackgroundColor(nativeTheme.shouldUseDarkColors ? slate[925] : slate[50])
+    followTheme(value, () => {
+      value.setBackgroundColor(windowBackground())
       if (process.platform === "win32") value.setTitleBarOverlay(windowControlColors(nativeTheme.shouldUseDarkColors))
-    }
-    nativeTheme.on("updated", syncWindowAppearance)
-    value.once("closed", () => nativeTheme.removeListener("updated", syncWindowAppearance))
+    })
     value.on("close", event => { if (!exiting) { event.preventDefault(); value.hide() } })
     value.on("unresponsive", () => {
       if (exiting) return
@@ -579,43 +651,7 @@ const program = Effect.scoped(Effect.gen(function* () {
       if (!isCurrentWindow() || exiting) return
       run(rendererRecovery.responsive)
     })
-    value.webContents.session.webRequest.onHeadersReceived((details, callback) => callback({ responseHeaders: {
-      ...details.responseHeaders,
-      "Content-Security-Policy": [`default-src 'self'; script-src 'self'${app.isPackaged ? "" : " 'unsafe-inline'"}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*`],
-    } }))
-    value.webContents.on("will-navigate", event => event.preventDefault())
-    // Links open in the browser: web pages (a model source, a page a chat links to, a server on localhost) and
-    // email addresses. Any other scheme could start another program, so it is not opened.
-    value.webContents.setWindowOpenHandler(({ url }) => {
-      if (/^(https?:\/\/|mailto:)/i.test(url)) run(Effect.tryPromise(() => shell.openExternal(url)).pipe(
-        // Only the origin (the scheme for mailto, which has none): the rest of a link can carry tokens or an email address.
-        Effect.tapError(error => {
-          const link = URL.parse(url)
-          return Effect.logWarning("Could not open link", String(error.cause)).pipe(
-            Effect.annotateLogs({ origin: link?.origin === "null" ? link.protocol : link?.origin }))
-        }),
-        Effect.catchAll(() => showNotice({ title: "Could not open the link", description: "Open your browser and try the link again." })),
-      ))
-      return { action: "deny" }
-    })
-    value.webContents.on("console-message", event => {
-      if (event.level === "warning") {
-        run(Effect.logWarning("Renderer console warning").pipe(Effect.annotateLogs({
-          message: event.message,
-          sourceId: event.sourceId,
-          lineNumber: event.lineNumber,
-        })))
-      } else if (event.level === "error") {
-        run(Effect.logError("Renderer console error").pipe(Effect.annotateLogs({
-          message: event.message,
-          sourceId: event.sourceId,
-          lineNumber: event.lineNumber,
-        })))
-      }
-    })
-    value.webContents.on("preload-error", (_event, preloadPath, error) => {
-      run(Effect.logError("Renderer preload error", error).pipe(Effect.annotateLogs({ preloadPath })))
-    })
+    guardPage(value.webContents)
     return value
   }
   window = createWindow()
@@ -623,6 +659,20 @@ const program = Effect.scoped(Effect.gen(function* () {
     if (window && !window.isDestroyed()) window.destroy()
     window = undefined
   }))
+  const panel = makeQuickAsk({
+    create: createQuickAskWindow,
+    workArea: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea,
+    exiting: () => exiting,
+  })
+  quickAsk = panel
+  yield* Effect.addFinalizer(() => Effect.sync(panel.discard))
+  const quickAskHotkey = yield* Effect.acquireRelease(
+    Effect.sync(() => registerQuickAskHotkey(globalShortcut, () => whileRunning(panel.toggle))),
+    hotkey => Effect.sync(hotkey.release),
+  )
+  if (!quickAskHotkey.accelerator) yield* Effect.logWarning("The system refused the Quick Ask hotkey; Quick Ask stays in the tray menu")
+  quickAskAccelerator = quickAskHotkey.accelerator
+  yield* refreshTray
   const cliLink = process.platform === "darwin" && app.isPackaged && !isolatedProfile && app.isInApplicationsFolder()
     ? yield* Fiber.join(harnessEnvironment).pipe(
       Effect.flatMap(environment => makeMacCliRegistration({ home: homedir(), resourcesDirectory: process.resourcesPath, environment })),
@@ -653,7 +703,7 @@ const program = Effect.scoped(Effect.gen(function* () {
   )
   for (;;) {
     const intent = yield* Queue.take(quit)
-    reopenAfterUpdate = BrowserWindow.getAllWindows().some(window => window.isVisible())
+    reopenAfterUpdate = windowShown()
     yield* updates.close
     if (!systemShutdownRequested && (yield* service.state)._tag === "Ready") {
       const reason = intent === "Quit" ? "Desktop" : intent === "RestartUpdate" ? "Update" : "Restart"

@@ -39,6 +39,7 @@ export interface DesktopApi {
   readonly retry: () => Promise<void>
   readonly resolveQuitFailure: (decision: QuitFailureDecision) => Promise<void>
   readonly chooseOpenPath: (request: typeof OpenPathRequest.Encoded) => Promise<typeof OpenPathResult.Encoded>
+  readonly pathForFile: (file: File) => string
   readonly revealPath: (request: typeof RevealPathRequest.Encoded) => Promise<void>
 }
 

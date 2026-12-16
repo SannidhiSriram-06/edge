@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react"
+import { createContext, useContext, useState, type ReactNode } from "react"
 import { Button } from "../ui/button"
 import { Skeleton } from "../ui/skeleton"
 import { ActionTooltip } from "../ui/tooltip"
@@ -7,14 +7,70 @@ import { ArrowSquareOutIcon, CaretDownIcon, CheckIcon, CircleNotchIcon, CubeIcon
 import { formatContext, formatMemoryCapacity, formatStorageSize } from "@magnitudedev/client-common"
 import { cn } from "@/lib/utils"
 import { ErrorNotice } from "../error-notice"
+import { wordsPerSecond } from "../../lib/speed"
 import { modelLabs, type ModelLab } from "../model-logo"
 import type { GpuInterconnect, MachineGpu, MachineView, PlacementTier, QuantView } from "./view"
 
-export const cardClass = "rounded-xl border border-slate-200 bg-white dark:border-slate-750 dark:bg-slate-850"
+export const cardClass = "rounded-2xl border border-slate-200 bg-card shadow-card dark:border-slate-750"
 
 export const formatSpeed = (speed: number) => speed < 1 ? "<1 tok/s" : `${Math.round(speed)} tok/s`
 
 export const formatEstSpeed = (speed: number) => `Est. ${formatSpeed(speed)}`
+
+/** Past this share of memory a model that fits still crowds everything else on the computer. */
+const COMFORTABLE_SHARE = 0.6
+
+export type FitVerdict = "smooth" | "tight" | "too-big"
+
+/**
+ * How a quant sits on this computer in plain words, and what it leaves free for other apps. Streaming from RAM or disk
+ * is tight however small the fast-memory share. Null while it is still being measured, when there is nothing to say yet.
+ */
+export function fitVerdict(quant: QuantView, memoryBytes: number): { readonly verdict: FitVerdict; readonly freeBytes: number } | null {
+  if (quant.measuring) return null
+  if (!quant.fits) return { verdict: "too-big", freeBytes: 0 }
+  if (memoryBytes <= 0) return null
+  const resident = quant.placement.reduce((sum, tier) => tier.kind === "Device" || tier.kind === "Unified" ? sum + tier.bytes : sum, 0)
+  const streams = quant.placement.some(tier => (tier.kind === "Host" || tier.kind === "Disk") && tier.bytes > 0)
+  return { verdict: streams || resident / memoryBytes > COMFORTABLE_SHARE ? "tight" : "smooth", freeBytes: Math.max(0, memoryBytes - resident) }
+}
+
+/** The memory a model is measured against: unified memory, else the GPUs in use, else system RAM. */
+export const fitMemoryBytes = (machine: MachineView): number => {
+  if (machine.unifiedMemoryBytes !== null) return machine.unifiedMemoryBytes
+  const gpus = activeMachineGpus(machine)
+  return gpus.length > 0 ? gpus.reduce((sum, gpu) => sum + gpu.memoryBytes, 0) : machine.ramBytes
+}
+
+const fitChip: Record<FitVerdict, { readonly label: string; readonly tone: string; readonly dot: string }> = {
+  smooth: { label: "Runs smoothly", tone: "bg-green-200 text-green-700 dark:bg-green-800 dark:text-green-300", dot: "bg-green-500 dark:bg-green-400" },
+  tight: { label: "Tight fit", tone: "bg-orange-200 text-orange-700 dark:bg-blue-800 dark:text-orange-400", dot: "bg-orange-500" },
+  "too-big": { label: "Too big", tone: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300", dot: "bg-slate-450" },
+}
+
+export function FitChip({ quant, memoryBytes }: { quant: QuantView; memoryBytes: number }) {
+  const fit = fitVerdict(quant, memoryBytes)
+  if (fit === null) return null
+  const { label, tone, dot } = fitChip[fit.verdict]
+  return <span title={fit.verdict === "too-big" ? "Needs more memory than this computer has." : `Leaves ${formatMemoryCapacity(fit.freeBytes)} free for other apps.`}
+    className={cn("inline-flex items-center gap-1.5 whitespace-nowrap rounded-[11px] px-2.5 py-1 text-xs font-medium leading-4", tone)}>
+    <span aria-hidden="true" className={cn("size-[7px] shrink-0 rounded-full", dot)} />{label}
+  </span>
+}
+
+/** The memory fit verdicts are measured against, where a page knows this computer's; 0 shows none. */
+export const FitMemoryContext = createContext(0)
+
+export function ExploreFitChip({ quant }: { quant: QuantView }) {
+  const memoryBytes = useContext(FitMemoryContext)
+  return memoryBytes > 0 ? <FitChip quant={quant} memoryBytes={memoryBytes} /> : null
+}
+
+/** A speed in words a second, with the engine's own unit one hover away. */
+export function WordSpeed({ quant }: { quant: QuantView }) {
+  if (!quant.fits || quant.measuring || quant.speed === null) return null
+  return <span title={`${formatEstSpeed(quant.speed)} in a long agent conversation.${quant.phrase ? ` ${quant.phrase}.` : ""}`} className="whitespace-nowrap text-[12.5px] tabular-nums text-slate-500">~{wordsPerSecond(quant.speed)} words/s</span>
+}
 
 export const formatDownloads = (count: number): string => {
   if (count >= 1_000_000) {
@@ -695,8 +751,8 @@ export function MachineStrip({ machine, formFactor }: { machine: MachineView; fo
       : `${active.length} of ${machine.gpus.length} GPUs`
     : chipDetail
   const facts = [machine.name, ...(subtitle ? [subtitle] : []), ...specs.map(spec => `${spec.value} ${spec.label}`)]
-  return <section aria-label={`Your machine: ${machine.name}`} className="mt-8 border-t border-slate-200 pt-3 dark:border-slate-700">
-    <p className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">{facts.join(" · ")}</p>
+  return <section aria-label={`Your machine: ${machine.name}`} className="my-4">
+    <p className="inline-flex items-center gap-2 rounded-[11px] bg-slate-100 px-2.5 py-1 text-xs font-medium tabular-nums text-slate-600 dark:bg-slate-800 dark:text-slate-300">{facts.join(" · ")}</p>
   </section>
 }
 
@@ -1024,8 +1080,9 @@ export function ModelCardShell({ lab, title, badge, note, detail, quant, sizeLab
         <span className="mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-xs text-slate-500">{detail}</span>
       </span>
       <span className="flex items-center gap-4">
+        <span className="max-md:hidden"><ExploreFitChip quant={quant} /></span>
         <span className="grid grid-cols-[84px_minmax(64px,120px)] gap-4 text-right">
-          <span><span className="block font-display text-[18px] font-semibold leading-6 tabular-nums text-slate-900 dark:text-slate-100">{quant.fits && quant.speed !== null ? `~${formatSpeed(quant.speed)}` : "—"}</span><span className="block whitespace-nowrap text-[11px] text-slate-500">{quant.phrase ?? fitLabel(quant)}</span></span>
+          <span><span className="block font-serif text-[22px] font-normal leading-6 tabular-nums text-slate-900 dark:text-slate-100">{quant.fits && quant.speed !== null ? `~${formatSpeed(quant.speed)}` : "—"}</span><span className="block whitespace-nowrap text-[11px] text-slate-500">{quant.phrase ?? fitLabel(quant)}</span></span>
           <span className="min-w-0"><span className="block text-[15px] font-medium tabular-nums text-slate-900 dark:text-slate-100">{formatStorageSize(quant.sizeBytes)}</span><span className="block truncate whitespace-nowrap text-[11px] text-slate-500">{sizeLabel}</span></span>
         </span>
         {disclosure === "chevron"

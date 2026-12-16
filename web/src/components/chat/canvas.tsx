@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react"
-import { DownloadSimpleIcon, XIcon } from "@phosphor-icons/react"
+import { DownloadSimpleIcon, ShieldCheckIcon, XIcon } from "@phosphor-icons/react"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Button } from "../ui/button"
+import { Segmented, SegmentedItem } from "../ui/segmented"
 import { codeLanguageLabel, highlightCode } from "./code-highlight"
 import { CopyText } from "./shared"
 import { artifactFileName, canPreview, previewDocument, svgSource, type Artifact } from "./artifacts"
@@ -18,11 +19,6 @@ const save = (artifact: Artifact) => {
   link.click()
   URL.revokeObjectURL(url)
 }
-
-const tab = (selected: boolean) =>
-  `px-3 py-1.5 text-[13px] font-medium transition-colors ${selected
-    ? "bg-slate-950 text-white dark:bg-slate-100 dark:text-slate-950"
-    : "text-slate-600 hover:bg-slate-150 dark:text-slate-400 dark:hover:bg-slate-800"}`
 
 /**
  * A code block a reply wrote, beside the chat: previewed when it can be (html, svg, markdown) and always readable as
@@ -40,15 +36,15 @@ export function ChatCanvas({ artifact, onClose, notify }: { artifact: Artifact; 
     <aside
       aria-label={`${title} panel`}
       onKeyDown={(event) => { if (event.key === "Escape") onClose() }}
-      className="flex min-h-0 w-[min(46%,720px)] min-w-[340px] shrink-0 flex-col border border-slate-200 bg-white dark:border-slate-750 dark:bg-slate-850"
+      className="flex min-h-0 w-[min(46%,720px)] min-w-[340px] shrink-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-card shadow-card dark:border-slate-750 mb-3"
     >
-      <header className="flex shrink-0 items-center gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-750">
-        <span className="min-w-0 flex-1 truncate font-mono text-xs uppercase tracking-[0.1em] text-slate-500 dark:text-slate-400">{title}</span>
+      <header className="flex shrink-0 items-center gap-2 border-b border-slate-200 py-3 pl-5 pr-3.5 dark:border-slate-750">
+        <span className="min-w-0 flex-1 truncate label-mono text-slate-500 dark:text-slate-400">{title}</span>
         {previewable && (
-          <div role="group" aria-label="View" className="flex border border-slate-250 dark:border-slate-700">
-            <button type="button" aria-pressed={view === "preview"} className={tab(view === "preview")} onClick={() => setView("preview")}>Preview</button>
-            <button type="button" aria-pressed={view === "code"} className={tab(view === "code")} onClick={() => setView("code")}>Code</button>
-          </div>
+          <Segmented role="group" aria-label="View">
+            <SegmentedItem aria-pressed={view === "preview"} selected={view === "preview"} className="h-[30px]" onClick={() => setView("preview")}>Preview</SegmentedItem>
+            <SegmentedItem aria-pressed={view === "code"} selected={view === "code"} className="h-[30px]" onClick={() => setView("code")}>Code</SegmentedItem>
+          </Segmented>
         )}
         <CopyText text={artifact.code} label="Copy code" notify={notify} />
         <Button type="button" variant="ghost" size="icon-xs" aria-label="Save as file" title="Save as file" onClick={() => save(artifact)}>
@@ -81,6 +77,9 @@ export function ChatCanvas({ artifact, onClose, notify }: { artifact: Artifact; 
           </div>
         )}
       </div>
+      {view === "preview" && artifact.kind === "html" && (
+        <p className="flex shrink-0 items-center gap-2 px-5 pb-4 pt-3 text-xs text-slate-500"><ShieldCheckIcon aria-hidden="true" className="size-4 shrink-0" />Runs in a sandbox with no network access.</p>
+      )}
     </aside>
   )
 }

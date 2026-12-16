@@ -2,7 +2,7 @@ import { Option } from "effect"
 import { describe, expect, it, vi } from "vitest"
 import { buildTrayMenu, MODEL_STATUS_ITEM } from "./tray-menu"
 
-const actions = () => ({ open: vi.fn(), stopModel: vi.fn(), quit: vi.fn(), restartUpdate: vi.fn() })
+const actions = () => ({ open: vi.fn(), quickAsk: vi.fn(), stopModel: vi.fn(), quit: vi.fn(), restartUpdate: vi.fn() })
 const model = {
   label: "Bonsai · Loaded · 18.4 GB",
   status: Option.some({ model: "Bonsai", phase: "Loaded", detail: { _tag: "Memory" as const, text: "18.4 GB" } }),
@@ -13,6 +13,7 @@ describe("native tray menu", () => {
     const menu = buildTrayMenu({ service, model, updateReady: false }, actions())
     const labels = menu.flatMap(item => "label" in item && typeof item.label === "string" ? [item.label] : [])
     expect(labels).toContain("Model status unavailable")
+    expect(labels).toContain("Quick Ask")
     expect(labels).toContain("Open Edge")
     expect(labels).toContain("Settings")
     expect(labels).toContain("Quit Edge")
@@ -26,11 +27,18 @@ describe("native tray menu", () => {
     const idle = buildTrayMenu({ service: "Ready", model: { label: "No model loaded", status: Option.none(), canStop: false }, updateReady: false }, actions())
     expect(idle.some(item => "id" in item && item.id === MODEL_STATUS_ITEM)).toBe(false)
   })
+  it("shows the Quick Ask hotkey only while the app holds it", () => {
+    const item = (quickAskAccelerator?: string) => buildTrayMenu({ service: "Ready", model, updateReady: false, quickAskAccelerator }, actions())
+      .find(entry => "label" in entry && entry.label === "Quick Ask")
+    expect(item("Alt+Shift+Space")).toMatchObject({ accelerator: "Alt+Shift+Space" })
+    expect(item()).not.toHaveProperty("accelerator")
+  })
   it("routes every actionable item to the common application actions", () => {
     const callbacks = actions()
     const menu = buildTrayMenu({ service: "Ready", model, updateReady: true }, callbacks)
     for (const item of menu) if ("click" in item) item.click?.()
     expect(callbacks.open.mock.calls).toEqual([[], ["models"], ["settings"]])
+    expect(callbacks.quickAsk).toHaveBeenCalledOnce()
     expect(callbacks.stopModel).toHaveBeenCalledOnce()
     expect(callbacks.quit).toHaveBeenCalledOnce()
     expect(callbacks.restartUpdate).toHaveBeenCalledOnce()

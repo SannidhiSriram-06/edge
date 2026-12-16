@@ -2,7 +2,7 @@ import { Effect, HashMap, Option } from "effect"
 import { describe, expect, it } from "vitest"
 import { EventStore } from "@magnitudedev/event-engine"
 import type { ChatContentPart, ChatMessage, SessionEvent } from "@magnitudedev/acn-protocol"
-import { at, finished, newId, output, sent, started } from "./chat.test-support"
+import { at, finished, kept, newId, output, sent, started } from "./chat.test-support"
 import { ChatEngine, ResponseActivity } from "./engine"
 import { lastObserved, Live, Seen, Transcript } from "./folds"
 
@@ -52,7 +52,7 @@ describe("Transcript", () => {
       finished(response, 200),
     ])
     const [user, assistant] = yield* runtime.read.get(Transcript)
-    expect(user).toEqual({ _tag: "user", id: message, text: "Hi", attachments: [], time: at(0) })
+    expect(user).toEqual({ _tag: "user", id: message, text: "Hi", attachments: [], sources: Option.none(), time: at(0) })
     if (assistant?._tag !== "assistant") throw new Error("Expected the response")
     expect(assistant.content).toEqual([part("reasoning", "Let me think", 20, 60), part("text", "Hello", 100, 100)])
     expect(assistant.started).toEqual(at(10))
@@ -121,4 +121,41 @@ describe("lastObserved", () => {
     const { runtime } = yield* folded([sent(newId(), "Hi", 0), started(response, 10), output(response, "text", 20, ["a", "b"], [0, 700])])
     expect(latest(yield* runtime.read.get(Transcript))).toEqual(at(720))
   })))
+})
+
+describe("Transcript: replies a retry replaced", () => {
+  const [message, first, second, third] = [newId(), newId(), newId(), newId()]
+  const answered = [sent(message, "Hi", 0), started(first, 1), output(first, "text", 2, ["One"], [0]), finished(first, 3)]
+  const retried = [...answered, started(second, 4, Option.some(first))]
+
+  /** The latest response's ID and that of the reply it holds beside it. */
+  const sides = (events: ReadonlyArray<SessionEvent>) => run(Effect.gen(function* () {
+    const { runtime } = yield* folded(events)
+    const transcript = yield* runtime.read.get(Transcript)
+    return transcript.flatMap((found) =>
+      found._tag === "assistant" ? [[found.id, Option.getOrNull(Option.map(found.previous, (previous) => previous.id))]] : [])
+  }))
+
+  it("holds the finished reply a retry replaced", async () => {
+    expect(await sides(retried)).toEqual([[second, first]])
+  })
+
+  it("keeps holding the last finished reply when the one that replaced it did not finish", async () => {
+    expect(await sides([...retried, finished(second, 5, "tool_calls"), started(third, 6, Option.some(second))])).toEqual([[third, first]])
+  })
+
+  it("holds nothing when the replaced reply never finished", async () => {
+    expect(await sides([sent(message, "Hi", 0), started(first, 1), finished(first, 2, "tool_calls"), started(second, 3, Option.some(first))]))
+      .toEqual([[second, null]])
+  })
+
+  it("makes the kept reply the only one, whichever it is", async () => {
+    const both = [...retried, finished(second, 5)]
+    expect(await sides([...both, kept(first, 6)])).toEqual([[first, null]])
+    expect(await sides([...both, kept(second, 6)])).toEqual([[second, null]])
+  })
+
+  it("keeps the newer reply once the next message is sent", async () => {
+    expect(await sides([...retried, finished(second, 5), sent(third, "Next", 6)])).toEqual([[second, null]])
+  })
 })

@@ -49,12 +49,12 @@ export function CommandPalette({ open, onOpenChange, navigate }: { open: boolean
           else if (event.key === "ArrowUp") { event.preventDefault(); setSelected(index => Math.max(index - 1, 0)) }
           else if (event.key === "Enter") { event.preventDefault(); choose(shown[selected]) }
         }}
-        className="h-11 w-full border-b border-slate-200 bg-transparent px-4 text-[13px] outline-none placeholder:text-slate-500 dark:border-slate-700" />
+        className="h-12 w-full border-b border-slate-200 bg-transparent px-4 text-[13px] outline-none placeholder:text-slate-500 dark:border-slate-700" />
       <ul ref={list} role="listbox" aria-label="Actions" className="max-h-72 overflow-y-auto p-1">
         {shown.length === 0 && <li className="px-3 py-2 text-[13px] text-slate-500">Nothing matches.</li>}
         {shown.map((action, index) => <li key={action.id} role="option" aria-selected={index === selected}>
           <button type="button" tabIndex={-1} onMouseMove={() => setSelected(index)} onClick={() => choose(action)}
-            className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-[13px] ${index === selected ? "bg-slate-150 dark:bg-slate-800" : ""}`}>
+            className={`flex w-full items-center justify-between gap-3 rounded-sm px-3 py-2 text-left text-[13px] ${index === selected ? "bg-slate-150 dark:bg-slate-800" : ""}`}>
             <span className="truncate">{action.label}</span>
             {action.hint && <span className="shrink-0 font-mono text-[11px] text-slate-500 dark:text-slate-400">{action.hint}</span>}
           </button>
@@ -64,11 +64,13 @@ export function CommandPalette({ open, onOpenChange, navigate }: { open: boolean
   </Dialog>
 }
 
-/** Opens the palette on ⌘K and runs the page shortcuts: ⌘1, ⌘2 and ⌘3 go to a page, ⌘. stops the loaded model. */
-export function usePaletteShortcuts({ toggle, navigate, stop }: { toggle: () => void; navigate: (page: ApplicationPage) => void; stop: () => void }) {
+/** Opens the palette on ⌘K, the shortcut list on ?, and runs the page shortcuts: ⌘1, ⌘2 and ⌘3 go to a page, ⌘. stops the loaded model. */
+export function usePaletteShortcuts({ toggle, navigate, stop, help }: { toggle: () => void; navigate: (page: ApplicationPage) => void; stop: () => void; help: () => void }) {
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      if (isShortcut(event, "k")) { event.preventDefault(); toggle() }
+      const typing = event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]") !== null
+      if (event.key === "?" && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); help() }
+      else if (isShortcut(event, "k")) { event.preventDefault(); toggle() }
       else if (isShortcut(event, "1")) { event.preventDefault(); navigate("models") }
       else if (isShortcut(event, "2")) { event.preventDefault(); navigate("connections") }
       else if (isShortcut(event, "3")) { event.preventDefault(); navigate("chat") }
@@ -76,5 +78,5 @@ export function usePaletteShortcuts({ toggle, navigate, stop }: { toggle: () => 
     }
     window.addEventListener("keydown", listener)
     return () => window.removeEventListener("keydown", listener)
-  }, [toggle, navigate, stop])
+  }, [toggle, navigate, stop, help])
 }

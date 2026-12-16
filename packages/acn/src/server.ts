@@ -1,6 +1,8 @@
 import { BunSqliteDriverLayer } from "@magnitudedev/storage/sqlite/bun"
 import { ChatInferenceLive } from "./chat/inference"
 import { ChatServiceLive } from "./chat/service"
+import { FactCheckerLive } from "./fact-check"
+import { SourcesLive } from "./sources"
 import { ChatModelDefaultsStoreLive } from "./chat/model-defaults"
 import {
   BunHttpServer,
@@ -321,13 +323,14 @@ const AcnServicesLayer = (dataDir: string) => {
     HuggingFaceAccountLive.pipe(Layer.provide(HuggingFaceOAuthConfigLive)),
     withChanges,
   )
-  const localServices = addLocalInferenceServices(withHuggingFace, dataDir)
+  const withFactChecker = Layer.provideMerge(FactCheckerLive, withHuggingFace)
+  const localServices = addLocalInferenceServices(withFactChecker, dataDir)
   const withSharedClient = Layer.provideMerge(SharedProviderClientLive, localServices)
   const withCatalog = Layer.provideMerge(ProviderModelCatalogLive, withSharedClient)
   const withUsage = Layer.provideMerge(Layer.merge(ServingUsageLive, InferenceActivityLive), withCatalog)
   const withInference = Layer.provideMerge(ChatInferenceLive, withUsage)
   const withChats = Layer.provideMerge(
-    ChatServiceLive.pipe(Layer.provide(ChatStoreLive.pipe(Layer.provide(BunSqliteDriverLayer)))),
+    ChatServiceLive.pipe(Layer.provide(Layer.mergeAll(ChatStoreLive, SourcesLive).pipe(Layer.provide(BunSqliteDriverLayer)))),
     withInference,
   )
   const withModelCatalog = Layer.provideMerge(Layer.merge(ModelCatalogLive, RecommendationsLive), withChats)

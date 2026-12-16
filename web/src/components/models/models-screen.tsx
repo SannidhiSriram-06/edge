@@ -12,12 +12,15 @@ import { useChatModels } from "../chat/served-models"
 import { useNavigate } from "../../session"
 import { ModelsSkeleton } from "./skeletons"
 import { cn } from "@/lib/utils"
-import { Badge, cardClass, fitLabel } from "./parts"
+import { Badge, cardClass, fitLabel, fitMemoryBytes } from "./parts"
+import { machineView } from "./machine"
 import { ownedModel, transferLabel, unrunnableFile } from "./data"
 import { ExploreKickoutCard, Hidden, Unrunnable, YourModels, type OwnedModel, type UnrunnableFile } from "./your-models"
 import { HuggingFaceLogo } from "../model-logo"
 import { DrafterDialog } from "./drafter-picker"
 import { LiveContextDialog } from "./context-picker"
+import { ConfirmDialog } from "../confirm-dialog"
+import { useOnBattery } from "../../lib/battery"
 
 const residencyOf = (model: LocalModel) => "residencyState" in model.acquisitionState ? model.acquisitionState.residencyState : undefined
 
@@ -144,6 +147,8 @@ export function ModelsScreen({ onExplore, onOpenFolders, empty }: {
   const mutations = useLocalModelMutations()
   const commandStatuses = useLocalModelCommandStatuses()
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
+  const onBattery = useOnBattery()
+  const [heavy, setHeavy] = useState<LocalModel | null>(null)
   const [picking, setPicking] = useState<OwnedModel | null>(null)
   const [pickingContext, setPickingContext] = useState<OwnedModel | null>(null)
   const navigate = useNavigate()
@@ -163,7 +168,8 @@ export function ModelsScreen({ onExplore, onOpenFolders, empty }: {
     if (!model) return null
     return modelRowAction(view, model, {
       loadPending: commandStatuses.get(model.modelId)?.pendingOperations.includes("load") ?? false,
-      onLoad: () => mutations.load(model.modelId),
+      // A model this large drains a battery quickly, so say so before loading it unplugged.
+      onLoad: () => onBattery && view.quant.sizeBytes > fitMemoryBytes(machineView(hardware.value)) * 0.25 ? setHeavy(model) : mutations.load(model.modelId),
       onStop: () => mutations.stop(),
       onCancel: () => mutations.cancel(model.modelId),
       onRetryInstall: () => mutations.install(model.modelId),
@@ -208,7 +214,7 @@ export function ModelsScreen({ onExplore, onOpenFolders, empty }: {
     </div>
   )
   return <div>
-    <OwnedModels list={owned.length === 0 ? null : <YourModels models={owned} action={action}
+    <OwnedModels list={owned.length === 0 ? null : <YourModels models={owned} memoryBytes={fitMemoryBytes(machineView(hardware.value))} action={action}
         onExploreQuants={view => onExplore(quantSearch(view))} onRemove={remove} onDrafter={setPicking}
         onChatSettings={view => { setChatSettingsTarget(view.modelId); navigate("settings") }}
         hasChatSettings={view => chatModels.has(view.modelId)}
@@ -220,6 +226,9 @@ export function ModelsScreen({ onExplore, onOpenFolders, empty }: {
         }} />}
       empty={empty ?? defaultEmpty} hidden={hidden} unrunnable={models.value.unsupported.map(unrunnableFile)} onUnhide={unhide} />
     {owned.length > 0 && <ExploreKickoutCard onExplore={() => onExplore({ query: "", first: null })} />}
+    <ConfirmDialog open={heavy !== null} onOpenChange={open => { if (!open) setHeavy(null) }} title="Load a big model on battery?"
+      description="This model uses a lot of memory and power. Plugging in first will make your battery last longer." confirmLabel="Load anyway"
+      onConfirm={() => { if (heavy) mutations.load(heavy.modelId); setHeavy(null) }} />
     {picking && choosing && <DrafterDialog model={choosing} bits={picking.quant.bits} onClose={() => setPicking(null)}
       onChoose={choice => mutations.setDrafter(choosing.modelId, choice)} />}
     {pickingContext && choosingContext && <LiveContextDialog model={choosingContext} bits={pickingContext.quant.bits} memory={memory}

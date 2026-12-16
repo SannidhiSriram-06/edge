@@ -2,7 +2,7 @@ import { Effect, Either, Option } from "effect"
 import { describe, expect, it } from "vitest"
 import { EventStore } from "@magnitudedev/event-engine"
 import type { ChatMessagePayload, ChatRetryPayload, MessageId, SessionEvent, SessionId } from "@magnitudedev/acn-protocol"
-import { finished, model, newChat, newId, sent, settings, started } from "./chat.test-support"
+import { finished, kept, model, newChat, newId, sent, settings, started } from "./chat.test-support"
 import * as Commands from "./commands"
 import { ChatEngine } from "./engine"
 import { Live, Seen, Transcript } from "./folds"
@@ -32,6 +32,7 @@ const message = (ids: { readonly messageId: MessageId; readonly responseId: Mess
   ...ids,
   text: "Hi",
   uploads: [],
+  folder: Option.none(),
   model,
   reasoningEffort: Option.none(),
   settings,
@@ -126,5 +127,38 @@ describe("stop", () => {
     expect(rejection(unknown.result)).toEqual(["InvalidChatRequest", "This chat has no such response."])
     const message = await decide(running, Commands.stop({ chatId, responseId: m1 }))
     expect([message.interrupts, rejection(message.result)]).toEqual([undefined, ["InvalidChatRequest", "This chat has no such response."]])
+  })
+})
+
+describe("keep", () => {
+  const r2 = newId()
+  const compared = [...answered, started(r2, 20, Option.some(r1)), finished(r2, 30)]
+  const keep = async (events: ReadonlyArray<SessionEvent>, responseId: MessageId) => {
+    const decision = await decide(events, Commands.keep({ chatId, responseId }))
+    return [decision.events.map((event) => event._tag === "response_kept" ? event.responseId : event._tag), rejection(decision.result)]
+  }
+
+  it("keeps either of the two replies", async () => {
+    expect(await keep(compared, r1)).toEqual([[r1], "accepted"])
+    expect(await keep(compared, r2)).toEqual([[r2], "accepted"])
+  })
+
+  it("does nothing when replayed, or for the only reply", async () => {
+    expect(await keep([...compared, kept(r1, 40)], r1)).toEqual([[], "accepted"])
+    expect(await keep(answered, r1)).toEqual([[], "accepted"])
+  })
+
+  it("refuses a reply the chat does not show", async () => {
+    expect(await keep([...compared, kept(r1, 40)], r2)).toEqual([[], ["InvalidChatRequest", "This chat has no such response."]])
+    expect(await keep(answered, newId())).toEqual([[], ["InvalidChatRequest", "This chat has no such response."]])
+  })
+
+  it("waits for the running reply", async () => {
+    expect((await keep([...answered, started(r2, 20, Option.some(r1))], r1))[1])
+      .toEqual(["ChatBusy", "A response is already running in this conversation."])
+  })
+
+  it("needs an existing chat", async () => {
+    expect((await keep([], r1))[1]).toEqual(["ChatNotFound", "This conversation no longer exists."])
   })
 })

@@ -57,7 +57,7 @@ it("offers disconnect for detected external configuration", () => {
 
 it("shows a themed warning and one repair action for damaged connections", () => {
   const html = render([{ ...installed, managed: true, inspection: { _tag: "Disconnected", reason: "Edge skill is missing or has changed" } }])
-  for (const text of ["Connection needs repair", "bg-orange-500", "text-orange-600", "Repair connection"]) expect(html).toContain(text)
+  for (const text of ["Connection needs repair", "bg-orange-500", "text-orange-700", "Repair connection"]) expect(html).toContain(text)
   expect(html.match(/<button/g)).toHaveLength(1)
   for (const text of ["Reconnect", "Disconnect", "Edge skill", "Remove configuration"]) expect(html).not.toContain(text)
   expect(html).not.toContain("Not connected")

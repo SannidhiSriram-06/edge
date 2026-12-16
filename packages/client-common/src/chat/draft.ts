@@ -100,6 +100,8 @@ export const hasPendingImageUpload = (uploads: ReadonlyArray<PendingUpload>): bo
 export interface ChatDraft {
   readonly text: string
   readonly uploads: ReadonlyArray<PendingUpload>
+  /** The folder chosen to search: absent follows the chat's last message, null searches none. */
+  readonly folder?: string | null
   /** The settings chosen for the next request, over the chat's own. */
   readonly settings: Partial<ChatRequestSettings>
   /** The latest submission: its response, text, and uploads. */
@@ -136,12 +138,20 @@ export const chatUploadPreparations = Atom.family((id: SessionId | null) =>
   Atom.keepAlive(Atom.make<ReadonlyArray<PreparingUpload>>([]))
 )
 
+/** The folder the next message searches: the one chosen, else the one the chat's last message searched. */
+export const chatFolder = (draft: ChatDraft, messages: ReadonlyArray<ChatMessage>): Option.Option<string> => {
+  if (draft.folder !== undefined) return Option.fromNullable(draft.folder)
+  const asked = messages.findLast((message): message is ChatUserMessage => message._tag === "user")
+  return Option.map(asked?.sources ?? Option.none(), (sources) => sources.folder)
+}
+
 /** Sends text and optional uploads as a new message, with new IDs for the message and its response. */
 export const chatSend = (
   chatId: SessionId,
   text: string,
   request: ChatRequest,
   uploads: ReadonlyArray<RawMessageUpload> = [],
+  folder: Option.Option<string> = Option.none(),
 ): Effect.Effect<ChatMessagePayload> =>
   Effect.map(Effect.all([generateMessageId, generateMessageId]), ([messageId, responseId]) => ({
     chatId,
@@ -149,6 +159,7 @@ export const chatSend = (
     responseId,
     text,
     uploads,
+    folder,
     ...request,
   }))
 
@@ -407,6 +418,7 @@ export const carryoverChatTurnToNewDraft = async (
   registry.set(newPreparationAtom, [])
   registry.set(newDraftAtom, {
     text: carryover.asked.text,
+    folder: Option.getOrNull(Option.map(carryover.asked.sources, (sources) => sources.folder)),
     uploads: Option.getOrElse(immediate, () => []),
     settings,
     submitted: null,

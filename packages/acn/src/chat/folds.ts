@@ -4,9 +4,11 @@ import {
   appendOutput,
   type ChatAssistantMessage,
   ChatMessage,
+  type ChatReplacedResponse,
   LiveResponse,
   MessageId,
   type ResponseEnded,
+  responseStatus,
 } from "@magnitudedev/acn-protocol"
 import { ChatEngine, ResponseActivity } from "./engine"
 
@@ -78,6 +80,27 @@ const updateResponse = (
     : Projection.keep
 }
 
+/** A response as the reply that replaces it holds it: kept beside it only if it finished. */
+const replacedBy = (replaced: ChatAssistantMessage): Option.Option<ChatReplacedResponse> => {
+  const status = responseStatus(replaced)
+  if (status !== "completed" && status !== "length") return replaced.previous
+  const { _tag, previous: _previous, end, ...attempt } = replaced
+  return Option.map(end, (ended) => ({ ...attempt, end: ended }))
+}
+
+/** The transcript with its last message, a response still holding the reply it replaced, settled to one reply. */
+const settleLast = (
+  transcript: ReadonlyArray<ChatMessage>,
+  choose: (message: ChatAssistantMessage, previous: ChatReplacedResponse) => ChatAssistantMessage
+): ReadonlyArray<ChatMessage> => {
+  const last = transcript.at(-1)
+  return last?._tag === "assistant" && Option.isSome(last.previous)
+    ? Arr.append(transcript.slice(0, -1), choose(last, last.previous.value))
+    : transcript
+}
+
+const alone = (message: ChatAssistantMessage): ChatAssistantMessage => ({ ...message, previous: Option.none() })
+
 /**
  * Every user message and the latest attempt of each response, in order. Its latest response is the
  * one a retry may replace, and is running until it has an end.
@@ -87,11 +110,14 @@ export const Transcript = ChatEngine.Projection.singleton({
   state: Schema.Array(ChatMessage),
   initial: [] as ReadonlyArray<ChatMessage>,
   handlers: (on) => [
+    // Sending the next message keeps the newer reply.
     on.event("message_sent", ({ event, state }) =>
       Projection.set<ReadonlyArray<ChatMessage>>(
-        Arr.append(state, { _tag: "user", id: event.messageId, text: event.text, attachments: event.attachments, time: event.time }),
+        Arr.append(settleLast(state, alone), { _tag: "user", id: event.messageId, text: event.text, attachments: event.attachments, sources: event.sources, time: event.time }),
       )),
     on.event("response_started", ({ event, state }) => {
+      // A retry replaces the latest response, which is the last message.
+      const replaced = Option.isSome(event.replaces) ? state.at(-1) : undefined
       const message: ChatMessage = {
         _tag: "assistant",
         id: event.responseId,
@@ -101,8 +127,8 @@ export const Transcript = ChatEngine.Projection.singleton({
         started: event.time,
         content: [],
         end: Option.none(),
+        previous: replaced?._tag === "assistant" ? replacedBy(replaced) : Option.none(),
       }
-      // A retry replaces the latest response, which is the last message.
       return Projection.set<ReadonlyArray<ChatMessage>>(
         Arr.append(Option.isSome(event.replaces) ? state.slice(0, -1) : state, message)
       )
@@ -118,6 +144,13 @@ export const Transcript = ChatEngine.Projection.singleton({
       }))),
     on.event("response_ended", ({ event, state }) =>
       updateResponse(state, event.responseId, (message) => withEnd(message, event))),
+    on.event("response_kept", ({ event, state }) => {
+      const next = settleLast(state, (message, previous) =>
+        previous.id === event.responseId
+          ? { _tag: "assistant", ...previous, end: Option.some(previous.end), previous: Option.none() }
+          : alone(message))
+      return next === state ? Projection.keep : Projection.set<ReadonlyArray<ChatMessage>>(next)
+    }),
   ],
 })
 

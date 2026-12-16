@@ -4,14 +4,14 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding text-[13px] font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:outline-2 focus-visible:outline-orange-500 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-red-600 aria-invalid:ring-1 aria-invalid:ring-red-600/20 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 dark:aria-invalid:border-red-400 dark:aria-invalid:ring-red-400/30",
+  "group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-[13px] font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:outline-2 focus-visible:outline-orange-500 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-red-600 aria-invalid:ring-1 aria-invalid:ring-red-600/20 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 dark:aria-invalid:border-red-400 dark:aria-invalid:ring-red-400/30",
   {
     variants: {
       variant: {
         default:
-          "bg-orange-500 text-slate-950 hover:bg-orange-400",
+          "bg-orange-500 font-semibold text-slate-950 hover:bg-orange-400",
         outline:
-          "border-slate-450 bg-transparent text-slate-950 hover:bg-slate-150 aria-expanded:bg-slate-150 dark:text-slate-150 dark:hover:bg-slate-800 dark:aria-expanded:bg-slate-800",
+          "border-slate-300 bg-card text-slate-950 hover:bg-slate-100 aria-expanded:bg-slate-100 dark:border-slate-700 dark:text-slate-50 dark:hover:bg-slate-800 dark:aria-expanded:bg-slate-800",
         secondary:
           "bg-slate-150 text-slate-950 hover:bg-slate-200 aria-expanded:bg-slate-200 dark:bg-slate-800 dark:text-slate-150 dark:hover:bg-slate-700 dark:aria-expanded:bg-slate-700",
         ghost:
@@ -23,13 +23,13 @@ const buttonVariants = cva(
       },
       size: {
         default:
-          "h-9 gap-2 px-3.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+          "h-10 gap-2 px-4 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
         xs: "h-6 gap-1 px-2 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-8 gap-1.5 px-3 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
+        sm: "h-9 gap-1.5 px-3.5 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
         lg: "h-11 gap-2 px-5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
         icon: "size-9",
         "icon-xs": "size-6 [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-7 rounded-md",
+        "icon-sm": "size-8",
         "icon-lg": "size-11",
         unstyled: "",
       },

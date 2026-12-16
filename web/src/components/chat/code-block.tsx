@@ -59,9 +59,9 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
   return (
     // overflow-clip, not overflow-hidden: it rounds the corners without making the block a scroll container, so the
     // header sticks to the transcript's scroller and keeps Copy in reach while a long block scrolls past.
-    <div className="chat-code-block overflow-clip rounded-lg border border-slate-200 bg-slate-100 dark:border-slate-750 dark:bg-slate-850">
-      <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-100 px-3 py-1.5 dark:border-slate-750 dark:bg-slate-850">
-        <span className="min-w-0 truncate font-sans text-xs font-medium text-slate-500 dark:text-slate-400">
+    <div className="chat-code-block overflow-clip rounded-[22px] border border-slate-200 bg-code dark:border-slate-750">
+      <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-slate-200 bg-code py-2 pl-[18px] pr-3 dark:border-slate-750">
+        <span className="label-mono min-w-0 truncate text-slate-500 dark:text-slate-400">
           {codeLanguageLabel(language)}
         </span>
         <div className="flex items-center gap-1">
@@ -90,9 +90,14 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
           {copied ? "Code copied to clipboard" : ""}
         </span>
       </div>
-      <pre tabIndex={0} aria-label={`${codeLanguageLabel(language)} code`}>
-        <code>{highlighted}</code>
-      </pre>
+      <div className="flex">
+        <span aria-hidden="true" className="shrink-0 select-none whitespace-pre py-3 pl-4 text-right font-mono text-xs leading-5 text-slate-400">
+          {code.split("\n").map((_, line) => line + 1).join("\n")}
+        </span>
+        <pre tabIndex={0} aria-label={`${codeLanguageLabel(language)} code`} className="min-w-0 flex-1">
+          <code>{highlighted}</code>
+        </pre>
+      </div>
     </div>
   )
 })

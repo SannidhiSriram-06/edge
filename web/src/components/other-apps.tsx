@@ -27,15 +27,15 @@ export function OtherApps({ origin, model, modelName, modelState = "idle", platf
   const baseUrl = `${origin}/inference/v1`
   return <section aria-label="Other apps and agents">
     <h2 className={pageLayout.harnessHeading}>Endpoint</h2>
-    <article className={`${pageLayout.harnessGrid} ${pageLayout.harnessCard} border-l-4 border-l-green-400`}>
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-slate-800 dark:text-blue-400"><PlugsIcon aria-hidden="true" className="size-4" /></span>
+    <article className="rounded-3xl border border-slate-200 bg-card p-6 shadow-card dark:border-slate-750">
+      <div className="flex min-w-0 items-center gap-4">
+        <span className="flex size-12 shrink-0 items-center justify-center rounded-[16px] bg-orange-200 text-orange-700 dark:bg-blue-800 dark:text-orange-400"><PlugsIcon aria-hidden="true" className="size-6" /></span>
         <div className="min-w-0">
-          <h3 className="text-sm font-medium">OpenAI-compatible API</h3>
-          <p className="mt-0.5 text-xs text-slate-500">{remote ? "Served by the computer running Edge. Apps and agents on this device can use it." : "Served on your computer. Any app or agent can use it."} <DocsLink path="/integrations/other-agents">Learn more</DocsLink></p>
+          <h3 className="text-base font-medium">OpenAI-compatible API</h3>
+          <p className="mt-0.5 text-[13.5px] text-slate-600 dark:text-slate-300">{remote ? "Served by the computer running Edge. Apps and agents on this device can use it." : "Served on your computer. Any app or agent can use it."} <DocsLink path="/integrations/other-agents">Learn more</DocsLink></p>
         </div>
       </div>
-      <div className="mt-3 pl-11">
+      <div className="mt-4 pl-16 max-md:pl-0">
         <div className="mb-2 flex items-baseline justify-between gap-4 text-xs text-slate-500"><span className="font-medium text-slate-700 dark:text-slate-300">Base URL</span><span>{remote ? "Send the Network access key" : "Any API key works"}</span></div>
         <CopyCommand command={baseUrl} label="Copy base URL" />
         <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-slate-500">
@@ -44,7 +44,7 @@ export function OtherApps({ origin, model, modelName, modelState = "idle", platf
         </div>
         {showExample && <div id="other-apps-example" className="mt-3"><CopyCommand multiline command={exampleRequest(baseUrl, model ?? "MODEL_ID", platform, remote)} label="Copy example request" />{modelName && <p className="mt-2 text-xs text-slate-500">{modelName} {modelState === "loaded" ? "is loaded now." : modelState === "loading" ? "is loading now." : "is not loaded; the first request loads it."} The example follows whichever model is in memory.</p>}</div>}
       </div>
-      <p className="mt-3 pl-11 text-xs text-slate-500">{remote ? "Copy the key from Network access in " : networkAccess ? "Other devices use the address and API key under Network access in " : "To use it from another device, turn on network access in "}<button type="button" onClick={onOpenSettings} className={`${inlineLink} cursor-pointer`}>Settings</button>.</p>
+      <p className="mt-3 pl-16 text-xs text-slate-500 max-md:pl-0">{remote ? "Copy the key from Network access in " : networkAccess ? "Other devices use the address and API key under Network access in " : "To use it from another device, turn on network access in "}<button type="button" onClick={onOpenSettings} className={`${inlineLink} cursor-pointer`}>Settings</button>.</p>
     </article>
   </section>
 }

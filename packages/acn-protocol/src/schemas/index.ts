@@ -27,6 +27,7 @@ export * from "./remote-access"
 
 export * from "./identifier"
 export * from "./session-event"
+export * from "./sources"
 export * from "./chat"
 export * from "./chat-message"
 export * from "./engine-failure"

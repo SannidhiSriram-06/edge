@@ -3,6 +3,7 @@ import {
   SessionEvent,
   StoredMessageSent,
   StoredResponseEnded,
+  StoredResponseKept,
   StoredResponseOutput,
   StoredResponseStarted,
 } from "@magnitudedev/acn-protocol"
@@ -21,6 +22,7 @@ const stored: { readonly [Type in SessionEvent["_tag"]]: Schema.Schema<Extract<S
   response_started: StoredResponseStarted,
   response_output: StoredResponseOutput,
   response_ended: StoredResponseEnded,
+  response_kept: StoredResponseKept,
 }
 const isType = (type: string): type is SessionEvent["_tag"] => Object.hasOwn(stored, type)
 const schemaOf = (type: SessionEvent["_tag"]) => stored[type] as Schema.Schema<SessionEvent, Versioned>

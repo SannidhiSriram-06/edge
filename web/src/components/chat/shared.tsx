@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react"
 import { Atom, Result, useAtomMount, useAtomValue } from "@effect-atom/atom-react"
 import { Cause, Effect, Fiber, Option, Stream } from "effect"
 import { CheckIcon, CopyIcon } from "@phosphor-icons/react"
+import type { WatchedChat } from "@magnitudedev/sdk"
 import { writeClipboardText } from "../../lib/clipboard"
 export const none = Option.none
 export const value = <A,>(option: Option.Option<A>) =>
@@ -94,3 +95,12 @@ export const errorText = (result: Result.Result<unknown, unknown>) =>
             : unspecified,
       })
     : null
+
+/** Stands in for the watch of a new draft, which has no chat yet, so no request is made. */
+export const unwatched = Atom.make({
+  result: Result.initial<WatchedChat>(),
+  fetchStatus: "idle" as const,
+  isStale: false,
+  dataUpdatedAt: Option.none<number>(),
+  failureCount: 0,
+})

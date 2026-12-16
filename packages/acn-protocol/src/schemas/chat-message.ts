@@ -12,6 +12,7 @@ import {
   ResponseUsage,
 } from "./session-event"
 import { ServingModelId } from "./serving-usage"
+import { MessageSources } from "./sources"
 import { engineFailureSentence } from "./engine-failure"
 
 // A chat's transcript as folded from its session's log (spec section 4), and its running response's
@@ -42,6 +43,7 @@ export const ChatUserMessage = tagged("user", {
   id: MessageId,
   text: Schema.String,
   attachments: Schema.optionalWith(Schema.Array(ChatAttachment), { default: () => [] }),
+  sources: optional(MessageSources),
   time: Millis,
 })
 export type ChatUserMessage = typeof ChatUserMessage.Type
@@ -55,16 +57,26 @@ export const ChatResponseEnd = Schema.Struct({
 })
 export type ChatResponseEnd = typeof ChatResponseEnd.Type
 
-/** The latest attempt of a response, as requested and as it ran. */
-export const ChatAssistantMessage = tagged("assistant", {
+const attempt = {
   id: MessageId,
   model: ServingModelId,
   reasoningEffort: optional(ResponseReasoningEffort),
   settings: ResponseSettings,
   started: Millis,
   content: Schema.Array(ChatContentPart),
+}
+
+/** A finished reply that a retry replaced. */
+export const ChatReplacedResponse = Schema.Struct({ ...attempt, end: ChatResponseEnd })
+export type ChatReplacedResponse = typeof ChatReplacedResponse.Type
+
+/** The latest attempt of a response, as requested and as it ran. */
+export const ChatAssistantMessage = tagged("assistant", {
+  ...attempt,
   /** Absent while the response runs. */
   end: optional(ChatResponseEnd),
+  /** The last finished reply a retry replaced, shown beside this one until one of them is kept. */
+  previous: optional(ChatReplacedResponse),
 })
 export type ChatAssistantMessage = typeof ChatAssistantMessage.Type
 

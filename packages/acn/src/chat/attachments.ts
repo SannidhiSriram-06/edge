@@ -148,10 +148,16 @@ export interface ExtractedPdf {
   readonly text: string
   readonly pageCount: number
   readonly allBlank: boolean
+  /** Each parsed page's text and form fields, empty for a page with neither. */
+  readonly pages: ReadonlyArray<string>
 }
 
 /** Extracts per-page text and filled-in form fields from a PDF using pdfjs-dist on the main thread. */
-export const extractPdfText = (bytes: Uint8Array, name: string): Effect.Effect<ExtractedPdf, ChatAttachmentRejected> =>
+export const extractPdfText = (
+  bytes: Uint8Array,
+  name: string,
+  maxChars: number = MAX_EXTRACTED_TEXT_CHARS,
+): Effect.Effect<ExtractedPdf, ChatAttachmentRejected> =>
   Effect.tryPromise({
     try: async () => {
       const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs")
@@ -161,6 +167,7 @@ export const extractPdfText = (bytes: Uint8Array, name: string): Effect.Effect<E
       const task = pdfjs.getDocument({ data: new Uint8Array(bytes), useSystemFonts: false, verbosity: 0 })
       const document = await task.promise
       try {
+        const sections: Array<string> = []
         const pages: Array<string> = []
         let blank = 0
         let totalChars = 0
@@ -178,13 +185,15 @@ export const extractPdfText = (bytes: Uint8Array, name: string): Effect.Effect<E
             ...(fields.length > 0 ? [`Form fields:\n${fields.join("\n")}`] : []),
           ]
           const section = `--- Page ${number} of ${document.numPages} ---\n${body.join("\n\n")}`
-          pages.push(section)
-          totalChars += (pages.length > 1 ? 2 : 0) + section.length
+          sections.push(section)
+          pages.push(text === "" && fields.length === 0 ? "" : body.slice(text === "" ? 1 : 0).join("\n\n"))
+          totalChars += (sections.length > 1 ? 2 : 0) + section.length
           // Stop parsing remaining pages once we already have non-blank text past the extraction cap.
-          if (totalChars > MAX_EXTRACTED_TEXT_CHARS && blank < number) break
+          if (totalChars > maxChars && blank < number) break
         }
         return {
-          text: pages.join("\n\n"),
+          text: sections.join("\n\n"),
+          pages,
           pageCount: document.numPages,
           allBlank: document.numPages === 0 || blank === document.numPages,
         }

@@ -45,6 +45,12 @@ const localState = (discoveryComplete: boolean, installed = true): LocalModelsSt
   models: [makeSetupModel(installed)],
 })
 
+/** The same state with its model in memory, so an open chat offers its composer rather than reading view. */
+const inMemory = (state: LocalModelsState): LocalModelsState => ({
+  ...state,
+  models: state.models.map((model) => ({ ...model, acquisitionState: { ...model.acquisitionState, residencyState: { _tag: "Ready" } } }) as typeof model),
+})
+
 describe("chatModelsPending", () => {
   it("stays pending until servable models, local model discovery, and saved defaults settle", () => {
     expect(chatModelsPending({ servable: Result.initial(), local: Result.success(localState(true)), defaults: Result.success({}), models: [] })).toBe(true)
@@ -163,7 +169,7 @@ describe("ChatPage startup loading state", () => {
   }) => {
     const localModelsService = { state: Atom.make(local) }
     const client = {
-      runtime: { atom: () => Atom.make(Result.success(localModelsService)) },
+      runtime: { atom: () => Atom.make(Result.success(localModelsService)), fn: () => Atom.make(Result.initial()) },
       Models: {
         ListServableModels: () => Atom.make({ result: servable }),
       },
@@ -173,11 +179,15 @@ describe("ChatPage startup loading state", () => {
         StartChat: Atom.make(Result.initial()),
         SendChatMessage: Atom.make(Result.initial()),
         RetryChatResponse: Atom.make(Result.initial()),
+        KeepChatResponse: Atom.make(Result.initial()),
         StopChatResponse: Atom.make(Result.initial()),
         RenameChat: Atom.make(Result.initial()),
       },
+      FactCheck: { CheckAnswerFacts: Atom.make(Result.initial()) },
     } as unknown as AgentClient
     const session = {
+      openPathDialog: Option.none(),
+      pathForFile: Option.none(),
       navigate: () => {
         throw new Error("not expected during static render")
       },
@@ -263,7 +273,7 @@ describe("ChatPage startup loading state", () => {
       observation: { service: Result.success({ _tag: "Ready" }), tray: Option.none(), canRetry: true },
       servable: Result.success({ data: [servedHf] }),
       defaults: Result.success({}),
-      local: Result.success(aliasedLocal),
+      local: Result.success(inMemory(aliasedLocal)),
       chatId,
       watched: Result.success(watched),
     })
@@ -271,5 +281,65 @@ describe("ChatPage startup loading state", () => {
     expect(html).toContain("Hello from the past")
     expect(html).not.toContain("setup-model:gguf:q4")
     expect(html).not.toContain("unavailable")
+  })
+
+  it("shows a compared latest reply beside the reply it replaced", () => {
+    const attempt = (text: string) => ({
+      model: "qwen-test",
+      settings: { systemPrompt: "", stop: [] },
+      started: 100,
+      content: [{ type: "text", text, time: { started: 100, ended: 200 } }],
+      end: { time: 200, outcome: { type: "finished", finishReason: "stop" } },
+    })
+    const assistant = Schema.decodeUnknownSync(ChatAssistantMessage)({
+      type: "assistant",
+      id: "second",
+      ...attempt("From the second model"),
+      previous: { id: "first", ...attempt("From the first model"), model: "other-model" },
+    })
+    const chatId = SessionId.make("compared-chat")
+    const html = renderChat({
+      observation: { service: Result.success({ _tag: "Ready" }), tray: Option.none(), canRetry: true },
+      servable: Result.success({ data: [inferenceModel] }),
+      defaults: Result.success({}),
+      local: Result.success(inMemory(localState(true))),
+      chatId,
+      watched: Result.success({
+        _tag: "open",
+        chat: { id: chatId, title: "Compared", time: { created: 1, updated: 2 }, messageCount: 1, running: false },
+        messages: [assistant],
+        live: Option.none(),
+      } as unknown as ChatUpdate),
+    })
+    expect(html).toContain("From the first model")
+    expect(html).toContain("From the second model")
+    expect(html).toContain('aria-label="Reply from other-model"')
+    expect(html).toContain('aria-label="Reply from Qwen Test"')
+    expect(html.match(/Keep this one/g)).toHaveLength(2)
+    expect(html).toContain('aria-label="Compare with another model"')
+  })
+
+  it("shows an open chat with no model in memory for reading, with no composer", () => {
+    const chatId = SessionId.make("old-chat")
+    const assistant = Schema.decodeUnknownSync(ChatAssistantMessage)({
+      type: "assistant",
+      id: "resp-1",
+      model: "qwen-test",
+      settings: { systemPrompt: "", stop: [] },
+      started: 100,
+      content: [{ type: "text", text: "An old answer", time: { started: 100, ended: 200 } }],
+      end: { time: 200, outcome: { type: "finished", finishReason: "stop" } },
+    })
+    const html = renderChat({
+      observation: { service: Result.success({ _tag: "Ready" }), tray: Option.none(), canRetry: true },
+      servable: Result.success({ data: [inferenceModel] }),
+      defaults: Result.success({}),
+      local: Result.success(localState(true)),
+      chatId,
+      watched: Result.success({ _tag: "open", summary: { id: chatId, title: "Old chat", time: { created: 100, updated: 200 }, running: false }, messages: [assistant], live: Option.none() } as unknown as ChatUpdate),
+    })
+    expect(html).toContain("An old answer")
+    expect(html).toContain("Continue chatting")
+    expect(html).not.toContain("<textarea")
   })
 })

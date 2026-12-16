@@ -105,7 +105,7 @@ export function ThinkingLevels({ levels, effort, onEffort, label, className }: {
         const filled = at <= index && level.label !== "Off"
         return <button key={level.value} type="button" role="radio" aria-checked={chosen} onClick={() => onEffort(level.value)}
           className="group flex min-w-0 flex-col items-stretch gap-2 text-left outline-offset-4">
-          <span aria-hidden="true" className={`block h-3 border border-slate-200 transition-colors dark:border-slate-300 ${filled ? "bg-navy-600" : "bg-transparent group-hover:bg-navy-600/30"}`} />
+          <span aria-hidden="true" className={`block h-3 rounded-full border border-slate-200 transition-colors dark:border-slate-700 ${filled ? "bg-orange-500 border-orange-500 dark:border-orange-500" : "bg-transparent group-hover:bg-orange-500/30"}`} />
           <span className={`label-mono truncate text-[10px] ${chosen ? "font-semibold underline decoration-2 underline-offset-4" : "opacity-65 group-hover:opacity-100"}`}>{level.label}</span>
         </button>
       })}
@@ -196,9 +196,10 @@ export function ModelPicker({ models, model, name, selected, onModel, onEffort, 
   return <Popover.Root open={open} onOpenChange={next => { setOpen(next); if (!next) setSearch("") }}>
     <Popover.Trigger disabled={models.length === 0} aria-label={`Model and thinking: ${name}${suffix ? `, ${suffix}` : ""}`}
       className="model-picker-trigger">
+      {models.some(entry => entry.loaded && entry.model.id === model?.id) && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-green-500 dark:bg-green-400" />}
       {model && <NamedLogo name={model.name} lab={labForName(model.name)} className="size-3 shrink-0" />}
       <span className="truncate">{name}</span>
-      {suffix && <span className="shrink-0 text-slate-400 dark:text-slate-500">{suffix}</span>}
+      {suffix && <span className="shrink-0 text-slate-500 dark:text-slate-400">{suffix}</span>}
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Positioner side="top" align="end" sideOffset={6} className="isolate z-50">

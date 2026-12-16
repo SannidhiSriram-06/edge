@@ -552,6 +552,20 @@ describe("Chat commands", () => {
     }))
   })
 
+  it("removes every chat at once, running ones too, and does nothing when there are none", async () => {
+    const f = await fixture(endless)
+    await f.run(Effect.gen(function* () {
+      const service = yield* ChatService
+      for (const chatId of [newChat(), newChat(), newChat()]) {
+        yield* service.start(payload(chatId))
+        yield* streaming(service, chatId)
+      }
+      yield* service.removeAll
+      expect((yield* service.list(0, 10)).chats).toEqual([])
+      yield* service.removeAll
+    }))
+  })
+
   it("fails a removed chat's watch with the store's reason when its delete fails, and reopens the chat on its next use", async () => {
     const f = await fixture(endless)
     const chatId = newChat()

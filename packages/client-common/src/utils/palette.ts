@@ -2,96 +2,105 @@
 // Color Palette — each hex defined exactly once
 // ============================================================================
 
-// Ink and paper: a neutral scale from the paper ground (50) to the ink (950).
+// Warm paper and charcoal: a neutral scale from the paper ground (50) to the ink (950).
+// Light surfaces take 50-300 and ink text; dark surfaces take 700-925.
 export const slate = {
-  50: '#f9f9f9',
-  100: '#f1f1f1',
-  150: '#ebebeb',
-  200: '#d6d6d6',
-  250: '#c4c4c4',
-  300: '#bdbdbd',
-  400: '#9c9c9c',
-  450: '#7a7a7a',
-  500: '#5c5c5c',
-  600: '#454545',
-  700: '#2c2c2c',
-  750: '#232323',
-  800: '#1d1d1d',
-  850: '#151515',
-  900: '#101010',
-  925: '#0b0b0b',
-  950: '#020202',
+  50: '#faf9f5',
+  100: '#f0eee6',
+  150: '#e8e6dc',
+  200: '#e3dfd3',
+  250: '#d9d5c8',
+  300: '#d3cebf',
+  400: '#a3a196',
+  450: '#8a877e',
+  500: '#6b6a64',
+  600: '#5e5d59',
+  700: '#52504b',
+  750: '#3e3d3a',
+  800: '#3a3936',
+  850: '#30302e',
+  900: '#1f1e1d',
+  925: '#262624',
+  950: '#141413',
 } as const
 
 export const navy = {
-  100: '#ebebeb',
-  200: '#d6d6d6',
-  300: '#ff8a55',
-  400: '#7a7a7a',
-  500: '#454545',
-  600: '#2c2c2c',
-  700: '#1d1d1d',
+  100: '#f0eee6',
+  200: '#e3dfd3',
+  300: '#e8957a',
+  400: '#8a877e',
+  500: '#5e5d59',
+  600: '#52504b',
+  700: '#3a3936',
 } as const
 
+// Clay: the one accent. It marks what can be acted on.
 export const orange = {
-  200: '#fbd5c0',
-  300: '#fbb792',
-  400: '#ff8a55',
-  500: '#ef6f2e',
-  600: '#c4511a',
-  700: '#a8360d',
+  200: '#f6e3da',
+  300: '#ebb19a',
+  400: '#e8957a',
+  500: '#d97757',
+  600: '#c0603f',
+  700: '#a8472a',
 } as const
 
-// The accent ramp: the one orange signal (400-600) with its pale tints and dark washes.
+// The accent ramp: clay with its pale tints and dark washes.
 // Light surfaces take 600-800 for actions and text, dark surfaces 300-500.
 export const blue = {
-  50: '#fdeee5',
-  100: '#fbd5c0',
-  200: '#fbb792',
-  300: '#ff8a55',
-  400: '#ef6f2e',
-  500: '#ef6f2e',
-  600: '#c4511a',
-  700: '#a8360d',
-  800: '#4a2411',
-  900: '#2a1a11',
+  50: '#f6e3da',
+  100: '#f2d6c8',
+  200: '#ebb9a4',
+  300: '#e8957a',
+  400: '#d97757',
+  500: '#d97757',
+  600: '#b4522f',
+  700: '#a8472a',
+  800: '#43302a',
+  900: '#322622',
 } as const
 
+// Olive: running and healthy.
 export const green = {
-  200: '#eef7b0',
-  300: '#dff06a',
-  400: '#cce92d',
-  500: '#819609',
-  600: '#6b7d07',
-  700: '#556305',
-  800: '#3f4a04',
+  200: '#e4eada',
+  300: '#b5c99a',
+  400: '#9db57f',
+  500: '#788c5d',
+  600: '#677a4f',
+  700: '#55673f',
+  800: '#3a4030',
 } as const
 
 export const rose = {
-  200: '#fad4de',
-  300: '#f2b8c6',
-  400: '#e494a7',
-  500: '#d17088',
-  600: '#b5536e',
-  700: '#954458',
+  200: '#ebcece',
+  300: '#dfb0bc',
+  400: '#d48aa0',
+  500: '#c46686',
+  600: '#a9516f',
+  700: '#8a3f59',
 } as const
 
 export const violet = {
-  200: '#fcefbd',
-  300: '#fae58e',
-  400: '#f6d44c',
-  500: '#d9b21f',
-  600: '#a88708',
-  700: '#7a6200',
+  200: '#e6e5ee',
+  300: '#cbcadb',
+  400: '#aeacc8',
+  500: '#8e8bb0',
+  600: '#6f6c93',
+  700: '#565375',
 } as const
 
 export const indigo = {
-  200: '#cdeafd',
-  300: '#9bd5f9',
-  400: '#64bdf4',
-  500: '#2f9fdd',
-  600: '#1b7ab0',
-  700: '#135a82',
+  200: '#dbe7f2',
+  300: '#b4cde5',
+  400: '#8cb3d9',
+  500: '#6a9bcc',
+  600: '#4a7dae',
+  700: '#35608a',
+} as const
+
+// Sand: memory held by other apps.
+export const sand = {
+  300: '#cdbfa8',
+  600: '#6b6556',
 } as const
 
 export const red = {

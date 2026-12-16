@@ -38,6 +38,7 @@ import { ServingUsage, type ServingUsageRecord } from "../serving-usage"
 import { ChatAttachmentReader } from "./engine"
 import { ChatInference } from "./inference"
 import { ChatService, ChatServiceLive } from "./service"
+import { SourcesLive } from "../sources"
 
 // Shared fixtures for the chat tests: events, a memory chat store, and the service over scripted inference.
 
@@ -65,7 +66,7 @@ export const sent = (
   text: string,
   time: number,
   attachments: ReadonlyArray<ChatAttachment> = [],
-): MessageSent => ({ _tag: "message_sent", time: at(time), messageId, text, attachments })
+): MessageSent => ({ _tag: "message_sent", time: at(time), messageId, text, attachments, sources: Option.none() })
 
 export const started = (responseId: MessageId, time: number, replaces = Option.none<MessageId>()): ResponseStarted => ({
   _tag: "response_started",
@@ -97,6 +98,9 @@ export const finished = (responseId: MessageId, time: number, finishReason = "st
 const parseError: ParseResult.ParseError = Effect.runSync(Effect.flip(Schema.decodeUnknown(ChatSummary)({})))
 
 /** What the memory store fails with: stored data that does not decode. */
+export const kept = (responseId: MessageId, time: number): SessionEvent =>
+  ({ _tag: "response_kept", time: at(time), responseId })
+
 export const storeFailure = new ChatStoreCorrupt({ cause: parseError })
 
 /**
@@ -317,7 +321,7 @@ const fixtureOver = (generate: Generate, store: Layer.Layer<ChatStore>) => Effec
     Layer.succeed(AcnChanges, { publish: (change) => Effect.sync(() => { changes.push(change) }), stream: Stream.empty }),
     inference.layer
   )
-  const layer = ChatServiceLive.pipe(Layer.provideMerge(deps))
+  const layer = ChatServiceLive.pipe(Layer.provide(SourcesLive.pipe(Layer.provide(BunSqliteDriverLayer))), Layer.provideMerge(deps))
   const run = <A, E>(effect: Effect.Effect<A, E, ChatService | ChatStore | InferenceActivity | Scope.Scope>) =>
     Effect.runPromise(Effect.scoped(effect.pipe(Effect.provide(layer))))
   return { run, changes, ...inference }
@@ -346,6 +350,7 @@ export const payload = (chatId: SessionId, value = "Hi", uploads: ReadonlyArray<
   responseId: newId(),
   text: value,
   uploads,
+  folder: Option.none<string>(),
   model,
   reasoningEffort: Option.some("medium"),
   settings,

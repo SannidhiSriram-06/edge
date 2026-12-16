@@ -36,13 +36,13 @@ export function ChatSkeleton({ startingService = false }: { startingService?: bo
   const label = startingService ? "Starting Edge…" : "Loading chat…"
   return (
     <section aria-label="Chat" className="flex min-h-0 flex-1 flex-col">
-      <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
-        <h1 className="min-w-0 truncate border border-transparent font-heading text-[17px] font-semibold leading-7 tracking-tight">
+      <div className="mb-3 flex shrink-0 items-center justify-between gap-4">
+        <h1 className="min-w-0 truncate font-serif text-[30px] font-normal leading-[1.2]">
           Chat
         </h1>
         <span
           aria-hidden="true"
-          className="inline-flex h-8 shrink-0 select-none items-center gap-1.5 px-2.5 text-[13px] font-medium text-slate-600 opacity-50 dark:text-slate-400"
+          className="inline-flex h-10 shrink-0 select-none items-center gap-1.5 px-4 text-[13px] font-medium text-slate-600 opacity-50 dark:text-slate-400"
         >
           <PlusIcon className="size-4 shrink-0" />
           New chat
@@ -61,13 +61,13 @@ export function ChatSkeleton({ startingService = false }: { startingService?: bo
           </div>
         </div>
         <div className="mx-auto w-full max-w-[760px] shrink-0 pb-4 pt-3">
-          <div className="rounded-xl border border-slate-300 bg-white p-3 dark:border-slate-700 dark:bg-slate-850">
+          <div className="rounded-2xl border border-slate-300 bg-card p-4 shadow-card dark:border-slate-700">
             <div className="min-h-14 select-none px-1 py-1 text-sm leading-6 text-slate-500 dark:text-slate-600">
               Message…
             </div>
             <div className="mt-3 flex items-end justify-end gap-2">
               <ModelPickerSkeleton />
-              <Skeleton className="size-8 shrink-0" />
+              <Skeleton className="size-[42px] shrink-0 rounded-[15px]" />
             </div>
           </div>
         </div>
@@ -102,7 +102,7 @@ export function ChatTranscriptSkeleton() {
 export function ChatModelSettingsSkeleton() {
   return (
     <LoadingRegion label="Loading chat settings" innerClassName="space-y-6">
-      <div className="rounded-lg border border-slate-300 bg-white px-4 py-3.5 dark:border-slate-750 dark:bg-slate-850">
+      <div className="rounded-xl border border-slate-200 bg-card px-4 py-3.5 dark:border-slate-750 dark:bg-slate-850">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-1">
             <SkeletonLine className="h-5 text-sm" width="4.5rem" />
@@ -111,7 +111,7 @@ export function ChatModelSettingsSkeleton() {
           <Skeleton className="h-8 w-64 shrink-0" />
         </div>
       </div>
-      <div className="rounded-lg border border-slate-300 bg-white px-4 py-4 dark:border-slate-750 dark:bg-slate-850">
+      <div className="rounded-xl border border-slate-200 bg-card px-4 py-4 dark:border-slate-750 dark:bg-slate-850">
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-4">
             <SkeletonLine className="h-5 text-sm" width="8rem" />

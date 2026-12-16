@@ -38,6 +38,8 @@ import {
 } from "./chat.test-support"
 import { ChatInference, InferenceFailed } from "./inference"
 import { ChatService, ChatServiceLive } from "./service"
+import { SourcesLive } from "../sources"
+import { BunSqliteDriverLayer } from "@magnitudedev/storage/sqlite/bun"
 
 // Inference the test drives: each generate call hands the test a queue of takes to feed it.
 type Feed = Queue.Queue<Take.Take<Native.ChatCompletionChunk, InferenceFailed>>
@@ -68,7 +70,7 @@ const makeFixture = (options: {
     }),
     Layer.succeed(ChatInference, { models: Effect.succeed(served([servedModel])), generate }),
   )
-  const layer = ChatServiceLive.pipe(Layer.provideMerge(deps))
+  const layer = ChatServiceLive.pipe(Layer.provide(SourcesLive.pipe(Layer.provide(BunSqliteDriverLayer))), Layer.provideMerge(deps))
   const run = <A, E>(effect: Effect.Effect<A, E, ChatService | InferenceActivity | Scope.Scope>) =>
     Effect.runPromise(Effect.scoped(effect.pipe(Effect.provide(layer))))
   /** The next generate call's feed. */

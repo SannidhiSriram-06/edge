@@ -1,8 +1,9 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import { ImageMediaType } from "./attachments"
 import { Millis, optional, tagged, versioned } from "./codec"
 import { AttachmentId, MessageId } from "./identifier"
 import { ServingModelId } from "./serving-usage"
+import { MessageSources } from "./sources"
 
 // The observations a session's log is made of (spec section 3.2). These shapes are the stored
 // format: a change that old events don't decode under is a new version of that event's type, which
@@ -122,6 +123,8 @@ export const MessageSent = tagged("message_sent", {
   messageId: MessageId,
   text: Schema.String,
   attachments: Schema.Array(ChatAttachment),
+  /** What a search of a folder found for the message, if it was sent with one. */
+  sources: optional(MessageSources),
 })
 export type MessageSent = typeof MessageSent.Type
 
@@ -167,7 +170,14 @@ export const ResponseEnded = tagged("response_ended", {
 })
 export type ResponseEnded = typeof ResponseEnded.Type
 
-export const SessionEvent = Schema.Union(MessageSent, ResponseStarted, ResponseOutput, ResponseEnded)
+/** The reply kept of the two a retry left side by side; the other leaves the transcript. */
+export const ResponseKept = tagged("response_kept", {
+  ...envelope,
+  responseId: MessageId,
+})
+export type ResponseKept = typeof ResponseKept.Type
+
+export const SessionEvent = Schema.Union(MessageSent, ResponseStarted, ResponseOutput, ResponseEnded, ResponseKept)
 export type SessionEvent = typeof SessionEvent.Type
 
 // Each type's stored versions. A breaking change to a type adds its new version here and lists the
@@ -177,14 +187,24 @@ const MessageSentV1 = Schema.transform(
   Schema.typeSchema(MessageSent),
   {
     strict: true,
-    decode: (v1) => ({ ...v1, attachments: [] }),
-    encode: ({ attachments: _attachments, ...v1 }) => v1,
+    decode: (v1) => ({ ...v1, attachments: [], sources: Option.none() }),
+    encode: ({ attachments: _attachments, sources: _sources, ...v1 }) => v1,
+  },
+)
+const MessageSentV2 = Schema.transform(
+  tagged("message_sent", { ...envelope, messageId: MessageId, text: Schema.String, attachments: Schema.Array(ChatAttachment) }),
+  Schema.typeSchema(MessageSent),
+  {
+    strict: true,
+    decode: (v2) => ({ ...v2, sources: Option.none() }),
+    encode: ({ sources: _sources, ...v2 }) => v2,
   },
 )
 export const StoredMessageSent = versioned(
-  { version: 2, schema: MessageSent },
-  [{ version: 1, schema: MessageSentV1 }],
+  { version: 3, schema: MessageSent },
+  [{ version: 1, schema: MessageSentV1 }, { version: 2, schema: MessageSentV2 }],
 )
 export const StoredResponseStarted = versioned({ version: 1, schema: ResponseStarted })
 export const StoredResponseOutput = versioned({ version: 1, schema: ResponseOutput })
 export const StoredResponseEnded = versioned({ version: 1, schema: ResponseEnded })
+export const StoredResponseKept = versioned({ version: 1, schema: ResponseKept })

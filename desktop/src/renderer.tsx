@@ -3,6 +3,8 @@ import { ApplicationSnapshot } from "@magnitudedev/sdk/desktop-host"
 import { ApplicationHostFailed, HostAction, ModelTrayPresentation, type ApplicationHost } from "@magnitudedev/client-common"
 import { renderApplication } from "@magnitudedev/web/run"
 import { OpenPathResult, type DesktopApi } from "./desktop-rpc"
+import { QUICK_ASK_HASH } from "./quick-ask"
+import { quickAskHost, quickAskView } from "./quick-ask-view"
 
 /** The preload bridge is the renderer's only Promise boundary; everything past this file is Effect. */
 const bridge: DesktopApi = window.__magnitudeDesktop
@@ -34,6 +36,8 @@ const host: ApplicationHost = {
     resolveQuitFailure: decision => call(() => bridge.resolveQuitFailure(decision)),
     retryService: call(() => bridge.retry()),
     revealPath: path => call(() => bridge.revealPath({ path })),
+    // A file made in the page, rather than dropped from the computer, has no path.
+    pathForFile: file => Option.liftPredicate(bridge.pathForFile(file), path => path !== ""),
     chooseOpenPath: request => call(() => bridge.chooseOpenPath({ title: request.title, ...Option.match(request.defaultPath, { onNone: () => ({}), onSome: defaultPath => ({ defaultPath }) }) })).pipe(
       Effect.flatMap(Schema.decodeUnknown(OpenPathResult)),
       Effect.mapError(error => error instanceof ApplicationHostFailed ? error : new ApplicationHostFailed({ message: "The file dialog returned an unexpected result." })),
@@ -48,4 +52,7 @@ const firstSnapshot = observe(ApplicationSnapshot, bridge.observe).pipe(
   Effect.flatMap(Option.match({ onNone: () => Effect.fail(new ApplicationHostFailed({ message: "Edge's service state is unavailable." })), onSome: Effect.succeed })),
 )
 
-renderApplication({ host, origin: Effect.map(firstSnapshot, snapshot => snapshot.endpoint), navigation: "memory", canSignIn: false, reconnect: "Automatic" })
+const entry = { host, origin: Effect.map(firstSnapshot, snapshot => snapshot.endpoint), navigation: "memory", canSignIn: false, reconnect: "Automatic" } as const
+
+if (window.location.hash === QUICK_ASK_HASH) renderApplication({ ...entry, host: quickAskHost(host) }, quickAskView)
+else renderApplication(entry)

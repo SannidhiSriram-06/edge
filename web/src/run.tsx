@@ -51,8 +51,18 @@ function SessionGate({ platform }: { platform: string | undefined }) {
   return <BootShell platform={platform} />
 }
 
-/** Renders the app into `#root` for one host; this is the entry's single Effect boundary. */
-export const renderApplication = <E,>(entry: ApplicationEntry<E>) => {
+/** What a window shows: a stand-in until it reaches the service, then its content with the session. */
+export interface ApplicationView {
+  readonly boot: (platform: string | undefined) => ReactNode
+  readonly ready: (platform: string | undefined) => ReactNode
+}
+const appView: ApplicationView = {
+  boot: platform => <BootShell platform={platform} />,
+  ready: platform => <SessionGate platform={platform} />,
+}
+
+/** Renders one view into `#root` for one host, the whole app unless another is given; this is the entry's single Effect boundary. */
+export const renderApplication = <E,>(entry: ApplicationEntry<E>, view: ApplicationView = appView) => {
   const root = createRoot(document.getElementById("root")!)
   const renderWithBoundary = (content: ReactNode) => root.render(
     <ErrorBoundary
@@ -70,7 +80,7 @@ export const renderApplication = <E,>(entry: ApplicationEntry<E>) => {
   const boot = Effect.gen(function* () {
     const appearance = yield* entry.host.appearance.read.pipe(Effect.either)
     initializeAppearance(Either.isRight(appearance) ? appearance.right : "system")
-    renderWithBoundary(<BootShell platform={platform} />)
+    renderWithBoundary(view.boot(platform))
     const origin = yield* entry.origin
     // A browser on another device signs in before it connects. If the service can't be reached yet,
     // the app shows that, and asks for the key once the service answers again.
@@ -89,7 +99,7 @@ export const renderApplication = <E,>(entry: ApplicationEntry<E>) => {
     const connection = yield* makeFirstPartyConnection(applicationClientLayer({ origin, host: entry.host, reconnect: entry.reconnect }).pipe(Layer.provide(FetchHttpClient.layer))).pipe(Effect.provideService(Scope.Scope, scope))
     const client = createAgentClient(connection.client, { host: entry.host, navigation: entry.navigation })
     const readError = Either.isLeft(appearance) ? "The saved appearance could not be read. Using System appearance." : null
-    renderWithBoundary(<RegistryProvider initialValues={[[appearanceReadError, readError]]}><AgentClientProvider tag={client}><ServiceConnectionProvider connection={connection.client.connection}><RemoteAccessProvider access={{ origin, canSignIn: entry.canSignIn, remote }}><SessionGate platform={platform} /></RemoteAccessProvider></ServiceConnectionProvider></AgentClientProvider></RegistryProvider>)
+    renderWithBoundary(<RegistryProvider initialValues={[[appearanceReadError, readError]]}><AgentClientProvider tag={client}><ServiceConnectionProvider connection={connection.client.connection}><RemoteAccessProvider access={{ origin, canSignIn: entry.canSignIn, remote }}>{view.ready(platform)}</RemoteAccessProvider></ServiceConnectionProvider></AgentClientProvider></RegistryProvider>)
   })
   Effect.runPromise(boot).catch(error => {
     console.error(error)

@@ -83,6 +83,8 @@ export const ChatMessagePayload = Schema.Struct({
   messageId,
   text: Schema.String.pipe(Schema.maxLength(1_048_576)),
   uploads: Schema.optionalWith(RawMessageUploads, { default: () => [] }),
+  /** A folder on the service's computer to search for the message. */
+  folder: optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(4096))),
   ...response,
 }).pipe(
   Schema.filter((payload) => payload.text.trim().length > 0 || payload.uploads.length > 0 || "Enter a message first."),
@@ -110,6 +112,10 @@ export const ChatRenamePayload = Schema.Struct({
   title: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(200)),
 })
 export type ChatRenamePayload = typeof ChatRenamePayload.Type
+
+/** Names the reply to keep of the two the latest response shows. */
+export const ChatKeepPayload = Schema.Struct({ chatId, responseId: messageId })
+export type ChatKeepPayload = typeof ChatKeepPayload.Type
 
 /** Names the response, so a replay can never stop a later one. */
 export const ChatStopPayload = Schema.Struct({ chatId, responseId: messageId })
@@ -151,6 +157,12 @@ export const Chat = {
     success: Schema.Void,
     error: Schema.Union(ChatNotFound, ChatBusy, InvalidChatRequest, ServableModelsUnavailable, ChatStorageFailed),
   }).pipe(replaySafe),
+  /** Keeping the only reply does nothing. */
+  keep: Rpc.make("KeepChatResponse", {
+    payload: ChatKeepPayload,
+    success: Schema.Void,
+    error: Schema.Union(ChatNotFound, ChatBusy, InvalidChatRequest, ChatStorageFailed),
+  }).pipe(replaySafe),
   /** Renaming to the current title observes nothing; renaming from a title that is no longer current fails. */
   rename: Rpc.make("RenameChat", {
     payload: ChatRenamePayload,
@@ -166,6 +178,12 @@ export const Chat = {
   /** Removing a chat that does not exist does nothing. */
   remove: Rpc.make("RemoveChat", {
     payload: chat,
+    success: Schema.Void,
+    error: ChatStorageFailed,
+  }).pipe(replaySafe),
+  /** Removes every chat there is when it runs. */
+  removeAll: Rpc.make("RemoveAllChats", {
+    payload: Schema.Struct({}),
     success: Schema.Void,
     error: ChatStorageFailed,
   }).pipe(replaySafe),

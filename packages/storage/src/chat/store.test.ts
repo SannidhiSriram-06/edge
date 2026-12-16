@@ -78,7 +78,7 @@ const settings: ResponseSettings = {
   stop: ["\n"],
 }
 const model = ServingModelId.make("model-1")
-const sent = (text: string, ms = 0): MessageSent => ({ _tag: "message_sent", time: at(ms), messageId: newMessage(), text, attachments: [] })
+const sent = (text: string, ms = 0): MessageSent => ({ _tag: "message_sent", time: at(ms), messageId: newMessage(), text, attachments: [], sources: Option.none() })
 const started = (ms = 0, replaces: Option.Option<MessageId> = Option.none()): ResponseStarted => ({
   _tag: "response_started", time: at(ms), responseId: newMessage(), replaces, model,
   reasoningEffort: Option.none(), settings,
@@ -102,11 +102,19 @@ describe("ChatStore format", () => {
   it("creates a new file's schema, and reopens its own", async () => {
     const id = newSession()
     await withStore((store) => create(store, id, "hi"))
-    expect(raw((db) => db.query("PRAGMA user_version").get())).toEqual({ user_version: 2 })
+    expect(raw((db) => db.query("PRAGMA user_version").get())).toEqual({ user_version: 3 })
     expect(await withStore((store) => readAll(store, id))).toHaveLength(2)
   })
 
-  it("upgrades a version 1 chat store to version 2 and reads legacy messages", async () => {
+  it("upgrades a version 2 chat store to version 3", async () => {
+    const id = newSession()
+    await withStore((store) => create(store, id, "hi"))
+    raw((db) => db.run("PRAGMA user_version=2"))
+    expect(await withStore((store) => readAll(store, id))).toHaveLength(2)
+    expect(raw((db) => db.query("PRAGMA user_version").get())).toEqual({ user_version: 3 })
+  })
+
+  it("upgrades a version 1 chat store to version 3 and reads legacy messages", async () => {
     const id = newSession()
     const messageId = newMessage()
     raw((db) => {
@@ -127,8 +135,8 @@ describe("ChatStore format", () => {
       db.run("PRAGMA user_version=1")
     })
     const events = await withStore((store) => readAll(store, id))
-    expect(raw((db) => db.query("PRAGMA user_version").get())).toEqual({ user_version: 2 })
-    expect(events).toEqual([{ _tag: "message_sent", time: at(1), messageId, text: "From v1", attachments: [] }])
+    expect(raw((db) => db.query("PRAGMA user_version").get())).toEqual({ user_version: 3 })
+    expect(events).toEqual([{ _tag: "message_sent", time: at(1), messageId, text: "From v1", attachments: [], sources: Option.none() }])
   })
 
   it("refuses main's chat file with ChatStoreIncompatible", async () => {
@@ -148,10 +156,10 @@ describe("ChatStore format", () => {
       db.run("CREATE TABLE chat_attachments (session_id TEXT NOT NULL, attachment_id TEXT NOT NULL, media_type TEXT NOT NULL, bytes BLOB, extracted_text TEXT, PRIMARY KEY (session_id, attachment_id))")
       db.run("CREATE TABLE events (position INTEGER PRIMARY KEY)")
       db.run("CREATE TABLE sessions (session_id TEXT PRIMARY KEY)")
-      db.run("PRAGMA user_version=3")
+      db.run("PRAGMA user_version=4")
     })
     const failure = await withStore((store) => Effect.flip(all(store)))
-    expect(failure).toEqual(new ChatStoreIncompatible({ format: Option.some({ version: 3, tables: ["chat_attachments", "events", "sessions"] }) }))
+    expect(failure).toEqual(new ChatStoreIncompatible({ format: Option.some({ version: 4, tables: ["chat_attachments", "events", "sessions"] }) }))
     expect(failure._tag === "ChatStoreIncompatible" && failure.newer).toBe(true)
   })
 })
@@ -182,7 +190,7 @@ describe("ChatStore format decisions", () => {
 describe("ChatStore layout", () => {
   const message = MessageIdSchema.make("message-1")
   const response = MessageIdSchema.make("response-1")
-  const first: MessageSent = { _tag: "message_sent", time: at(1), messageId: message, text: "  hi\n there ", attachments: [] }
+  const first: MessageSent = { _tag: "message_sent", time: at(1), messageId: message, text: "  hi\n there ", attachments: [], sources: Option.none() }
   const reply: ResponseStarted = {
     _tag: "response_started", time: at(2), responseId: response, replaces: Option.none(), model,
     reasoningEffort: Option.some("high"), settings,
@@ -202,7 +210,7 @@ describe("ChatStore layout", () => {
     await withStore((store) => Effect.zipRight(store.session(id).commit([first, reply]), store.session(id).commit(rest)))
     const rows = raw((db) => db.query("SELECT * FROM events ORDER BY position").all()) as Array<{ readonly data: string }>
     expect(rows.map(({ data, ...columns }) => ({ ...columns, data: JSON.parse(data) }))).toStrictEqual([
-      { position: 1, session_id: id, type: "message_sent", version: 2, created_at: base + 1, data: { messageId: message, text: "  hi\n there ", attachments: [] } },
+      { position: 1, session_id: id, type: "message_sent", version: 3, created_at: base + 1, data: { messageId: message, text: "  hi\n there ", attachments: [] } },
       {
         position: 2, session_id: id, type: "response_started", version: 1, created_at: base + 2,
         data: { responseId: response, model, reasoningEffort: "high", settings: storedSettings },

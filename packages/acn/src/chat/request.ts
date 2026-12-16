@@ -6,6 +6,7 @@ import type {
   ChatAssistantMessage,
   ChatAttachment,
   ChatMessage,
+  MessageSources,
   ResponseStarted,
   SavedImage,
 } from "@magnitudedev/acn-protocol"
@@ -165,6 +166,27 @@ export const buildRequest = (
     }
   }
 
+  // A passage's text is sent once, with the first message it was found for, so the history before a
+  // message never changes and the engine's prefix cache holds.
+  const given = new Set<number>()
+  const sourceParts = ({ folder, passages }: MessageSources): ReadonlyArray<Part> => {
+    const name = folder.split(/[\\/]/).filter((part) => part !== "").at(-1) ?? folder
+    if (passages.length === 0) return [{ type: "text", text: `[No passage in the folder "${name}" matched this message.]` }]
+    const fresh = passages.filter((passage) => !given.has(passage.number))
+    const again = passages.filter((passage) => given.has(passage.number)).map((passage) => `[${passage.number}]`)
+    for (const passage of fresh) given.add(passage.number)
+    const lines = [
+      `[Passages from the folder "${name}". Answer from them when they are relevant and cite each passage you use by its number in square brackets, like [${passages[0]!.number}]. Say so if they don't answer the question.]`,
+      ...fresh.map(({ number, path, locator, text }) => {
+        const where = locator._tag === "page" ? `page ${locator.page}` : `lines ${locator.start}-${locator.end}`
+        return `[${number}] ${path}, ${where}\n${text}`
+      }),
+      ...(again.length > 0 ? [`[Also relevant, shown above: ${again.join(", ")}]`] : []),
+      "[End of passages]",
+    ]
+    return [{ type: "text", text: lines.join("\n\n") }]
+  }
+
   return Schema.decode(Native.ChatCompletionRequest)(
     wellFormed({
       model: started.model,
@@ -176,9 +198,10 @@ export const buildRequest = (
         // Only responses with neither text nor reasoning (e.g. failed before any output) are omitted.
         ...history.flatMap((message): readonly Native.ChatMessageRequestEncoded[] => {
           if (message._tag === "user") {
-            if (message.attachments.length === 0) return [{ role: "user", content: message.text }]
+            if (message.attachments.length === 0 && Option.isNone(message.sources)) return [{ role: "user", content: message.text }]
             const parts: Array<Part> = [
               ...message.attachments.flatMap(attachmentParts),
+              ...Option.match(message.sources, { onNone: () => [], onSome: sourceParts }),
               ...(message.text.length > 0 ? [{ type: "text" as const, text: message.text }] : []),
             ]
             return [{ role: "user", content: parts }]

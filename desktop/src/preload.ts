@@ -1,5 +1,5 @@
 import { HostAction, ModelTrayPresentation } from "@magnitudedev/client-common/application/contracts"
-import { contextBridge, ipcRenderer } from "electron"
+import { contextBridge, ipcRenderer, webUtils } from "electron"
 import { RpcClient } from "@effect/rpc"
 import { Cause, Context, Effect, Exit, Fiber, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
 import { ApplicationSnapshot } from "@magnitudedev/sdk/desktop-host"
@@ -40,6 +40,7 @@ const api: DesktopApi = {
   setAppearance: preference => command(client => client.SetAppearance({ preference })),
   retry: () => command(client => client.Retry({})),
   resolveQuitFailure: decision => command(client => client.ResolveQuitFailure({ decision })),
+  pathForFile: file => webUtils.getPathForFile(file),
   revealPath: request => command(client => client.RevealPath(Schema.decodeUnknownSync(RevealPathRequest)(request))),
   chooseOpenPath: request => query(client => client.ChooseOpenPath(Schema.decodeUnknownSync(OpenPathRequest)(request))).then(Schema.encodeSync(OpenPathResult)),
 }

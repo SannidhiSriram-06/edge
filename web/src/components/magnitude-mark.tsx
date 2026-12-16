@@ -1,7 +1,6 @@
 import type { ReactNode } from "react"
-import lightMarkUrl from "../../../assets/brand/edge/Edge-logo.svg"
-import darkMarkUrl from "../../../assets/brand/edge/Edge-logo.svg"
 
+/** Edge's mark: a clay squircle holding a rounded E. */
 export function MagnitudeMark({
   className,
 }: {
@@ -9,8 +8,10 @@ export function MagnitudeMark({
 }): ReactNode {
   return (
     <span aria-hidden="true" className={className}>
-      <img src={lightMarkUrl} alt="" className="h-full w-full object-contain dark:hidden" />
-      <img src={darkMarkUrl} alt="" className="hidden h-full w-full object-contain dark:block" />
+      <svg viewBox="0 0 32 32" className="h-full w-full">
+        <rect width="32" height="32" rx="10.5" className="fill-orange-500" />
+        <path d="M11 9.5v13M11 9.5h10.5M11 16h8M11 22.5h10.5" fill="none" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" className="stroke-slate-50" />
+      </svg>
     </span>
   )
 }

@@ -213,6 +213,7 @@ const makeApplicationSession = Effect.gen(function* () {
     clientWindow: host.window,
     openPathDialog: Option.map(host.shell, shell => shell.chooseOpenPath),
     revealPath: Option.map(host.shell, shell => shell.revealPath),
+    pathForFile: Option.map(host.shell, shell => shell.pathForFile),
     application,
   }
 })

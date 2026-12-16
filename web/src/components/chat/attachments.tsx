@@ -24,12 +24,14 @@ import {
   FileIcon,
   FilePdfIcon,
   FileTextIcon,
+  FolderIcon,
   ImageIcon,
   PlusIcon,
 } from "@phosphor-icons/react"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog"
 import { ActionTooltip } from "../ui/tooltip"
 import { CopyText } from "./shared"
+import { folderName } from "./sources"
 
 const TEXT_TYPES = /^(text\/|application\/(json|xml|javascript|x-yaml|toml|x-sh|typescript|x-typescript))/
 const TEXT_EXTENSIONS = /\.(txt|md|markdown|mdx|csv|tsv|json|jsonc|ya?ml|toml|xml|html?|css|scss|less|js|mjs|cjs|jsx|ts|mts|cts|tsx|py|rb|go|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|php|sh|zsh|bash|fish|ps1|bat|ini|cfg|conf|env|log|sql|graphql|gql|proto|dockerfile|makefile|gitignore)$/i
@@ -179,10 +181,13 @@ export const revokeUploadPreviews = (uploads: ReadonlyArray<PendingUpload>) => {
 /** Bottom-left composer + menu for attaching images, PDFs, or text/code files. */
 export function AddAttachmentMenu({
   onFiles,
+  onFolder,
   input,
   disabled,
 }: {
   onFiles: (files: FileList) => void
+  /** Chooses a folder to search. */
+  onFolder: () => void
   input: React.RefObject<HTMLTextAreaElement | null>
   disabled?: boolean
 }) {
@@ -243,12 +248,42 @@ export function AddAttachmentMenu({
                     Add PDF or text file
                   </span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false)
+                    onFolder()
+                  }}
+                >
+                  <span className="chat-popover-row">
+                    <FolderIcon className="size-4 shrink-0" />
+                    Add folder
+                  </span>
+                </button>
               </div>
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>
       </Popover.Root>
     </>
+  )
+}
+
+/** The folder each message is searched against, until it is removed. */
+export function ComposerFolderChip({ folder, onRemove }: { folder: string; onRemove: () => void }) {
+  const name = folderName(folder)
+  return (
+    <div className="flex px-[18px] pt-3.5">
+      <span className="chat-chip" title={folder}>
+        <span className="chat-chip-open">
+          <FolderIcon aria-hidden="true" className="size-3.5 shrink-0" />
+          <span className="truncate">Searching {name}</span>
+        </span>
+        <button type="button" aria-label={`Stop searching ${name}`} className="chat-chip-remove" onClick={onRemove}>
+          ×
+        </button>
+      </span>
+    </div>
   )
 }
 

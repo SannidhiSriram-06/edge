@@ -2,6 +2,7 @@ import { AppearancePreference as AppearancePreferenceSchema } from "@magnitudede
 export { AppearancePreferenceSchema }
 import { useSyncExternalStore } from "react"
 import { injectPaletteCssVars } from "../styles/palette-css-vars"
+import { initializeComfort } from "./comfort-store"
 
 export type AppearancePreference = typeof AppearancePreferenceSchema.Type
 export type ResolvedAppearance = Exclude<AppearancePreference, "system">
@@ -35,6 +36,7 @@ export const initializeAppearance = (initial: AppearancePreference = "system"): 
   if (initialized) return
   initialized = true
   injectPaletteCssVars()
+  initializeComfort()
   preference = initial
   mediaQuery = matchMedia("(prefers-color-scheme: dark)")
   mediaQuery.addEventListener("change", () => {

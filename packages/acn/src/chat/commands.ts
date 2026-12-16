@@ -3,7 +3,8 @@ import type { ProjectionReader, ProjectionReadError, Transaction } from "@magnit
 import {
   type ChatAttachment,
   ChatBusy,
-  type ChatMessagePayload,
+  type ChatKeepPayload,
+  ChatMessagePayload,
   ChatNotFound,
   type ChatRetryPayload,
   type ChatStopPayload,
@@ -13,6 +14,7 @@ import {
   runningResponse,
   type MessageId,
   type MessageSent,
+  type MessageSources,
   type ResponseStarted,
   type SessionEvent,
 } from "@magnitudedev/acn-protocol"
@@ -92,6 +94,7 @@ const startUse = (states: States, input: ChatMessagePayload): Use =>
 const messageSent = (
   input: ChatMessagePayload,
   attachments: ReadonlyArray<ChatAttachment>,
+  sources: Option.Option<MessageSources>,
   time: DateTime.Utc,
 ): MessageSent => ({
   _tag: "message_sent",
@@ -99,6 +102,7 @@ const messageSent = (
   messageId: input.messageId,
   text: input.text,
   attachments,
+  sources,
 })
 
 const responseStarted = (
@@ -131,6 +135,7 @@ export const retryReplayed = (input: ChatRetryPayload) => (states: States) => re
 export const start = (
   input: ChatMessagePayload,
   attachments: ReadonlyArray<ChatAttachment> = [],
+  sources: Option.Option<MessageSources> = Option.none(),
 ): Command<InvalidChatRequest> =>
   decided<InvalidChatRequest>((states, time) => {
     switch (startUse(states, input)) {
@@ -139,13 +144,14 @@ export const start = (
       case "in_use":
         return reject(idsInUse)
       case "unused":
-        return accept([messageSent(input, attachments, time), responseStarted(input, Option.none(), time)])
+        return accept([messageSent(input, attachments, sources, time), responseStarted(input, Option.none(), time)])
     }
   })
 
 export const send = (
   input: ChatMessagePayload,
   attachments: ReadonlyArray<ChatAttachment> = [],
+  sources: Option.Option<MessageSources> = Option.none(),
 ): Command<ChatNotFound | ChatBusy | InvalidChatRequest> =>
   decided<ChatNotFound | ChatBusy | InvalidChatRequest>((states, time) => {
     if (!states.exists) return reject(new ChatNotFound({ chatId: input.chatId }))
@@ -157,7 +163,7 @@ export const send = (
       case "unused":
         return Option.isSome(runningResponse(states.transcript))
           ? reject(new ChatBusy({ chatId: input.chatId }))
-          : accept([messageSent(input, attachments, time), responseStarted(input, Option.none(), time)])
+          : accept([messageSent(input, attachments, sources, time), responseStarted(input, Option.none(), time)])
     }
   })
 
@@ -177,6 +183,24 @@ export const retry = (input: ChatRetryPayload): Command<ChatNotFound | ChatBusy 
           ? accept([responseStarted(input, Option.some(input.replaces), time)])
           : reject(new InvalidChatRequest({ reason: "not_latest_response" }))
     }
+  })
+
+/** Keeps one of the two replies the latest response shows, dropping the other. */
+export const keep = ({ chatId, responseId }: ChatKeepPayload): Command<ChatNotFound | ChatBusy | InvalidChatRequest> =>
+  decided<ChatNotFound | ChatBusy | InvalidChatRequest>((states, time) => {
+    if (!states.exists) return reject(new ChatNotFound({ chatId }))
+    const latest = latestResponse(states.transcript)
+    const pair = Option.filter(latest, (response) =>
+      Option.exists(response.previous, (previous) => previous.id === responseId || response.id === responseId))
+    if (Option.isNone(pair)) {
+      // A replay, or the only reply: it is already the one shown.
+      return states.transcript.some((message) => message.id === responseId)
+        ? accept([])
+        : reject(new InvalidChatRequest({ reason: "no_such_response" }))
+    }
+    return Option.isSome(runningResponse(states.transcript))
+      ? reject(new ChatBusy({ chatId }))
+      : accept([{ _tag: "response_kept", time, responseId }])
   })
 
 /**

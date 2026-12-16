@@ -50,8 +50,8 @@ describe("sidebar chat list", () => {
   it("puts a spinner in each chat's status slot while its response is in progress, and leaves the slot empty otherwise", () => {
     const html = render({ chats: [chat("a", "Plan the trip", true), chat("b", "Summarize notes")], hasMore: false })
     expect(html.match(/aria-label="In progress"/g)).toHaveLength(1)
-    expect(html).toMatch(/Plan the trip<\/span><span class="chat-list-status"><svg[^>]*aria-label="In progress"/)
-    expect(html).toContain('Summarize notes</span><span class="chat-list-status"></span>')
+    expect(html).toMatch(/Plan the trip<\/span><span[^>]*><time[^>]*>[^<]*<\/time><\/span><\/span><span class="chat-list-status"><svg[^>]*aria-label="In progress"/)
+    expect(html).toMatch(/Summarize notes<\/span><span[^>]*><time[^>]*>[^<]*<\/time><\/span><\/span><span class="chat-list-status"><\/span>/)
   })
 
   it("says so when there are no chats", () => {

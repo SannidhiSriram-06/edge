@@ -10,9 +10,11 @@ const WatchChat = streamQuery(Rpcs.watch, (client) => client.chat.watch, {
 const StartChat = mutation(Rpcs.start, (client) => client.chat.start)
 const SendChatMessage = mutation(Rpcs.send, (client) => client.chat.send)
 const RetryChatResponse = mutation(Rpcs.retry, (client) => client.chat.retry)
+const KeepChatResponse = mutation(Rpcs.keep, (client) => client.chat.keep)
 const StopChatResponse = mutation(Rpcs.stop, (client) => client.chat.stop)
 const RenameChat = mutation(Rpcs.rename, (client) => client.chat.rename)
 const RemoveChat = mutation(Rpcs.remove, (client) => client.chat.remove)
+const RemoveAllChats = mutation(Rpcs.removeAll, (client) => client.chat.removeAll)
 const ReadChatAttachment = query(Rpcs.readAttachment, (client) => client.chat.readAttachment)
 const ListChatModelDefaults = query(Rpcs.listModelDefaults, (client) => client.chat.listModelDefaults)
 const SaveChatModelDefaults = mutation(Rpcs.saveModelDefaults, (client) => client.chat.saveModelDefaults, {
@@ -28,9 +30,11 @@ export const Chat = Group.make({
   StartChat,
   SendChatMessage,
   RetryChatResponse,
+  KeepChatResponse,
   StopChatResponse,
   RenameChat,
   RemoveChat,
+  RemoveAllChats,
   ReadChatAttachment,
   ListChatModelDefaults,
   SaveChatModelDefaults,

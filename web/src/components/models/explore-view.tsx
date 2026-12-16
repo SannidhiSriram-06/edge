@@ -20,7 +20,7 @@ import { Input } from "../ui/input"
 import { DeviceCodePanel, type DeviceCode } from "../hugging-face"
 import type { NoticeContent } from "../error-notice"
 import { HuggingFaceLogo, type ModelLab } from "../model-logo"
-import {
+import { ExploreFitChip,
   Badge,
   InteractiveMiniPlacementBar,
   LabMark,
@@ -534,6 +534,7 @@ function MagnitudePicksSection({
                   <span className="whitespace-nowrap text-xs font-semibold text-slate-900 dark:text-slate-100">
                     {best.fits && best.speed !== null ? formatEstSpeed(best.speed) : fitLabel(best)}
                   </span>
+                  <ExploreFitChip quant={best} />
                   {drafterMethod && (
                     <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                       <LightningIcon weight="fill" aria-hidden="true" className="size-2.5 text-blue-500 dark:text-blue-400" />

@@ -8,6 +8,7 @@ import {
   type ChatAttachmentContent,
   type ChatAttachmentRejected,
   type ChatBusy,
+  type ChatKeepPayload,
   type ChatMessage,
   type ChatMessagePayload,
   ChatNotFound,
@@ -21,10 +22,13 @@ import {
   InvalidChatRequest,
   runningResponse,
   type LiveResponse,
+  type MessageSources,
   type ServableModelsUnavailable,
   type SessionEvent,
   type SessionId,
 } from "@magnitudedev/acn-protocol"
+import { numberPassages } from "../sources/number"
+import { Sources } from "../sources"
 import { ChatStore, type ChatSessionRecord, type ChatStoreError, committedRecord, isChatStoreError, renamedRecord } from "@magnitudedev/storage"
 import { AcnChanges } from "../changes"
 import { hasImageUpload, materializeUploads } from "./attachments"
@@ -46,9 +50,11 @@ export interface ChatService {
   readonly retry: (
     input: ChatRetryPayload
   ) => Effect.Effect<void, ChatNotFound | ChatBusy | InvalidChatRequest | ServableModelsUnavailable | ChatStorageFailed>
+  readonly keep: (input: ChatKeepPayload) => Effect.Effect<void, ChatNotFound | ChatBusy | InvalidChatRequest | ChatStorageFailed>
   readonly rename: (input: ChatRenamePayload) => Effect.Effect<void, ChatNotFound | InvalidChatRequest | ChatStorageFailed>
   readonly stop: (input: ChatStopPayload) => Effect.Effect<void, ChatNotFound | InvalidChatRequest | ChatStorageFailed>
   readonly remove: (chatId: SessionId) => Effect.Effect<void, ChatStorageFailed>
+  readonly removeAll: Effect.Effect<void, ChatStorageFailed>
   readonly readAttachment: (
     chatId: SessionId,
     attachmentId: AttachmentId
@@ -102,11 +108,12 @@ const ChatFacade = ChatEngine.Facade.define({
   mutations: ({ transact }) => {
     const command = <J>(body: Commands.Command<J>) => transact(({ read }) => body(read))
     return {
-      start: (input: ChatMessagePayload, attachments: ReadonlyArray<ChatAttachment> = []) =>
-        command(Commands.start(input, attachments)),
-      send: (input: ChatMessagePayload, attachments: ReadonlyArray<ChatAttachment> = []) =>
-        command(Commands.send(input, attachments)),
+      start: (input: ChatMessagePayload, attachments: ReadonlyArray<ChatAttachment> = [], sources: Option.Option<MessageSources> = Option.none()) =>
+        command(Commands.start(input, attachments, sources)),
+      send: (input: ChatMessagePayload, attachments: ReadonlyArray<ChatAttachment> = [], sources: Option.Option<MessageSources> = Option.none()) =>
+        command(Commands.send(input, attachments, sources)),
       retry: (input: ChatRetryPayload) => command(Commands.retry(input)),
+      keep: (input: ChatKeepPayload) => command(Commands.keep(input)),
       stop: (input: ChatStopPayload) => command(Commands.stop(input)),
     }
   },
@@ -167,6 +174,7 @@ export const ChatServiceLive = Layer.scoped(
     const store = yield* ChatStore
     const changes = yield* AcnChanges
     const inference = yield* ChatInference
+    const sources = yield* Sources
     const listChanged = changes.publish({ operation: Chat.list._tag })
 
     const instances = yield* makeInstances({
@@ -274,6 +282,19 @@ export const ChatServiceLive = Layer.scoped(
       }
     })
 
+    /** What the message's folder, if it names one, gives it after the chat's messages so far. */
+    const retrieve = (input: ChatMessagePayload, history: ReadonlyArray<ChatMessage>) =>
+      Effect.transposeMapOption(input.folder, (folder) => Effect.map(
+        sources.search(folder, input.text),
+        ({ passages, files, skippedCount, skipped }): MessageSources => ({
+          folder,
+          passages: numberPassages(history, folder, passages),
+          files,
+          skippedCount,
+          skipped,
+        }),
+      ))
+
     /**
      * Validates a command's model, unless its chat does not exist, which is told first, or the
      * command already took effect, then decides it.
@@ -304,6 +325,8 @@ export const ChatServiceLive = Layer.scoped(
         onSome: (instance) => Effect.map(instance.facade.queries.transcript.get(), (transcript) => summaryOf(record, transcript)),
       }))
 
+    const remove = (chatId: SessionId) => instances.remove(chatId).pipe(Effect.mapError(storageFailed), Effect.ensuring(listChanged))
+
     return ChatService.of({
       list: (offset, limit) =>
         // One more row than asked for says whether there are more.
@@ -322,13 +345,14 @@ export const ChatServiceLive = Layer.scoped(
           return
         }
         yield* validate(input)
+        const found = yield* retrieve(input, [])
         const { attachments, stored } = yield* materializeUploads(input.uploads)
         if (stored.length > 0) {
           yield* store.saveAttachments(input.chatId, stored).pipe(Effect.mapError(storageFailed))
         }
         yield* decide(
           instance,
-          instance.facade.mutations.start(input, attachments),
+          instance.facade.mutations.start(input, attachments, found),
           () => new InvalidChatRequest({ reason: "ids_in_use" }),
         ).pipe(
           Effect.tapError(() =>
@@ -346,13 +370,14 @@ export const ChatServiceLive = Layer.scoped(
           return
         }
         yield* validate(input)
+        const found = yield* retrieve(input, states.transcript)
         const { attachments, stored } = yield* materializeUploads(input.uploads)
         if (stored.length > 0) {
           yield* store.saveAttachments(input.chatId, stored).pipe(Effect.mapError(storageFailed))
         }
         yield* decide<ChatNotFound | ChatBusy | InvalidChatRequest>(
           instance,
-          instance.facade.mutations.send(input, attachments),
+          instance.facade.mutations.send(input, attachments, found),
           notFound(input.chatId),
         ).pipe(
           Effect.tapError(() =>
@@ -390,9 +415,19 @@ export const ChatServiceLive = Layer.scoped(
           }
         })
       )),
+      keep: (input) => withChat(input.chatId, (instance) =>
+        decide(instance, instance.facade.mutations.keep(input), notFound(input.chatId))),
       stop: (input) => withChat(input.chatId, (instance) =>
         decide(instance, instance.facade.mutations.stop(input), notFound(input.chatId))),
-      remove: (chatId) => instances.remove(chatId).pipe(Effect.mapError(storageFailed), Effect.ensuring(listChanged)),
+      remove,
+      // A page at a time from the start: each removal shortens the list, until none is left.
+      // A page at a time from the start: each removal shortens the list, until none is left.
+      removeAll: Effect.suspend(() => store.page({ offset: 0, limit: 100 })).pipe(
+        Effect.mapError(storageFailed),
+        Effect.tap((records) => Effect.forEach(records, (record) => remove(record.id), { discard: true })),
+        Effect.repeat({ while: (records) => records.length > 0 }),
+        Effect.asVoid,
+      ),
       readAttachment: (chatId, attachmentId) => Effect.gen(function* () {
         const existing = yield* store.record(chatId).pipe(Effect.mapError(storageFailed))
         if (Option.isNone(existing)) return yield* new ChatNotFound({ chatId })

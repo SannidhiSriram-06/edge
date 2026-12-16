@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react"
+import { memo, useMemo, type ReactNode } from "react"
 import { DateTime, Option } from "effect"
 import {
   type ChatAssistantMessage,
@@ -6,14 +6,19 @@ import {
   responseMetrics,
   responseStatusText,
 } from "@magnitudedev/sdk"
-import { ArrowCounterClockwiseIcon, PlusIcon } from "@phosphor-icons/react"
+import { ArrowCounterClockwiseIcon, CaretDownIcon, LightningIcon, PlusIcon } from "@phosphor-icons/react"
 import Markdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { CopyText, SentAt, ThinkingFor, number, seconds, tokens } from "./shared"
 import { ChatCodeBlock } from "./code-block"
 import { artifactOf, opensInPanel, type Artifact } from "./artifacts"
 import { rehypeLongTokens } from "./long-tokens"
+import { CITATION_HREF, rehypeCitations } from "./citations"
+import { PassageDialog, ResponseSourceList, type ResponseSources, useOpenPassage } from "./sources"
 import { FailureDetails } from "../failure-details"
+import { wordsPerSecond } from "../../lib/speed"
+
+const CHIP = "inline-flex items-center gap-1.5 rounded-[11px] bg-slate-100 px-2.5 py-1 font-medium leading-4 whitespace-nowrap tabular-nums dark:bg-slate-800"
 /** A response's parts of one kind, joined in order. */
 const partsText = (response: ChatAssistantMessage, part: "text" | "reasoning") =>
   response.content.flatMap((p) => (p._tag === part ? [p.text] : [])).join("")
@@ -24,6 +29,8 @@ export function ChatResponse({
   newChat,
   notify,
   openInPanel,
+  compare,
+  sources,
 }: {
   response: ChatAssistantMessage
   retry?: () => void
@@ -31,7 +38,12 @@ export function ChatResponse({
   notify: (text: string) => void
   /** Opens a finished response's code block in the side panel. */
   openInPanel?: (artifact: Artifact) => void
+  /** The action that asks another model the same, where this response can be compared. */
+  compare?: ReactNode
+  /** The passages the response was given and can cite. */
+  sources?: ResponseSources
 }) {
+  const cited = useOpenPassage(sources)
   const m = responseMetrics(g)
   const content = partsText(g, "text")
   const reasoning = partsText(g, "reasoning")
@@ -67,12 +79,16 @@ export function ChatResponse({
                   onSome: (ms) => `Thought for ${seconds(ms)}`,
                 })}
           </summary>
-          <div className="mt-2 whitespace-pre-wrap break-words border border-dashed border-slate-250 p-3 text-[13px] leading-6 text-slate-600 dark:border-slate-700 dark:text-slate-400">
+          <div className="mt-2 whitespace-pre-wrap break-words rounded-lg border border-dashed border-slate-300 p-3 text-[13px] leading-6 text-slate-600 dark:border-slate-700 dark:text-slate-400">
             {reasoning}
           </div>
         </details>
       )}
-      {content && <ChatMarkdown content={content} notify={notify} openInPanel={running ? undefined : openInPanel} />}
+      {content && (
+        <ChatMarkdown content={content} notify={notify} openInPanel={running ? undefined : openInPanel} known={sources?.known} onCite={cited.open} />
+      )}
+      {sources && !running && <ResponseSourceList sources={sources} text={content} onOpen={cited.open} />}
+      {cited.passage && <PassageDialog passage={cited.passage} onClose={cited.close} notify={notify} />}
       {!running && (
         <>
           {Option.isSome(failure) && (
@@ -87,7 +103,16 @@ export function ChatResponse({
             <FailureDetails text={detail.value} notify={notify} />
           )}
           {metrics.length > 0 && (
-            <p className="mt-4 font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">{metrics.join(" · ")}</p>
+            // Speed in plain words; every measurement the engine reported stays one click away.
+            <div className="mt-4 flex flex-wrap items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300">
+              {Option.isSome(m.tokensPerSecond) && <span className={CHIP}><LightningIcon aria-hidden="true" className="size-3.5" />About {wordsPerSecond(m.tokensPerSecond.value)} words a second</span>}
+              <details className="group min-w-0 open:basis-full">
+                <summary className="inline-flex cursor-pointer list-none items-center gap-1 py-1 text-slate-500 hover:text-slate-950 dark:hover:text-slate-50 [&::-webkit-details-marker]:hidden">
+                  Details<CaretDownIcon aria-hidden="true" className="size-3 transition-transform group-open:rotate-180" />
+                </summary>
+                <p className="mt-2 font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">{metrics.join(" · ")}</p>
+              </details>
+            </div>
           )}
           <div className="mt-1 flex items-center">
             <span className="chat-message-actions">
@@ -104,6 +129,7 @@ export function ChatResponse({
                   </button>
                 )
               )}
+              {compare}
             </span>
           </div>
         </>
@@ -116,10 +142,14 @@ const ChatMarkdown = memo(function ChatMarkdown({
   content,
   notify,
   openInPanel,
+  known,
+  onCite,
 }: {
   content: string
   notify: (text: string) => void
   openInPanel?: (artifact: Artifact) => void
+  known?: ReadonlyMap<number, unknown>
+  onCite: (number: number) => void
 }) {
   // Stable renderer identities preserve copy feedback while new tokens arrive.
   const components = useMemo<Components>(
@@ -150,22 +180,32 @@ const ChatMarkdown = memo(function ChatMarkdown({
         const digits = String(Math.max(1, (start ?? 1) + items - 1)).length
         return <ol start={start} style={{ paddingLeft: `calc(${digits}ch + 1em)` }}>{children}</ol>
       },
-      a: ({ children, href }) => (
-        <a href={href} target="_blank" rel="noreferrer noopener">
-          {children}
-        </a>
-      ),
+      a: ({ children, href }) =>
+        href?.startsWith(CITATION_HREF) ? (
+          <button
+            type="button"
+            className="cursor-pointer font-medium tabular-nums text-blue-600 hover:underline dark:text-blue-400"
+            aria-label={`Open source ${href.slice(CITATION_HREF.length)}`}
+            onClick={() => onCite(Number(href.slice(CITATION_HREF.length)))}
+          >
+            {children}
+          </button>
+        ) : (
+          <a href={href} target="_blank" rel="noreferrer noopener">
+            {children}
+          </a>
+        ),
       img: ({ alt }) => (
         <span className="text-slate-500">
           {alt ? `[Image: ${alt}]` : "[Image]"}
         </span>
       ),
     }),
-    [notify, openInPanel]
+    [notify, openInPanel, onCite]
   )
   return (
-    <div className="chat-prose text-sm leading-6">
-      <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeLongTokens]} components={components}>
+    <div className="chat-prose text-[15px] leading-6">
+      <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={known ? [rehypeCitations(new Set(known.keys())), rehypeLongTokens] : [rehypeLongTokens]} components={components}>
         {content}
       </Markdown>
     </div>

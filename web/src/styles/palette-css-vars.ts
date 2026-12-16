@@ -8,6 +8,7 @@ import {
   slate,
   violet,
   navy,
+  sand,
 } from "@magnitudedev/client-common"
 
 const palette = {
@@ -20,6 +21,7 @@ const palette = {
   orange,
   red,
   navy,
+  sand,
 } as const
 
 export const paletteCssVars = (): Readonly<Record<string, string>> =>

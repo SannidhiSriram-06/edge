@@ -10,10 +10,13 @@ import { ServingUsage } from "./components/serving-usage"
 import { setAppearancePreference, useAppearancePreference } from "./stores/appearance-store"
 import { Button } from "./components/ui/button"
 import { Switch } from "./components/ui/switch"
+import { Segmented, SegmentedItem } from "./components/ui/segmented"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select"
 import { MagnitudeMark } from "./components/magnitude-mark"
 import {
   ArrowLeftIcon,
+  CubeIcon,
+  PlugIcon,
   ChatCircleIcon,
   SidebarSimpleIcon,
   ArrowUpRightIcon,
@@ -40,6 +43,10 @@ import type { AppearancePreference } from "@magnitudedev/sdk/desktop-host"
 import { ServerSettingsFailed, type ModelStorageSettings, type NetworkAccessChange, type NetworkAccessSettings, type NetworkBind } from "@magnitudedev/sdk"
 import { FolderPicker, choosePath, useNativeOpenPath } from "./components/folder-picker"
 import { SettingsGroup, SettingsRow } from "./components/settings-row"
+import { ComfortRows } from "./components/comfort-rows"
+import { FactCheckRow } from "./components/fact-check-row"
+import { DeleteChatsRow } from "./components/delete-chats-row"
+import { ShortcutSheet } from "./components/shortcut-sheet"
 import {
   activeLocalModel,
   deriveHardwareRoles,
@@ -75,7 +82,7 @@ import { HuggingFaceRow } from "./components/hugging-face"
 import { ModelIdleTimeoutRow } from "./components/model-idle-timeout"
 import { HostNotices } from "./components/host-notices"
 import { ModelsScreen } from "./components/models/models-screen"
-import { MachineCard, MachineStrip } from "./components/models/parts"
+import { FitMemoryContext, MachineCard, MachineStrip, fitMemoryBytes } from "./components/models/parts"
 import type { LocalInferenceHardware } from "@magnitudedev/sdk"
 import { useMachineMemoryLimits } from "./components/models/memory-limits"
 import { machineView } from "./components/models/machine"
@@ -174,33 +181,17 @@ function ModelsPage({ observation, occluded = false }: { observation: ServiceObs
         <p className={pageLayout.pageSubtitle}>{ownedCount === null ? " " : ownedCount === 0 ? "Nothing downloaded yet." : `${ownedCount} downloaded, ready to load.`}</p>
       </div>
       {ready ? (
-        <div role="tablist" aria-label="Models view" className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-750 dark:bg-slate-850">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "yours"}
-            onClick={openYours}
-            className={activeTab === "yours"
-              ? "cursor-pointer rounded-md bg-blue-50 px-3.5 py-1.5 text-xs font-medium text-blue-700 dark:bg-slate-800 dark:text-blue-400"
-              : "cursor-pointer rounded-md px-3.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"}
-          >
+        <Segmented role="tablist" aria-label="Models view">
+          <SegmentedItem role="tab" aria-selected={activeTab === "yours"} selected={activeTab === "yours"} onClick={openYours}>
             Your models{ownedCount !== null ? ` (${ownedCount})` : ""}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "explore"}
-            onClick={() => setExplicitTab("explore")}
-            className={activeTab === "explore"
-              ? "inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-blue-50 px-3.5 py-1.5 text-xs font-medium text-blue-700 dark:bg-slate-800 dark:text-blue-400"
-              : "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"}
-          >
-            <HuggingFaceLogo className="size-3.5" />
+          </SegmentedItem>
+          <SegmentedItem role="tab" aria-selected={activeTab === "explore"} selected={activeTab === "explore"} onClick={() => setExplicitTab("explore")}>
+            <HuggingFaceLogo className="size-4" />
             Explore
-          </button>
-        </div>
+          </SegmentedItem>
+        </Segmented>
       ) : (
-        <Skeleton aria-hidden="true" className="h-8 w-44" />
+        <Skeleton aria-hidden="true" className="h-11 w-56" />
       )}
     </div>
     {ready && Result.isSuccess(hardware) ? <MachineStrip machine={machineView(hardware.value)} formFactor={hardware.value.identity.formFactor} /> : <div className="mb-5" />}
@@ -210,7 +201,7 @@ function ModelsPage({ observation, occluded = false }: { observation: ServiceObs
           ? <ErrorNotice title="Edge needs your attention" description="The inference service is unavailable." />
           : <ModelsSkeleton startingService />
       ) : activeTab === "explore" ? (
-        <Explore
+        <FitMemoryContext value={Result.isSuccess(hardware) ? fitMemoryBytes(machineView(hardware.value)) : 0}><Explore
           query={Option.getOrElse(linkedQuery, () => typed)}
           memory={memory}
           recommendations={recommendations}
@@ -218,7 +209,7 @@ function ModelsPage({ observation, occluded = false }: { observation: ServiceObs
           owned={new Set(Result.isSuccess(models) ? models.value.models.filter(onThisComputer).map(model => String(model.modelId)) : [])}
           setQuery={next => { if (Option.isSome(linked)) clearLinked(); setTyped(next) }}
           paused={occluded}
-        />
+        /></FitMemoryContext>
       ) : (
         <>
           {!occluded && <PopularModelsPreloader />}
@@ -306,10 +297,10 @@ function ThemeRow() {
   const saving = useAtomValue(saveAppearance)
   const readError = useAtomValue(appearanceReadError)
   return <SettingsRow label="Theme" alert={!saving.waiting && (Result.isFailure(saving) ? <ErrorNotice title="Your theme wasn’t saved" description="Your previous appearance setting is still in use." /> : readError ? <ErrorNotice title="Couldn’t read your saved theme" description="System appearance is being used for this window." /> : undefined)} control={
-    <div className="inline-flex rounded-md border border-slate-300 p-0.5 dark:border-slate-700" role="group" aria-label="Theme">
+    <Segmented role="group" aria-label="Theme">
       {(["system", "light", "dark"] as const).map(value => { const Icon = value === "system" ? MonitorIcon : value === "light" ? SunIcon : MoonIcon
-        return <Button key={value} size="sm" variant={appearance === value ? "secondary" : "ghost"} aria-pressed={appearance === value} disabled={saving.waiting} onClick={() => save(value)}><Icon />{value[0]!.toUpperCase() + value.slice(1)}</Button> })}
-    </div>} />
+        return <SegmentedItem key={value} selected={appearance === value} aria-pressed={appearance === value} disabled={saving.waiting} onClick={() => save(value)}><Icon />{value[0]!.toUpperCase() + value.slice(1)}</SegmentedItem> })}
+    </Segmented>} />
 }
 function LaunchAtLoginRow() {
   const { remote } = useRemoteAccess()
@@ -681,11 +672,11 @@ function SettingsModal({ observation, initial, onClose }: { observation: Service
   const choose = (next: SettingsTab) => { setLocations(false); setTab(next) }
   return <AppModal title="Settings" onClose={onClose}>
     <div className="flex min-h-0 flex-1">
-      <nav aria-label="Settings sections" className="flex w-[136px] shrink-0 flex-col gap-0.5 border-r border-slate-200 bg-slate-100 py-2 dark:border-slate-700 dark:bg-slate-900">
+      <nav aria-label="Settings sections" className="flex w-[220px] shrink-0 flex-col gap-[5px] px-4 pb-4 pt-1.5 max-md:w-[150px] max-md:px-2">
         {settingsTabs.map(({ key, label, icon: TabIcon }) =>
           <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => choose(key)}
-            className={`flex h-8 items-center gap-2 px-3 text-left text-[13px] ${tab === key ? "bg-slate-50 font-semibold text-slate-950 shadow-[inset_2px_0_0_var(--magnitude-orange-500)] dark:bg-slate-800 dark:text-slate-150" : "text-slate-600 hover:bg-slate-150 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
-            <TabIcon className="size-4 shrink-0" />{label}
+            className={`flex h-[42px] shrink-0 items-center gap-[11px] rounded-md border px-3 text-left text-[14.5px] ${tab === key ? "border-slate-200 bg-card font-medium text-slate-950 shadow-card dark:border-slate-750 dark:text-slate-50" : "border-transparent text-slate-950 hover:bg-slate-150 dark:text-slate-50 dark:hover:bg-slate-800"}`}>
+            <TabIcon className={`size-[19px] shrink-0 ${tab === key ? "text-orange-500" : "text-slate-500 dark:text-slate-400"}`} />{label}
           </button>)}
       </nav>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -711,9 +702,9 @@ function SettingsModal({ observation, initial, onClose }: { observation: Service
             description="Try again, or switch to another Settings section."
             actionLabel="Try again"
           >
-            {tab === "general" && <><ThisMachine /><div className="mt-4" /><SettingsStatus observation={observation} /><SettingsGroup><ThemeRow /><LaunchAtLoginRow /><AutomaticUpdatesRow /><HuggingFaceRow /><ModelIdleTimeoutRow /></SettingsGroup></>}
+            {tab === "general" && <><ThisMachine /><div className="mt-4" /><SettingsStatus observation={observation} /><SettingsGroup><ThemeRow /><ComfortRows /><LaunchAtLoginRow /><AutomaticUpdatesRow /><HuggingFaceRow /><FactCheckRow /><ModelIdleTimeoutRow /></SettingsGroup></>}
             {tab === "chat" && <ChatModelSettings initialModel={shortcut ?? undefined} onOpenModels={() => { onClose(); navigate("models") }} />}
-            {tab === "storage" && <SettingsGroup><ModelStorageRow /><ModelLocationsRow onManage={() => setLocations(true)} /></SettingsGroup>}
+            {tab === "storage" && <><SettingsGroup><ModelStorageRow /><ModelLocationsRow onManage={() => setLocations(true)} /></SettingsGroup><SettingsGroup><DeleteChatsRow /></SettingsGroup></>}
             {tab === "network" && <SettingsGroup><NetworkAccessRows /></SettingsGroup>}
             {tab === "usage" && <ServingUsage />}
             {tab === "about" && <><SettingsGroup><AboutRow /><VersionRow /></SettingsGroup>{remote && <SettingsGroup label="This browser"><SignOutRow /></SettingsGroup>}</>}
@@ -741,9 +732,11 @@ export function App() {
   const [palette, setPalette] = useState(false)
   const { stop } = useLocalModelMutations()
   const togglePalette = useCallback(() => setPalette(open => !open), [])
-  usePaletteShortcuts({ toggle: togglePalette, navigate, stop })
+  const [shortcuts, setShortcuts] = useState(false)
+  const showShortcuts = useCallback(() => setShortcuts(true), [])
+  usePaletteShortcuts({ toggle: togglePalette, navigate, stop, help: showShortcuts })
   const ready = service?._tag === "Ready"
-  return <><HostNotices /><QuitFailureDialog />{ready && (onboarding || main !== "models") && <PopularModelsPreloader />}{ready && <CommandPalette open={palette} onOpenChange={setPalette} navigate={navigate} />}{onboarding && <OnboardingScreen />}<SidebarUpdateProvider><AppShell page={main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<><RestartRequiredBar />{ready && <EngineStrip onOpenPalette={togglePalette} />}</>}>
+  return <><HostNotices /><QuitFailureDialog />{ready && (onboarding || main !== "models") && <PopularModelsPreloader />}{ready && <CommandPalette open={palette} onOpenChange={setPalette} navigate={navigate} />}<ShortcutSheet open={shortcuts} onOpenChange={setShortcuts} />{onboarding && <OnboardingScreen />}<SidebarUpdateProvider><AppShell page={main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<><RestartRequiredBar />{ready && <EngineStrip onOpenPalette={togglePalette} />}</>}>
       {service?._tag === "Unreachable" ? <CannotReachMagnitude />
       : service?._tag === "Reconnecting" ? <ReconnectingToMagnitude />
       : service?._tag === "Failed" || service?._tag === "CleanupFailed" ? <MagnitudeCouldNotStart service={service} canRetry={observation.canRetry} onOpenStatus={() => navigate("settings")} />
@@ -843,18 +836,19 @@ export function AppShell({ page, navigate, platform, serviceState, footer, child
 /** Models on this computer: installed, external, or downloading. */
 const modelsOnComputer = (state: LocalModelsState) =>
   state.models.filter(model => Option.isSome(model.origin) || model.acquisitionState._tag !== "NotInstalled").length
-/** A page tab at the top of the sidebar: its name, its shortcut, and a signal spine while its page shows. */
-function NavTab({ label, name, shortcut, current, onClick, status }: { label: string; name?: string; shortcut: string; current: boolean; onClick?: () => void; status?: ReactNode }) {
+/** A page tab at the top of the sidebar: its icon, name and shortcut, raised while its page shows. */
+function NavTab({ label, name, icon: TabIcon, shortcut, current, onClick, status }: { label: string; name?: string; icon: Icon; shortcut: string; current: boolean; onClick?: () => void; status?: ReactNode }) {
   return <button type="button" disabled={!onClick} onClick={onClick} aria-label={name} aria-current={current ? "page" : undefined}
-    className={`group relative flex h-9 w-full items-center gap-2.5 px-4 text-left text-[13px] outline-offset-[-2px] disabled:opacity-50 ${current ? "bg-slate-150 font-semibold text-slate-950 shadow-[inset_2px_0_0_var(--magnitude-orange-500)] dark:bg-slate-800 dark:text-slate-150" : "text-slate-600 hover:bg-slate-150 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-150"}`}>
+    className={`group relative flex h-[42px] w-full items-center gap-[11px] rounded-md border px-3 text-left text-[14.5px] outline-offset-[-2px] disabled:opacity-50 ${current ? "border-slate-200 bg-card font-medium text-slate-950 shadow-card dark:border-slate-750 dark:text-slate-50" : "border-transparent text-slate-950 hover:bg-slate-150 dark:text-slate-50 dark:hover:bg-slate-800"}`}>
+    <TabIcon aria-hidden="true" className={`size-[19px] shrink-0 ${current ? "text-orange-500" : "text-slate-500 dark:text-slate-400"}`} />
     <span>{label}</span>
     {status !== undefined && <span className="inline-flex shrink-0 items-center justify-center">{status}</span>}
-    <span aria-hidden="true" className="ml-auto font-mono text-[11px] text-slate-500 dark:text-slate-400">{shortcut}</span>
+    <span aria-hidden="true" className="ml-auto font-mono text-[11px] font-normal text-slate-500 dark:text-slate-400">{shortcut}</span>
   </button>
 }
 /** The Chat tab, with room at its end for its status; before the window reaches the service it shows none. */
 function ChatTab({ page, onClick }: { page: MainPage; onClick?: (() => void) | undefined }) {
-  return <NavTab label="Chat" shortcut="⌘3" current={page === "chat"} {...(onClick ? { onClick } : {})}
+  return <NavTab label="Chat" icon={ChatCircleIcon} shortcut="⌘3" current={page === "chat"} {...(onClick ? { onClick } : {})}
     status={onClick ? <ChatTabStatus page={page} /> : null} />
 }
 /** The Models tab, with how many models are on this computer; before the window reaches the service it shows without a count and can't be opened yet. */
@@ -865,20 +859,20 @@ function CountedModelsTab({ current, onClick }: { current: boolean; onClick: () 
   return <ModelsTabView current={current} count={useLocalModelsSelector(modelsOnComputer, Equivalence.number)} onClick={onClick} />
 }
 function ModelsTabView({ current, count, onClick }: { current: boolean; count: Option.Option<number>; onClick?: () => void }) {
-  return <NavTab label="Models" shortcut="⌘1" name={Option.match(count, { onNone: () => "Models", onSome: value => value > 0 ? `Models, ${value} on this computer` : "Models" })} current={current} onClick={onClick}
-    status={Option.isSome(count) && count.value > 0 ? <span aria-hidden="true" className="inline-block h-[18px] min-w-[18px] bg-slate-950 px-1 text-center font-mono text-[11px] leading-[18px] tabular-nums text-slate-50 dark:bg-slate-150 dark:text-slate-950">{count.value}</span> : undefined} />
+  return <NavTab label="Models" icon={CubeIcon} shortcut="⌘1" name={Option.match(count, { onNone: () => "Models", onSome: value => value > 0 ? `Models, ${value} on this computer` : "Models" })} current={current} onClick={onClick}
+    status={Option.isSome(count) && count.value > 0 ? <span aria-hidden="true" className="inline-block h-[20px] min-w-[20px] rounded-[8px] bg-orange-200 px-[7px] text-center text-[11.5px] font-semibold leading-[20px] tabular-nums text-orange-700 dark:bg-blue-800 dark:text-orange-400">{count.value}</span> : undefined} />
 }
 function BarButton({ label, icon: BarIcon, onClick }: { label: string; icon: Icon; onClick?: () => void }) {
   return <ActionTooltip label={label} trigger={
     <button type="button" aria-label={label} disabled={!onClick} onClick={onClick}
-      className="inline-flex size-9 shrink-0 items-center justify-center border border-slate-450 text-slate-950 hover:bg-slate-150 focus-visible:outline-2 focus-visible:outline-orange-500 disabled:opacity-50 dark:text-slate-200 dark:hover:bg-slate-800">
+      className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-card text-slate-600 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-orange-500 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
       <BarIcon className="size-4" />
     </button>} />
 }
 /** Docs, a plain link in the sidebar's bar: hovering changes its text's colour and underlines it. */
 function DocsLink({ onNavigate }: { onNavigate?: () => void }) {
   return <a href="https://docs.magnitude.dev" target="_blank" rel="noreferrer" onClick={onNavigate}
-    className="inline-flex items-center gap-1.5 py-2 text-[13px] text-slate-600 hover:text-slate-950 hover:underline focus-visible:outline-2 focus-visible:outline-orange-500 dark:text-slate-300 dark:hover:text-slate-150">
+    className="inline-flex items-center gap-1.5 py-2 text-[13.5px] text-slate-600 hover:text-slate-950 hover:underline focus-visible:outline-2 focus-visible:outline-orange-500 dark:text-slate-300 dark:hover:text-slate-150">
     Docs<ArrowUpRightIcon aria-hidden="true" className="size-3" />
   </a>
 }
@@ -886,20 +880,19 @@ function DocsLink({ onNavigate }: { onNavigate?: () => void }) {
 function Navigation({ page, navigate, onNavigate, serviceState }: { page: MainPage; navigate?: (page: ApplicationPage) => void; onNavigate?: () => void; serviceState?: SidebarServiceState }) {
   const open = navigate && ((target: ApplicationPage) => () => { navigate(target); onNavigate?.() })
   return <nav id="desktop-navigation" className="flex min-h-0 flex-1 flex-col">
-    <div className="flex shrink-0 flex-col">
+    <div className="flex shrink-0 flex-col gap-[5px] px-3.5">
       <ModelsTab current={page === "models"} onClick={open?.("models")} />
-      <NavTab label="Connections" shortcut="⌘2" current={page === "connections"} onClick={open?.("connections")} />
+      <NavTab label="Connections" icon={PlugIcon} shortcut="⌘2" current={page === "connections"} onClick={open?.("connections")} />
       <ChatTab page={page} onClick={open?.("chat")} />
     </div>
     <div className="flex min-h-0 flex-1 flex-col">
-      {page === "chat" && <div className="shrink-0 px-4 pb-2 pt-6 font-mono text-[11px] uppercase tracking-[0.1em] text-slate-500 dark:text-slate-400">Chats</div>}
-      <div className={`min-h-0 overflow-y-auto ${page === "chat" ? "px-2" : ""}`}>
+      <div className={`flex min-h-0 flex-col ${page === "chat" ? "px-3.5" : ""}`}>
         <SidebarChats page={page} navigate={navigate} onNavigate={onNavigate} serviceState={serviceState ?? (navigate ? "ready" : "unavailable")} />
       </div>
       <div className="min-h-0 flex-1" />
     </div>
-    <div className="shrink-0 px-4 pb-2.5 empty:hidden"><SidebarUpdatePill navigate={navigate} onNavigate={onNavigate} /></div>
-    <div className="flex shrink-0 items-center justify-between gap-1 border-t border-slate-200 px-4 py-3 dark:border-slate-700">
+    <div className="shrink-0 px-3.5 pb-2.5 empty:hidden"><SidebarUpdatePill navigate={navigate} onNavigate={onNavigate} /></div>
+    <div className="flex shrink-0 items-center justify-between gap-1 py-4 pl-6 pr-[18px]">
       <DocsLink onNavigate={onNavigate} />
       <BarButton label="Settings" icon={GearSixIcon} onClick={open?.("settings")} />
     </div>
@@ -917,7 +910,7 @@ function NarrowBar({ open, onOpen }: { open: boolean; onOpen: () => void }) {
 export function NavigationDrawer({ page, navigate, serviceState, onClose }: { page: MainPage; navigate?: (page: ApplicationPage) => void; serviceState?: SidebarServiceState; onClose: () => void }) {
   return <div className="fixed inset-0 z-50 flex" onKeyDown={event => { if (event.key === "Escape") onClose() }}>
     <button type="button" aria-label="Close navigation" className="absolute inset-0 cursor-default bg-black/45 dark:bg-black/70" onClick={onClose} />
-    <aside aria-label="Navigation" className="relative flex h-full w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-slate-50 pb-3 pt-4 dark:border-slate-750 dark:bg-slate-925 motion-safe:animate-[slide-in-left_150ms_ease-out]">
+    <aside aria-label="Navigation" className="relative flex h-full w-72 max-w-[85vw] flex-col border-r border-slate-200 bg-slate-100 pb-1 pt-4 dark:border-slate-750 dark:bg-slate-900 motion-safe:animate-[slide-in-left_150ms_ease-out]">
       <div className="mb-6 flex h-10 items-center justify-between px-4">
         <span className="flex items-center gap-2.5 px-3 font-heading text-[15px] font-semibold tracking-[-0.015em]"><MagnitudeMark className="h-6 w-6 shrink-0" />Edge</span>
         <button type="button" autoFocus className="inline-flex size-10 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-blue-500 dark:hover:bg-slate-800" aria-label="Close navigation" onClick={onClose}><XIcon className="size-5" /></button>
@@ -931,7 +924,7 @@ function DockedSidebar({ page, navigate, platform, serviceState }: { page: MainP
   const [collapsed, setCollapsed] = useState(false)
   const updatePending = useSidebarUpdate().update._tag !== "None"
   const integratedControls = platform === "darwin" || platform === "win32"
-  const sidebarWidth = collapsed ? 0 : 208
+  const sidebarWidth = collapsed ? 0 : 252
   return <>
     {integratedControls && <div aria-hidden="true" data-window-drag-region style={{ left: sidebarWidth }} className="absolute right-0 top-0 z-50 h-8 select-none transition-[left] duration-250 ease-in-out motion-reduce:transition-none [-webkit-app-region:drag]" />}
     <div data-window-drag-region={integratedControls ? "" : undefined} style={{ width: collapsed ? (platform === "darwin" ? 128 : 64) : sidebarWidth }} className={`absolute left-0 top-0 z-50 flex h-[42px] items-center justify-end px-4 transition-[width] duration-250 ease-in-out motion-reduce:transition-none ${integratedControls ? "select-none [-webkit-app-region:drag]" : ""}`}>
@@ -941,9 +934,9 @@ function DockedSidebar({ page, navigate, platform, serviceState }: { page: MainP
       </button>
     </div>
     <aside aria-hidden={collapsed} inert={collapsed} style={{ width: sidebarWidth }} className="shrink-0 overflow-hidden transition-[width] duration-250 ease-in-out motion-reduce:transition-none">
-      <div className={`flex h-full w-[208px] flex-col border-r border-slate-200 pt-0 pb-0 transition-transform duration-250 ease-in-out motion-reduce:transition-none dark:border-slate-750 ${collapsed ? "-translate-x-full" : "translate-x-0"}`}>
-      <div className="mb-2 flex shrink-0 items-center gap-2.5 px-4 pb-4 pt-12 font-heading text-[15px] font-semibold leading-none tracking-[-0.015em]">
-        <MagnitudeMark className="h-6 w-6 shrink-0" />Edge
+      <div className={`flex h-full w-[252px] flex-col border-r border-slate-200 bg-slate-100 pt-0 pb-0 transition-transform duration-250 ease-in-out motion-reduce:transition-none dark:border-slate-750 dark:bg-slate-900 ${collapsed ? "-translate-x-full" : "translate-x-0"}`}>
+      <div className="flex shrink-0 items-center gap-[11px] px-[22px] pb-[22px] pt-[58px] font-serif text-[30px] leading-none">
+        <MagnitudeMark className="size-[34px] shrink-0" />Edge
       </div>
       <Navigation page={page} navigate={navigate} serviceState={serviceState} />
       </div>

@@ -1,19 +1,23 @@
+/** Morning until noon, afternoon until six, evening after. */
+export const dayPart = (hour: number) => hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 18 ? "afternoon" : "evening"
+
 /**
- * What the chat shows before the first message: a small orbit, one line of what this is, and where the work happens.
+ * What the chat shows before the first message: Edge's face, a greeting, and where the work happens.
  * Decorative apart from its text, so the drawing is hidden from assistive technology.
  */
 export function ChatIdleFigure() {
-  return <div className="flex h-full min-h-72 flex-col items-center justify-center gap-5 text-center">
-    <svg aria-hidden="true" viewBox="0 0 120 120" fill="none" className="size-24 stroke-slate-950 dark:stroke-slate-200">
-      <circle cx="60" cy="60" r="34" strokeWidth="1" />
-      <ellipse cx="60" cy="60" rx="52" ry="16" transform="rotate(-22 60 60)" strokeWidth="1" strokeDasharray="2 4" />
-      <rect x="48" y="50" width="24" height="20" strokeWidth="1.2" />
-      <path d="M54 58h2M64 58h2M55 64q5 3 10 0" strokeWidth="1.2" />
-      <rect x="92" y="34" width="8" height="8" className="fill-orange-500" stroke="none" />
+  return <div className="flex flex-1 flex-col items-center justify-center gap-3.5 py-4 text-center [@media(max-height:760px)]:gap-2">
+    <svg aria-hidden="true" viewBox="0 0 120 120" fill="none" className="size-28 shrink-0 [@media(max-height:860px)]:size-20 [@media(max-height:700px)]:hidden">
+      <ellipse cx="60" cy="62" rx="54" ry="20" className="stroke-slate-300 dark:stroke-slate-700" strokeWidth="1.5" strokeDasharray="3 5" transform="rotate(-18 60 62)" />
+      <rect x="26" y="26" width="68" height="68" rx="26" className="fill-card stroke-slate-300 dark:stroke-slate-700" strokeWidth="1.5" />
+      <ellipse cx="48" cy="56" rx="4" ry="5.5" className="fill-slate-950 dark:fill-slate-50" />
+      <ellipse cx="72" cy="56" rx="4" ry="5.5" className="fill-slate-950 dark:fill-slate-50" />
+      <path d="M46 71c4.5 6 23.5 6 28 0" className="stroke-slate-950 dark:stroke-slate-50" strokeWidth="3.2" strokeLinecap="round" />
+      <circle cx="41" cy="67" r="4.5" className="fill-orange-500" opacity="0.35" />
+      <circle cx="79" cy="67" r="4.5" className="fill-orange-500" opacity="0.35" />
+      <circle cx="102" cy="44" r="7.5" className="fill-orange-500" />
     </svg>
-    <div>
-      <p className="font-heading text-[22px] font-semibold leading-7 tracking-[-0.015em]">Ask your machine anything.</p>
-      <p className="mt-1 text-[13px] text-slate-600 dark:text-slate-400">Runs on this computer. Nothing leaves it.</p>
-    </div>
+    <h2 className="mt-2.5 font-serif text-[58px] [@media(max-height:860px)]:mt-0 [@media(max-height:860px)]:text-[44px] font-normal leading-[1.02] tracking-[-0.015em]">Good <em className="serif-accent">{dayPart(new Date().getHours())}.</em></h2>
+    <p className="text-base leading-6 text-slate-600 dark:text-slate-300">Everything here runs on this computer. Nothing leaves it.</p>
   </div>
 }

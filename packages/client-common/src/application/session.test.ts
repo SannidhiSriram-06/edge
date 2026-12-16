@@ -105,6 +105,7 @@ describe("host actions", () => {
           resolveQuitFailure: () => Effect.void,
           retryService: Effect.void,
           chooseOpenPath: () => Effect.succeed(Option.none()),
+          pathForFile: () => Option.none(),
           revealPath: () => Effect.void,
           application: Stream.never,
         }),

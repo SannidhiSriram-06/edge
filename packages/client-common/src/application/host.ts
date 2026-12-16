@@ -32,6 +32,8 @@ export interface HostShell {
   /** Shows a path the service reported in the system file manager. */
   readonly revealPath: (path: string) => Effect.Effect<void, ApplicationHostFailed>
   readonly chooseOpenPath: (request: HostOpenPathRequest) => Effect.Effect<Option.Option<string>, ApplicationHostFailed>
+  /** Where a dropped file or folder is on this computer; none when it is not one on disk. */
+  readonly pathForFile: (file: File) => Option.Option<string>
   /** The desktop owner's own view of the service and tray, available even when ACN is down. */
   readonly application: Stream.Stream<ApplicationSnapshot, ApplicationHostFailed>
 }

@@ -7,6 +7,7 @@ import { Connections } from "./connections";
 import { HuggingFace } from "./hugging-face";
 import { Models } from "./models";
 import { Chat } from "./chat";
+import { FactCheck } from "./fact-check";
 
 export const AcnQueries = Group.make({
   Chat,
@@ -17,6 +18,7 @@ export const AcnQueries = Group.make({
   Changes,
   Configuration,
   HuggingFace,
+  FactCheck,
 });
 export {
   Application,
@@ -26,4 +28,5 @@ export {
   Connections,
   HuggingFace,
   Models,
+  FactCheck,
 };

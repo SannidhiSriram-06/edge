@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
 import { FLOATING_MENU_ATTRIBUTE, FloatingMenu } from "../ui/floating-menu"
 import { HuggingFaceLogo, LabLogo, modelLabs, type ModelLab } from "../model-logo"
 import { cn } from "@/lib/utils"
-import { ContextText, LabMark, PlacementBar, RepositoryLink, Speed, cardClass } from "./parts"
+import { ContextText, FitChip, LabMark, PlacementBar, RepositoryLink, WordSpeed, cardClass } from "./parts"
 import type { QuantView } from "./view"
 import { FailureDetails } from "../failure-details"
 
@@ -116,9 +116,9 @@ function FilterMenu({ filters, setFilters, labs }: { filters: ModelFilters; setF
   const active = (filters.lab ? 1 : 0) + (filters.usOnly ? 1 : 0)
   return <span ref={ref} className="relative">
     <Button size="icon-sm" variant={active > 0 ? "secondary" : "ghost"} aria-label={active > 0 ? `Filter (${active} on)` : "Filter"} title="Filter" onClick={() => setOpen(value => !value)}><FunnelSimpleIcon /></Button>
-    {open && <FloatingMenu trigger={ref} className="w-56 border border-slate-200 bg-white p-1.5 text-[13px] text-slate-800 shadow-lg dark:border-slate-750 dark:bg-slate-850 dark:text-slate-200">
+    {open && <FloatingMenu trigger={ref} className="w-56 rounded-lg border border-slate-200 bg-card p-1.5 shadow-card text-[13px] text-slate-800 shadow-lg dark:border-slate-750 dark:bg-slate-850 dark:text-slate-200">
       <p className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-slate-500">Lab</p>
-      {[null, ...labs].map(lab => <button key={lab?.name ?? "any"} type="button" onClick={() => setFilters({ ...filters, lab })} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-150 hover:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white">
+      {[null, ...labs].map(lab => <button key={lab?.name ?? "any"} type="button" onClick={() => setFilters({ ...filters, lab })} className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-slate-150 hover:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white">
         {lab ? <LabLogo lab={lab} className="size-4" /> : <CubeIcon className="size-4 text-slate-400" />}{lab?.name ?? "Any lab"}{(filters.lab?.name ?? null) === (lab?.name ?? null) && <CheckIcon className="ml-auto size-3.5 text-blue-600" />}
       </button>)}
       <div className="my-1 border-t border-slate-200 dark:border-slate-750" />
@@ -135,11 +135,11 @@ function ModelMenu({ model, onChatSettings, onExploreQuants, onRemove }: { model
   const [open, setOpen] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const ref = useDismiss(open, () => setOpen(false))
-  const item = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-150 hover:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white"
+  const item = "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-slate-150 hover:text-slate-950 dark:hover:bg-slate-800 dark:hover:text-white"
   const shown = useReveal()
   return <span ref={ref} className="relative">
     <Button size="icon-sm" variant="ghost" aria-label="More" onClick={() => setOpen(value => !value)}><DotsThreeIcon className="size-4" /></Button>
-    {open && <FloatingMenu trigger={ref} className="w-48 border border-slate-200 bg-white p-1 text-[13px] text-slate-800 shadow-lg dark:border-slate-750 dark:bg-slate-850 dark:text-slate-200">
+    {open && <FloatingMenu trigger={ref} className="w-48 rounded-lg border border-slate-200 bg-card p-1 shadow-card text-[13px] text-slate-800 shadow-lg dark:border-slate-750 dark:bg-slate-850 dark:text-slate-200">
       {onChatSettings && <button type="button" onClick={() => { setOpen(false); onChatSettings() }} className={item}><ChatCircleIcon className="size-3.5" />Chat settings</button>}
       <button type="button" onClick={() => { setOpen(false); onExploreQuants() }} className={item}><MagnifyingGlassIcon className="size-3.5" />Explore other quants</button>
       {shown && model.location && <button type="button" onClick={() => { setOpen(false); shown.reveal(model.location!) }} className={item}><FolderOpenIcon className="size-3.5" />{shown.label}</button>}
@@ -277,21 +277,21 @@ export function Hidden({ models, onUnhide }: { models: readonly OwnedModel[]; on
 /** Calm bottom-of-page kick-out card on Your models leading users directly to Explore on Hugging Face. */
 export function ExploreKickoutCard({ onExplore }: { onExplore: () => void }) {
   return (
-    <div className={cn(cardClass, "mt-5 flex flex-wrap items-center justify-between gap-4 px-5 py-4")}>
-      <div className="flex min-w-0 items-center gap-3.5">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800">
-          <HuggingFaceLogo className="size-5" />
+    <div className="mt-3.5 flex flex-wrap items-center justify-between gap-4 rounded-[26px] bg-orange-200 px-[22px] py-3.5 dark:bg-blue-800">
+      <div className="flex min-w-0 items-center gap-4">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-md bg-card">
+          <HuggingFaceLogo className="size-6" />
         </span>
         <div className="min-w-0">
-          <p className="text-[13px] font-medium text-slate-900 dark:text-slate-100">
+          <p className="text-[15px] font-medium">
             Explore more models on Hugging Face
           </p>
-          <p className="text-xs text-slate-500">
-            Search any GGUF quant, finetune, or uncensored variant — assessed for your machine
+          <p className="text-[13px] text-slate-600 dark:text-slate-300">
+            Search any GGUF quant, finetune, or uncensored variant, and see how well it will run here.
           </p>
         </div>
       </div>
-      <Button variant="outline" size="sm" onClick={onExplore}>
+      <Button size="sm" onClick={onExplore}>
         Explore
         <ArrowRightIcon aria-hidden="true" />
       </Button>
@@ -303,8 +303,8 @@ export function ExploreKickoutCard({ onExplore }: { onExplore: () => void }) {
  * The user's visible models: one row each, opened in place, with search and filters for this list only. It is shown
  * only while some model is visible, so "No models match." means the search or filters left none.
  */
-export function YourModels({ models, action, onChatSettings, hasChatSettings, onExploreQuants, onRemove, onDrafter, onContext, onQuickContext, onOpenFolders, defaultOpen = null }: {
-  models: readonly OwnedModel[]; action: (model: OwnedModel) => ReactNode; onExploreQuants: (model: OwnedModel) => void
+export function YourModels({ models, memoryBytes = 0, action, onChatSettings, hasChatSettings, onExploreQuants, onRemove, onDrafter, onContext, onQuickContext, onOpenFolders, defaultOpen = null }: {
+  models: readonly OwnedModel[]; memoryBytes?: number; action: (model: OwnedModel) => ReactNode; onExploreQuants: (model: OwnedModel) => void
   /** Opens a model's chat settings; offered only where hasChatSettings says chat can use the model. */
   onChatSettings?: (model: OwnedModel) => void
   hasChatSettings?: (model: OwnedModel) => boolean
@@ -333,29 +333,30 @@ export function YourModels({ models, action, onChatSettings, hasChatSettings, on
         <FilterMenu filters={filters} setFilters={setFilters} labs={labs} />
       </div>
     </div>
-    <div className="divide-y divide-slate-200 border border-slate-200 bg-white dark:divide-slate-750 dark:border-slate-750 dark:bg-slate-850">
+    <div className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-card shadow-card dark:divide-slate-750 dark:border-slate-750">
       {shown.length === 0 && <p className="px-4 py-3 text-[13px] text-slate-500">No models match.</p>}
       {shown.map(model => {
         const isOpen = open === model.modelId
-        return <div key={model.modelId} className={cn("border-l-2 border-l-transparent", isOpen && "bg-slate-50 dark:bg-slate-800/40")}>
+        return <div key={model.modelId} className={cn(isOpen && "bg-slate-50 dark:bg-slate-800/40")}>
           {/* The row's opener spans its first columns, so its actions sit beside it rather than inside it. */}
-          <div className="grid grid-cols-[28px_minmax(0,1fr)_120px_130px_auto_36px] items-center gap-4 px-4 py-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/40 max-lg:grid-cols-[28px_minmax(0,1fr)_120px_auto_36px]">
+          <div className="grid grid-cols-[48px_minmax(0,1fr)_80px_130px_100px_auto_36px] items-center gap-4 px-[18px] py-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 max-lg:grid-cols-[48px_minmax(0,1fr)_80px_auto_36px]">
             <button type="button" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : model.modelId)}
-              className="col-span-4 grid cursor-pointer grid-cols-subgrid items-center text-left focus-visible:outline-2 focus-visible:outline-orange-500 max-lg:col-span-3">
-              <LabMark lab={model.lab} className="size-7" />
+              className="col-span-5 grid cursor-pointer grid-cols-subgrid items-center text-left focus-visible:outline-2 focus-visible:outline-orange-500 max-lg:col-span-3">
+              <span className="flex size-12 items-center justify-center rounded-[16px] bg-slate-100 dark:bg-slate-800"><LabMark lab={model.lab} className="size-7" /></span>
               <span className="min-w-0">
-                <span className="flex items-center gap-2"><span className="truncate font-heading text-base font-semibold leading-[22px] tracking-[-0.01em]">{model.name}</span></span>
+                <span className="flex items-center gap-2"><span className="truncate text-[15.5px] font-medium leading-[22px]">{model.name}</span></span>
                 <QuantLine model={model} />
                 {model.downloadFailure && <span role="alert" className="mt-0.5 block text-xs text-red-600 dark:text-red-400">{model.downloadFailure}</span>}
                 {model.failure && <span role={model.failure.severity === "info" ? "status" : "alert"} className={cn("mt-0.5 block text-xs", model.failure.severity === "info" ? "text-slate-500" : "text-red-600 dark:text-red-400")}>{model.failure.summary}</span>}
               </span>
               <span className="text-right font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">{formatStorageSize(model.quant.sizeBytes)}</span>
-              <span className="text-right max-lg:hidden">{model.quant.fits && !model.quant.measuring && <Speed quant={model.quant} />}</span>
+              <span className="max-lg:hidden"><FitChip quant={model.quant} memoryBytes={memoryBytes} /></span>
+              <span className="max-lg:hidden"><WordSpeed quant={model.quant} /></span>
             </button>
             <span className="flex justify-end">{action(model)}</span>
             <ModelMenu model={model} onChatSettings={onChatSettings && hasChatSettings?.(model) ? () => onChatSettings(model) : undefined} onExploreQuants={() => onExploreQuants(model)} onRemove={() => onRemove(model)} />
           </div>
-          {isOpen && <div className="px-4 pb-5 pl-[60px] pr-16"><Details model={model} onDrafter={() => onDrafter(model)} onContext={onContext ? () => onContext(model) : undefined} onQuickContext={onQuickContext ? (tokens) => onQuickContext(model, tokens) : undefined} /></div>}
+          {isOpen && <div className="px-[18px] pb-5 pl-[82px] pr-16"><Details model={model} onDrafter={() => onDrafter(model)} onContext={onContext ? () => onContext(model) : undefined} onQuickContext={onQuickContext ? (tokens) => onQuickContext(model, tokens) : undefined} /></div>}
         </div>
       })}
     </div>

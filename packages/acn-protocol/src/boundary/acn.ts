@@ -7,6 +7,7 @@ import { Connections } from "./connections"
 import { Application } from "./application"
 import { HuggingFace } from "./hugging-face"
 import { Chat } from "./chat"
+import { FactCheck } from "./fact-check"
 
 export const MagnitudeRpcs = {
   chat: Chat,
@@ -17,6 +18,7 @@ export const MagnitudeRpcs = {
   connections: Connections,
   application: Application,
   huggingFace: HuggingFace,
+  factCheck: FactCheck,
 }
 export const AcnRpcGroup = rpcGroup(MagnitudeRpcs)
 
@@ -26,6 +28,8 @@ export const AcnRpcGroup = rpcGroup(MagnitudeRpcs)
  */
 export const RemoteMagnitudeRpcs = {
   chat: Chat,
+  // A remote session may check answers; saving the key stays on the computer itself.
+  factCheck: { status: FactCheck.status, check: FactCheck.check },
   connection: Connection,
   models: Models,
   changes: Changes,

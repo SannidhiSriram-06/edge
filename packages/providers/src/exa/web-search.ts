@@ -27,6 +27,8 @@ const DEFAULT_ENDPOINT = "https://api.exa.ai/search"
 export interface ExaWebSearchConfig {
   readonly apiKey?: string
   readonly endpoint?: string
+  /** How long a search may take; synthesis over results needs more than the default. */
+  readonly timeout?: Duration.DurationInput
 }
 
 export interface ExaWebSearchInstance {
@@ -51,6 +53,7 @@ export function createExaWebSearch(config?: ExaWebSearchConfig): ExaWebSearchIns
   const apiKey = config?.apiKey ?? process.env.EXA_API_KEY
   const normalizedApiKey = apiKey?.trim() || null
   const endpoint = config?.endpoint ?? DEFAULT_ENDPOINT
+  const timeout = Duration.decode(config?.timeout ?? "10 seconds")
 
   const webSearch: ExaWebSearchInstance["webSearch"] = (query, schema) =>
     Effect.gen(function* () {
@@ -131,8 +134,8 @@ export function createExaWebSearch(config?: ExaWebSearchConfig): ExaWebSearchIns
         } satisfies WebSearchResult
       }).pipe(
         Effect.timeoutFail({
-          onTimeout: () => new WebSearchTimedOut({ provider: "exa", timeoutMs: 10_000 }),
-          duration: Duration.seconds(10),
+          onTimeout: () => new WebSearchTimedOut({ provider: "exa", timeoutMs: Duration.toMillis(timeout) }),
+          duration: timeout,
         }),
       )
     })
