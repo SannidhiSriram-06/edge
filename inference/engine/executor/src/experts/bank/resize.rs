@@ -302,27 +302,15 @@ impl Stores {
         returned
     }
 
-    /// Return each pool's freed bytes to the OS, what a shrink freed per pool:
-    /// every empty block, then the emptiest emptied while those fall short
-    /// (`seismic::Pool::return_freed`). The total bytes returned.
-    fn return_freed_per_pool(&self, per_pool: &[u64]) -> Result<u64, TensorError> {
-        seismic::memory::assert_blocking_allocation_allowed("Stores::return_freed_per_pool");
-        let mut returned = 0u64;
-        for ((pool, _), &freed) in self.pools.iter().zip(per_pool) {
-            if freed > 0 || pool.owed() > 0 {
-                returned = returned.saturating_add(pool.return_freed(freed)?);
-            }
-        }
-        Ok(returned)
-    }
-
-    /// Drain settled blocks owed to the OS/driver across all pools.
+    /// Drain settled blocks owed to the OS/driver synchronously across all
+    /// pools so vacated `Slots::adopt` moves and `cuMemFree_v2` / device frees
+    /// finish before the next flight launches.
     fn drain_owed(&self) -> Result<u64, TensorError> {
         seismic::memory::assert_blocking_allocation_allowed("Stores::drain_owed");
         let mut returned = 0u64;
         for (pool, _) in &self.pools {
             if pool.owed() > 0 {
-                returned = returned.saturating_add(pool.return_freed(0)?);
+                returned = returned.saturating_add(pool.return_freed_sync(0)?);
             }
         }
         Ok(returned)
@@ -353,18 +341,24 @@ impl Stores {
         Ok(returned)
     }
 
-    /// Synchronously return each pool's `per_pool` released bytes, then any
-    /// remaining shortfall up to `need` across pools.
-    fn return_freed_sync_per_pool(&self, per_pool: &[u64], need: u64) -> Result<u64, TensorError> {
+    /// Synchronously return each pool's `per_pool` released bytes (and any
+    /// previously owed bytes), settling all `Slots::adopt` moves and physical
+    /// block frees (`cuMemFree_v2` / device release) before returning so
+    /// background pool drops never race against the next flight's transfer
+    /// queue or graph replays. When `need` is `Some`, also drains any remaining
+    /// shortfall up to `need` across pools.
+    fn return_freed_sync_per_pool(&self, per_pool: &[u64], need: Option<u64>) -> Result<u64, TensorError> {
         seismic::memory::assert_blocking_allocation_allowed("Stores::return_freed_sync_per_pool");
         let mut returned = 0u64;
         for ((pool, _), &freed) in self.pools.iter().zip(per_pool) {
-            if freed > 0 {
+            if freed > 0 || pool.owed() > 0 {
                 returned = returned.saturating_add(pool.return_freed_sync(freed)?);
             }
         }
-        if returned < need {
-            returned = returned.saturating_add(self.return_freed_sync(need - returned)?);
+        if let Some(need) = need {
+            if returned < need {
+                returned = returned.saturating_add(self.return_freed_sync(need - returned)?);
+            }
         }
         Ok(returned)
     }
@@ -735,11 +729,11 @@ pub(super) fn grow_by_slots<S>(
     stop: &AtomicBool,
     begin: impl Fn() -> Option<S>,
 ) -> Grown {
-    grow_by_slots_gated(stores, (from, to), records, joining, changes, post, (slots, rises, None), stop, begin, None, || 0)
+    grow_by_slots_gated(stores, (from, to), records, joining, changes, post, (slots, rises, None), stop, begin, None, false, || 0)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn grow_by_slots_gated<S>(
+pub(super) fn grow_by_slots_gated<S>(
     stores: &Arc<Stores>,
     (from, to): (u64, u64),
     records: &RecordsAt,
@@ -750,6 +744,7 @@ fn grow_by_slots_gated<S>(
     stop: &AtomicBool,
     begin: impl Fn() -> Option<S>,
     can_allocate: Option<&dyn Fn(u64) -> bool>,
+    fence_host_repoints: bool,
     next_unbegun: impl Fn() -> crate::experts::watcher::Step,
 ) -> Grown {
     let groups = stores.groups.len();
@@ -826,10 +821,14 @@ fn grow_by_slots_gated<S>(
             Err(refusal) => return Grown { at: reached, joined, cut: Cut::Refused(refusal), spent },
         };
         // If any group repointed its slab table via `moves::submit` on the
-        // device compute queue, already-submitted steps (`< ready_at`) run
-        // ahead of that repoint and still see `pool.absent`; hold the new
-        // records `Pending { ready_at }` until `Steps::frontier() >= ready_at`.
-        let ready_at = if deferred { next_unbegun() } else { 0 };
+        // device compute queue, or on boundary-parked backends
+        // (`fence_host_repoints`, i.e. `!parks_in_kernels` Vulkan) where even
+        // a host-written `Slots::point_many` update to a mapped `Contract::Upload`
+        // / `Contract::Shared` slab table is invisible to already-submitted
+        // batches (`< ready_at`) whose leading `HOST_WRITE -> COMPUTE_SHADER`
+        // barrier already executed, hold the new `SlabFill::Unwritten` records
+        // `Pending { ready_at }` until `Steps::frontier() >= ready_at`.
+        let ready_at = if deferred || fence_host_repoints { next_unbegun() } else { 0 };
         let joining_at = Instant::now();
         spent.claim += joining_at - claiming;
         let join = match &views {
@@ -1696,17 +1695,35 @@ impl ExpertBank {
                     return fits;
                 }
                 if unwired_uma {
+                    let is_wddm = device.is_wddm();
+                    let prefill_commit_reserve = prefill_idle_host_bytes
+                        .saturating_add(prefill_idle_class_bytes);
                     let sample_uma = || {
                         let estimate = ledger.estimate();
                         let sample = device.host_sample();
                         let live_grant = device.unified_heap_headroom();
-                        let headroom = estimate.live_uma_bank_headroom_with_grant(
+                        let raw_headroom = estimate.live_uma_bank_headroom_with_grant(
                             &sample,
                             live_grant,
                             prefill_idle_class_bytes,
                             0,
                             self_reserved_unbacked,
                         );
+                        // Under Windows WDDM, every `cuMemAlloc` / GPU allocation in an
+                        // OS-unmanaged carve-out still consumes Windows virtual commit charge
+                        // 1:1 while `with_dedicated_free` adds the carve-out atop host supply
+                        // (masking tight `commit_balance`). Bound growth by live Windows commit
+                        // headroom so bank growth never exhausts commit charge needed for
+                        // prefill, streamed table uploads, or WDDM submissions (#630).
+                        let headroom = if is_wddm {
+                            wddm_local_commit_bounded_headroom(
+                                raw_headroom,
+                                seismic::host_commit_headroom(),
+                                prefill_commit_reserve,
+                            )
+                        } else {
+                            raw_headroom
+                        };
                         let obs = UmaGuardSample {
                             headroom,
                             pressure: sample.pressure,
@@ -1800,6 +1817,7 @@ impl ExpertBank {
                 BankTier::Host => Some(&host_guard),
                 BankTier::Bank => Some(&device_bank_guard),
             };
+            let fence_host_repoints = !device.backend().parks_in_kernels();
             grow_by_slots_gated(
                 &stores,
                 (from, to),
@@ -1811,6 +1829,7 @@ impl ExpertBank {
                 &stopping,
                 slot,
                 guard,
+                fence_host_repoints,
                 || shared.next_unbegun(),
             )
         });
@@ -1947,11 +1966,9 @@ impl ExpertBank {
             let after: u64 = after_per_pool.into_iter().sum();
             let released = charged.checked_sub(after).ok_or_else(|| DomainError::invariant("a shrink raised its records' charge"))?;
             self.cache.fit(holding, self.above_floor(tier, to));
-            let returned = match sync_need {
-                Some(need) => stores.return_freed_sync_per_pool(&released_per_pool, released.max(need)),
-                None => stores.return_freed_per_pool(&released_per_pool),
-            }
-            .map_err(|error| DomainError::invariant(format!("the expert bank's pool could not return a shrink's blocks: {error}")))?;
+            let returned = stores
+                .return_freed_sync_per_pool(&released_per_pool, sync_need.map(|need| released.max(need)))
+                .map_err(|error| DomainError::invariant(format!("the expert bank's pool could not return a shrink's blocks: {error}")))?;
             if !stores.any_releasing() {
                 self.cache.reconcile_records_releasing(tier);
             }
@@ -2264,9 +2281,23 @@ impl ExpertBank {
                 // Compiler Invariant #1 & #2: synchronous bank reclaim calls
                 // `hold_traffic()` + `wait_traffic_quiet()`, which requires
                 // `steps_idle()`. If a flight is active on the owner thread,
-                // waiting would self-deadlock: refuse synchronously (`AtFloor`).
+                // report `Pending` when slots above floor exist so callers wait
+                // for the flight boundary instead of falsely treating busy
+                // reclaimable cache as `AtFloor` (#620).
                 if !self.watcher.shared().steps_idle() {
-                    return Ok(ShrinkOutcome::Reclaimed(ReclaimOutcome::AtFloor));
+                    let has_reclaimable = match tier {
+                        BankTier::Bank => {
+                            self.commitment().slots.load(Ordering::Acquire) > self.counts.floor()
+                        }
+                        BankTier::Host => self
+                            .host()
+                            .is_some_and(|h| h.commitment.slots.load(Ordering::Acquire) > 0),
+                    };
+                    return Ok(ShrinkOutcome::Reclaimed(if has_reclaimable {
+                        ReclaimOutcome::Pending
+                    } else {
+                        ReclaimOutcome::AtFloor
+                    }));
                 }
 
                 let _reclaim_lock = reclaim_lock.lock().expect("bank reclaim");
@@ -2353,9 +2384,16 @@ impl ExpertBank {
 
                 // 3. Loop across eviction passes until `total_returned >= need`,
                 //    the tier reaches its floor, or nothing further can evict.
+                let reclaim_started = Instant::now();
+                let mut wait_quiet_ms = 0.0f64;
+                let mut shrink_ms = 0.0f64;
+                let mut release_ms = 0.0f64;
+                let mut wb_retries = 0u32;
+                let mut passes = 0u32;
                 let mut total_returned = 0u64;
                 let mut total_released = 0u64;
                 let mut evicted_any = false;
+                let mut transiently_unavailable = false;
                 let mut _traffic = None;
                 let initial_from = match tier {
                     BankTier::Bank => self.commitment().slots.load(Ordering::Acquire),
@@ -2367,6 +2405,7 @@ impl ExpertBank {
                 let charge = |at| Ok::<_, std::convert::Infallible>(charge_fn(&self.counts, at));
 
                 while total_returned < need {
+                    passes += 1;
                     let deficit = need - total_returned;
                     let mut flushed = self
                         .cache
@@ -2376,8 +2415,10 @@ impl ExpertBank {
                         .map_err(|error| ShrinkError::Reclaim(ReclaimError::Invariant(error.to_string())))?;
                     if flushed == 0 && stores.has_free_block() {
                         if _traffic.is_none() {
+                            let t_q = Instant::now();
                             _traffic = Some(self.watcher.shared().hold_traffic());
                             self.watcher.shared().wait_traffic_quiet().map_err(|e| ShrinkError::Reclaim(ReclaimError::Invariant(e)))?;
+                            wait_quiet_ms += t_q.elapsed().as_secs_f64() * 1000.0;
                         }
                         flushed = self
                             .cache
@@ -2419,26 +2460,34 @@ impl ExpertBank {
                     };
 
                     if _traffic.is_none() {
+                        let t_q = Instant::now();
                         _traffic = Some(self.watcher.shared().hold_traffic());
                         self.watcher.shared().wait_traffic_quiet().map_err(|e| ShrinkError::Reclaim(ReclaimError::Invariant(e)))?;
+                        wait_quiet_ms += t_q.elapsed().as_secs_f64() * 1000.0;
                     }
                     let evicting = self.evicting(tier);
                     let charged = stores.charged();
-                    let candidates = self
-                        .candidates(tier, (shallowest, deepest))
-                        .map_err(|error| ShrinkError::Reclaim(ReclaimError::Invariant(error.to_string())))?;
-                    let Evicted { slots, records, .. } = match self
-                        .watcher
-                        .shared()
-                        .shrink_outcome(evicting, candidates, None)
-                        .map_err(|e| ShrinkError::Reclaim(ReclaimError::Invariant(e)))?
+                    let Evicted { slots, records, .. } = match sync_reclaim_evict_step(
+                        self.watcher.shared(),
+                        evicting,
+                        || {
+                            self.candidates(tier, (shallowest, deepest))
+                                .map_err(|error| error.to_string())
+                        },
+                        SYNC_RECLAIM_UNAVAILABLE_RETRIES,
+                        SYNC_RECLAIM_UNAVAILABLE_WAIT_STEP,
+                        &mut wb_retries,
+                        &mut wait_quiet_ms,
+                        &mut shrink_ms,
+                    )
+                    .map_err(|e| ShrinkError::Reclaim(ReclaimError::Invariant(e)))?
                     {
-                        crate::experts::watcher::ShrinkOutcome::Evicted(evicted) => evicted,
-                        crate::experts::watcher::ShrinkOutcome::WritingBack => {
-                            self.watcher.shared().wait_traffic_quiet().map_err(|e| ShrinkError::Reclaim(ReclaimError::Invariant(e)))?;
-                            continue;
+                        SyncEvictStep::Evicted(evicted) => evicted,
+                        SyncEvictStep::Pending => {
+                            transiently_unavailable = true;
+                            break;
                         }
-                        crate::experts::watcher::ShrinkOutcome::Unavailable => break,
+                        SyncEvictStep::AtFloor => break,
                     };
 
                     let to = slots as u64;
@@ -2453,9 +2502,11 @@ impl ExpertBank {
                             }
                         }
                     }
+                    let t_r = Instant::now();
                     let (released, returned) = self
                         .release_evicted(&stores, tier, to, charged, &records, Some(deficit))
                         .map_err(|error| ShrinkError::Reclaim(ReclaimError::Invariant(error.to_string())))?;
+                    release_ms += t_r.elapsed().as_secs_f64() * 1000.0;
                     evicted_any = true;
                     current_from = to;
                     total_released = total_released.saturating_add(released);
@@ -2463,6 +2514,7 @@ impl ExpertBank {
                 }
 
                 if evicted_any {
+                    let total_ms = reclaim_started.elapsed().as_secs_f64() * 1000.0;
                     tracing::info!(
                         ?holding,
                         from = initial_from,
@@ -2470,15 +2522,105 @@ impl ExpertBank {
                         need,
                         released = total_released,
                         returned = total_returned,
+                        passes,
+                        wb_retries,
+                        wait_quiet_ms = format_args!("{wait_quiet_ms:.1}"),
+                        shrink_ms = format_args!("{shrink_ms:.1}"),
+                        release_ms = format_args!("{release_ms:.1}"),
+                        total_ms = format_args!("{total_ms:.1}"),
                         "expert bank reclaimed synchronously for admission"
                     );
                 }
-                let outcome = match total_returned {
-                    0 => ReclaimOutcome::AtFloor,
-                    n => ReclaimOutcome::Reclaimed(n),
+                let outcome = if total_returned > 0 {
+                    ReclaimOutcome::Reclaimed(total_returned)
+                } else if transiently_unavailable || stores.any_releasing() {
+                    ReclaimOutcome::Pending
+                } else {
+                    ReclaimOutcome::AtFloor
                 };
                 Ok(ShrinkOutcome::Reclaimed(outcome))
             }
+        }
+    }
+}
+
+/// Bounded retry budget for transient [`crate::experts::watcher::ShrinkOutcome::Unavailable`]
+/// (e.g. off-thread warming/DMA completion or retiring transport hit-pin/lease)
+/// during synchronous bank reclaim (`ShrinkRequest::SyncReclaim`). Event-driven
+/// via `Events::wait_at_most` so cleared pins wake immediately while held pins
+/// never busy-spin or block unboundedly.
+pub(in crate::experts) const SYNC_RECLAIM_UNAVAILABLE_RETRIES: u32 = 16;
+pub(in crate::experts) const SYNC_RECLAIM_UNAVAILABLE_WAIT_STEP: Duration = Duration::from_millis(5);
+
+/// Outcome of one synchronous eviction step inside [`ShrinkRequest::SyncReclaim`].
+pub(in crate::experts) enum SyncEvictStep {
+    Evicted(Evicted),
+    /// Transiently blocked past the bounded retry window (or a step began
+    /// concurrently): caller must report `ReclaimOutcome::Pending` when zero
+    /// bytes were returned, never `AtFloor` (#620).
+    Pending,
+    /// Permanently at floor (e.g. only quarantined slots remain above floor).
+    AtFloor,
+}
+
+impl std::fmt::Debug for SyncEvictStep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Evicted(evicted) => f.debug_struct("Evicted").field("slots", &evicted.slots).finish(),
+            Self::Pending => f.write_str("Pending"),
+            Self::AtFloor => f.write_str("AtFloor"),
+        }
+    }
+}
+
+/// Drive `shared.shrink_outcome(evicting, ...)` through queued write-backs
+/// (`WritingBack`) and bounded event-driven retries over transient pins
+/// (`Unavailable`), returning [`SyncEvictStep::AtFloor`] immediately when
+/// permanently blocked so callers never busy-spin or misclassify transient
+/// unavailability as `AtFloor` (#620).
+#[allow(clippy::too_many_arguments)]
+pub(in crate::experts) fn sync_reclaim_evict_step(
+    shared: &crate::experts::watcher::Shared,
+    evicting: Evicting,
+    mut make_candidates: impl FnMut() -> Result<Candidates, String>,
+    max_unavailable_retries: u32,
+    unavailable_wait_step: Duration,
+    wb_retries: &mut u32,
+    wait_quiet_ms: &mut f64,
+    shrink_ms: &mut f64,
+) -> Result<SyncEvictStep, String> {
+    let mut unavailable_retries = 0u32;
+    loop {
+        let candidates = make_candidates()?;
+        let t_s = Instant::now();
+        let outcome = shared.shrink_outcome(evicting, candidates, None)?;
+        *shrink_ms += t_s.elapsed().as_secs_f64() * 1000.0;
+        match outcome {
+            crate::experts::watcher::ShrinkOutcome::Evicted(evicted) => return Ok(SyncEvictStep::Evicted(evicted)),
+            crate::experts::watcher::ShrinkOutcome::WritingBack => {
+                *wb_retries += 1;
+                let t_q = Instant::now();
+                shared.wait_traffic_quiet()?;
+                *wait_quiet_ms += t_q.elapsed().as_secs_f64() * 1000.0;
+            }
+            crate::experts::watcher::ShrinkOutcome::Unavailable => {
+                if unavailable_retries >= max_unavailable_retries || !shared.steps_idle() {
+                    return Ok(SyncEvictStep::Pending);
+                }
+                unavailable_retries += 1;
+                let t_q = Instant::now();
+                let seen = shared.events().seen();
+                if !shared.traffic_quiet() {
+                    if !shared.steps_idle() {
+                        return Ok(SyncEvictStep::Pending);
+                    }
+                    shared.wait_traffic_quiet()?;
+                } else {
+                    shared.events().wait_at_most(seen, unavailable_wait_step);
+                }
+                *wait_quiet_ms += t_q.elapsed().as_secs_f64() * 1000.0;
+            }
+            crate::experts::watcher::ShrinkOutcome::AtFloor => return Ok(SyncEvictStep::AtFloor),
         }
     }
 }
@@ -2771,6 +2913,7 @@ mod rise_gate_tests {
                 counted: seismic::Counted { at, lag: Duration::ZERO },
                 cold: seismic::ColdPages { machine: cold_reclaimable, own: None },
                 evicted_anon: 0,
+                swap_used: 0,
                 own_reclaimed: None,
                 wired: None,
                 harm: monitored.then_some(seismic::Harm { machine: 0, own: 0 }),
@@ -2868,6 +3011,7 @@ mod rise_gate_tests {
         let t0 = Instant::now();
         let sample_at = |at: Instant,
                          free: i64,
+                         cold: u64,
                          evicted_anon: u64,
                          wire_count: u64,
                          pressure: seismic::PressureLevel| seismic::HostSample { used: None,
@@ -2877,12 +3021,13 @@ mod rise_gate_tests {
             supply: seismic::Supply {
                 free_beyond_target: free,
                 clean_cache: 0,
-                cold_reclaimable: 16 * GIB,
+                cold_reclaimable: cold,
             },
             reclaim_band: RECLAIM_BAND,
             counted: seismic::Counted { at, lag: Duration::from_secs(1) },
-            cold: seismic::ColdPages { machine: 16 * GIB, own: None },
+            cold: seismic::ColdPages { machine: cold, own: None },
             evicted_anon,
+            swap_used: evicted_anon,
             own_reclaimed: Some(seismic::OwnReclaimed::NONE),
             wired: Some(seismic::WiredFigures {
                 limit: seismic::WiredLimit::OsDefault,
@@ -2906,25 +3051,28 @@ mod rise_gate_tests {
             Arc::new(LoadShape { stores: Vec::new() }),
         );
         let pool = ledger.pool_block(PoolClass::PRIMARY_RECORDS, NonZeroU64::new(SLOT).unwrap());
-        let s0 = sample_at(t0, (20 * GIB) as i64, 0, 20 * GIB, seismic::PressureLevel::Normal);
+        let s0 = sample_at(t0, (20 * GIB) as i64, 0, 0, 20 * GIB, seismic::PressureLevel::Normal);
         ledger.read(ledger.sampled(t0), Reading::unified(&s0, WORKING_SET));
         let t1 = t0 + Duration::from_secs(1);
-        let s1 = sample_at(t1, (20 * GIB) as i64, 0, 20 * GIB, seismic::PressureLevel::Normal);
+        let s1 = sample_at(t1, (20 * GIB) as i64, 0, 0, 20 * GIB, seismic::PressureLevel::Normal);
         ledger.read(ledger.sampled(t1), Reading::unified(&s1, WORKING_SET));
         let est = ledger.estimate();
 
-        // 1. Clean unpressured Mac: full immediate headroom (20 GiB - RESERVE) admitted.
+        // 1. Clean unpressured Mac: full immediate headroom (20 GiB - RESERVE) admitted,
+        //    and reconciled in-RAM `cold_reclaimable` is also admitted up to the live wired ceiling (#614).
         assert_eq!(est.live_wired_bank_headroom(&s1, 0), 20 * GIB - RESERVE);
+        let with_cold = sample_at(t1, (10 * GIB) as i64, 12 * GIB, 0, 20 * GIB, seismic::PressureLevel::Normal);
+        assert_eq!(est.live_wired_bank_headroom(&with_cold, 0), 22 * GIB - RESERVE);
 
-        // 2. macOS Warn or Critical pressure immediately vetoes optional wired growth.
-        let warn = sample_at(t1, (10 * GIB) as i64, 0, 20 * GIB, seismic::PressureLevel::Warn);
+        // 2. macOS Warn or Critical pressure immediately vetoes optional wired growth (even with cold pages).
+        let warn = sample_at(t1, (10 * GIB) as i64, 12 * GIB, 0, 20 * GIB, seismic::PressureLevel::Warn);
         assert_eq!(est.live_wired_bank_headroom(&warn, 0), 0);
-        let crit = sample_at(t1, (10 * GIB) as i64, 0, 20 * GIB, seismic::PressureLevel::Critical);
+        let crit = sample_at(t1, (10 * GIB) as i64, 12 * GIB, 0, 20 * GIB, seismic::PressureLevel::Critical);
         assert_eq!(est.live_wired_bank_headroom(&crit, 0), 0);
 
-        // 3. Mid-growth XNU compression refill (`free` sits at 2 GiB, but `evicted_anon`
-        //    grew by +2 GiB since the reading): newly_evicted cancels the phantom refill -> 0.
-        let compressed = sample_at(t1, (2 * GIB) as i64, 2 * GIB, 22 * GIB, seismic::PressureLevel::Normal);
+        // 3. Mid-growth unbacked XNU compression/swap refill (`free` sits at 2 GiB, `cold == 0`,
+        //    `evicted_anon` grew +2 GiB since reading): newly_evicted cancels the phantom refill -> 0.
+        let compressed = sample_at(t1, (2 * GIB) as i64, 0, 2 * GIB, 22 * GIB, seismic::PressureLevel::Normal);
         assert_eq!(est.live_wired_bank_headroom(&compressed, 0), 0);
 
         // 4. Approaching live wired ceiling (`wire_count` within RESERVE + SLOT of WORKING_SET):
@@ -2932,6 +3080,7 @@ mod rise_gate_tests {
         let near_wired = sample_at(
             t1,
             (20 * GIB) as i64,
+            0,
             0,
             WORKING_SET - RECLAIM_BAND - 2 * SLOT,
             seismic::PressureLevel::Normal,
@@ -2949,6 +3098,7 @@ mod rise_gate_tests {
         let mut s_mid = sample_at(
             t_mid,
             (20 * GIB - SLOT) as i64,
+            0,
             0,
             20 * GIB + SLOT,
             seismic::PressureLevel::Normal,
@@ -3438,6 +3588,7 @@ mod rise_gate_tests {
             counted: seismic::Counted { at, lag: Duration::ZERO },
             cold: seismic::ColdPages { machine: 8 * GIB, own: Some(0) },
             evicted_anon,
+            swap_used: evicted_anon,
             own_reclaimed: None,
             wired: None,
             harm: Some(seismic::Harm { machine: 0, own: 0 }),

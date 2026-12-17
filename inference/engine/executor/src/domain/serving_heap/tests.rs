@@ -274,6 +274,7 @@ fn bank_regrows_immediately_from_ledger_valuation_after_shrink() {
             counted: seismic::Counted { at, lag: Duration::ZERO },
             cold: seismic::ColdPages::default(),
             evicted_anon: 0,
+            swap_used: 0,
             own_reclaimed: Some(seismic::OwnReclaimed::NONE),
             wired: None,
             harm: Some(seismic::Harm { machine: 0, own: 0 }),
@@ -1298,6 +1299,7 @@ fn post_warmup_settled_read_absorbs_load_overhead_without_poisoning_pinned_headr
         counted: seismic::Counted { at, lag: Duration::ZERO },
         cold: seismic::ColdPages::default(),
         evicted_anon: 0,
+        swap_used: 0,
         own_reclaimed: None,
         wired: None,
         harm: Some(seismic::Harm { machine: 0, own: 0 }),
@@ -1472,7 +1474,9 @@ fn freshly_retained_zero_hit_prefix_is_valued_ahead_of_lower_value_bank_slot() {
         assert_eq!(ledger.estimate().cache_of(CacheKind::Prefix), prefix_bytes, "{backend:?}");
 
         // Value caches with a freshly retained prefix (`hits == 0`).
-        domain.value_cache(Some((10_000, 0))).unwrap();
+        domain
+            .value_cache(Some(super::PrefixValuation::from_tokens_hits(10_000, 0)))
+            .unwrap();
 
         // Relief past cheaper cache (Spare/GraphSlots) by half a bank slot must
         // take from the lower-value Bank and leave the zero-hit Prefix untouched.
@@ -1970,86 +1974,88 @@ fn device_bank_growth_defers_while_async_slot_release_is_in_flight() {
 fn host_bank_growth_evicts_yielding_idle_graph_slots() {
     use crate::memory::ledger::{CacheKind, CommittedKind};
 
-    let (mut domain, mut bindings) = banked(seismic::BackendName::Cuda, 4, 4);
-    let host_ledger = domain.resources.ledgers().host().clone();
-    let device_ledger = domain.resources.ledgers().device().clone();
-    if host_ledger.store() == device_ledger.store() {
-        return;
+    for backend in bank_backends() {
+        let (mut domain, mut bindings) = banked(backend, 4, 4);
+        let host_ledger = domain.resources.ledgers().host().clone();
+        let device_ledger = domain.resources.ledgers().device().clone();
+        if host_ledger.store() == device_ledger.store() {
+            continue;
+        }
+
+        // Configure a host tier at 0 slots (ceiling = 3 GiB, 1 byte/slot in FakeBank)
+        // inside a 4 GiB host budget and hold 2 GiB of yielding `IdleClass`
+        // (`CacheKind::GraphSlots`) so growing Host 0 -> 3 GiB cannot fit without
+        // evicting `GraphSlots`.
+        let gib = 1u64 << 30;
+        super::super::fixtures::host_tier(&mut domain, 3 * gib);
+        let start = Instant::now();
+        // Give device ample room so Experts holds at 4/4, and give host 4 GiB total
+        // budget so growing Host 0 -> 3 GiB requires releasing the 2 GiB
+        // `GraphSlots` held in `IdleClass`.
+        read(&device_ledger, start + Duration::from_millis(100));
+        read(&device_ledger, start + Duration::from_millis(200));
+        let read_host = |at: Instant| {
+            let available = (4 * gib).saturating_sub(host_ledger.estimate().allocated());
+            host_ledger.read(host_ledger.sampled(at), Reading::device(4 * gib, available, NO_LAG));
+        };
+        read_host(start + Duration::from_millis(100));
+        read_host(start + Duration::from_millis(200));
+
+        let idle_bytes = 2 * gib;
+        let claim = host_ledger
+            .change(|keeping| host_ledger.claim_at(&keeping.claims(), None, CommittedKind::GroupClass, idle_bytes))
+            .expect("claim host idle graph slots");
+        let entry = claim.entry();
+        host_ledger
+            .change(|_| entry.take(&entry.change(), idle_bytes, seismic::memory::Wiring::Pageable))
+            .expect("allocate host idle graph slots");
+        host_ledger.change(|_| domain.idle_class.idle(None, [claim]));
+        read_host(start + Duration::from_millis(300));
+        assert_eq!(host_ledger.estimate().cache_of(CacheKind::GraphSlots), idle_bytes);
+        assert!(host_ledger.estimate().graph_slots_yield_to_bank(), "unvalued GraphSlots yields to host Bank");
+
+        // 1. While the bank is NOT in a gap (`quiet() == None`), growing the host
+        //    tier defers and requests a quiet gap (`wants_idle_class_gap == true`).
+        super::super::fixtures::fake_bank(&domain)
+            .steps
+            .store(1, std::sync::atomic::Ordering::Relaxed);
+        let step = domain
+            .follow_cache_targets(
+                &mut bindings,
+                crate::CompletionWake::new(|| {}),
+                crate::CompletionWake::new(|| {}),
+            )
+            .unwrap();
+        assert_eq!(step, Followed::Grew(BankStep::Deferred));
+        assert!(
+            domain.wants_idle_class_gap.get(),
+            "host-tier growth blocked on non-quiet bank must set wants_idle_class_gap"
+        );
+        assert_eq!(domain.idle_class.bytes(), idle_bytes, "IdleClass must remain intact while not quiet");
+
+        // 2. Once the bank is quiet (`steps == 0`), `follow_cache_targets` clears
+        //    `wants_idle_class_gap`, releases `IdleClass` (synchronously when no
+        //    recorded graph slots or retired group buffers exist), and immediately
+        //    begins growing `BankHolding::Host` into the freed host room.
+        host_ledger.change(|_| entry.freed(&entry.change(), idle_bytes, seismic::memory::Wiring::Pageable));
+        super::super::fixtures::fake_bank(&domain)
+            .steps
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        let step = domain
+            .follow_cache_targets(
+                &mut bindings,
+                crate::CompletionWake::new(|| {}),
+                crate::CompletionWake::new(|| {}),
+            )
+            .unwrap();
+        assert_eq!(
+            step,
+            Followed::Grew(BankStep::Begun(crate::planning::BankTier::Host)),
+            "host-tier bank growth begins immediately after synchronous IdleClass release"
+        );
+        assert!(!domain.wants_idle_class_gap.get(), "wants_idle_class_gap must clear once IdleClass detaches");
+        assert_eq!(domain.idle_class.bytes(), 0, "IdleClass must be released");
     }
-
-    // Configure a host tier at 0 slots (ceiling = 3 GiB, 1 byte/slot in FakeBank)
-    // inside a 4 GiB host budget and hold 2 GiB of yielding `IdleClass`
-    // (`CacheKind::GraphSlots`) so growing Host 0 -> 3 GiB cannot fit without
-    // evicting `GraphSlots`.
-    let gib = 1u64 << 30;
-    super::super::fixtures::host_tier(&mut domain, 3 * gib);
-    let start = Instant::now();
-    // Give device ample room so Experts holds at 4/4, and give host 4 GiB total
-    // budget so growing Host 0 -> 3 GiB requires releasing the 2 GiB
-    // `GraphSlots` held in `IdleClass`.
-    read(&device_ledger, start + Duration::from_millis(100));
-    read(&device_ledger, start + Duration::from_millis(200));
-    let read_host = |at: Instant| {
-        let available = (4 * gib).saturating_sub(host_ledger.estimate().allocated());
-        host_ledger.read(host_ledger.sampled(at), Reading::device(4 * gib, available, NO_LAG));
-    };
-    read_host(start + Duration::from_millis(100));
-    read_host(start + Duration::from_millis(200));
-
-    let idle_bytes = 2 * gib;
-    let claim = host_ledger
-        .change(|keeping| host_ledger.claim_at(&keeping.claims(), None, CommittedKind::GroupClass, idle_bytes))
-        .expect("claim host idle graph slots");
-    let entry = claim.entry();
-    host_ledger
-        .change(|_| entry.take(&entry.change(), idle_bytes, seismic::memory::Wiring::Pageable))
-        .expect("allocate host idle graph slots");
-    host_ledger.change(|_| domain.idle_class.idle(None, [claim]));
-    read_host(start + Duration::from_millis(300));
-    assert_eq!(host_ledger.estimate().cache_of(CacheKind::GraphSlots), idle_bytes);
-    assert!(host_ledger.estimate().graph_slots_yield_to_bank(), "unvalued GraphSlots yields to host Bank");
-
-    // 1. While the bank is NOT in a gap (`quiet() == None`), growing the host
-    //    tier defers and requests a quiet gap (`wants_idle_class_gap == true`).
-    super::super::fixtures::fake_bank(&domain)
-        .steps
-        .store(1, std::sync::atomic::Ordering::Relaxed);
-    let step = domain
-        .follow_cache_targets(
-            &mut bindings,
-            crate::CompletionWake::new(|| {}),
-            crate::CompletionWake::new(|| {}),
-        )
-        .unwrap();
-    assert_eq!(step, Followed::Grew(BankStep::Deferred));
-    assert!(
-        domain.wants_idle_class_gap.get(),
-        "host-tier growth blocked on non-quiet bank must set wants_idle_class_gap"
-    );
-    assert_eq!(domain.idle_class.bytes(), idle_bytes, "IdleClass must remain intact while not quiet");
-
-    // 2. Once the bank is quiet (`steps == 0`), `follow_cache_targets` clears
-    //    `wants_idle_class_gap`, releases `IdleClass` (synchronously when no
-    //    recorded graph slots or retired group buffers exist), and immediately
-    //    begins growing `BankHolding::Host` into the freed host room.
-    host_ledger.change(|_| entry.freed(&entry.change(), idle_bytes, seismic::memory::Wiring::Pageable));
-    super::super::fixtures::fake_bank(&domain)
-        .steps
-        .store(0, std::sync::atomic::Ordering::Relaxed);
-    let step = domain
-        .follow_cache_targets(
-            &mut bindings,
-            crate::CompletionWake::new(|| {}),
-            crate::CompletionWake::new(|| {}),
-        )
-        .unwrap();
-    assert_eq!(
-        step,
-        Followed::Grew(BankStep::Begun(crate::planning::BankTier::Host)),
-        "host-tier bank growth begins immediately after synchronous IdleClass release"
-    );
-    assert!(!domain.wants_idle_class_gap.get(), "wants_idle_class_gap must clear once IdleClass detaches");
-    assert_eq!(domain.idle_class.bytes(), 0, "IdleClass must be released");
 }
 
 /// WholeForm::Bank + MTP width selection with high acceptance (~95%):
@@ -4151,4 +4157,64 @@ fn decode_price_cache_cadence_and_invalidation() {
     assert!(cache.is_fresh(1, 16, 111));
     assert!(!cache.is_fresh(1, 16, 112), "must refresh once delta reaches stride");
     assert!(!cache.is_fresh(1, 16, 50), "live_steps reset must invalidate");
+}
+
+/// Regression for #632: when real observed prefill throughput is substantially
+/// slower than the optimistic short-depth resident prior (`Served::record_prefill`),
+/// `value_cache` must price `CacheKind::Prefix` using the observed prefill rate
+/// so deep/streamed prefixes are not undervalued by 10x+.
+#[test]
+fn observed_prefill_rate_prices_prefix_above_optimistic_resident_prior() {
+    use crate::domain::fixtures::{misses_at, price_growth};
+    use crate::memory::ledger::CacheKind;
+
+    for backend in bank_backends() {
+        let (mut domain, mut bindings) = banked(backend, 6, 4);
+        let ledger = domain.resources.ledgers().device().clone();
+        let start = Instant::now();
+        read(&ledger, start + Duration::from_millis(100));
+        read(&ledger, start + Duration::from_millis(200));
+
+        price_growth(&mut domain, &mut bindings, misses_at(2, 10));
+        domain.served_round(true);
+
+        let prefix_bytes = domain.retained_entry_bytes();
+        assert!(prefix_bytes > 0);
+        ledger.change(|_| domain.state_slabs.settle(&ledger, (prefix_bytes, prefix_bytes, 0, 0), (0, 0, 0, 0)));
+
+        let valuation = super::PrefixValuation::from_tokens_hits(10_000, 0);
+        domain.value_cache(Some(valuation)).unwrap();
+        let val_from_prior = ledger
+            .entries()
+            .into_iter()
+            .find(|e| e.holding == crate::memory::ledger::Holding::Cache(CacheKind::Prefix))
+            .expect("prefix entry")
+            .value
+            .seconds_per_byte();
+        assert!(val_from_prior > 0.0);
+
+        // Record a real deep/streamed prefill running 10x slower than the prior.
+        let prior_tps = domain
+            .serving_prior()
+            .unwrap()
+            .expect("prior")
+            .prefill_tokens_per_s;
+        let slow_seconds = 10_000.0 / (prior_tps / 10.0);
+        domain.served.borrow_mut().record_prefill(10_000, slow_seconds);
+
+        domain.value_cache(Some(valuation)).unwrap();
+        let val_from_observed = ledger
+            .entries()
+            .into_iter()
+            .find(|e| e.holding == crate::memory::ledger::Holding::Cache(CacheKind::Prefix))
+            .expect("prefix entry")
+            .value
+            .seconds_per_byte();
+
+        assert!(
+            val_from_observed >= val_from_prior * 9.0,
+            "{backend:?}: observed 10x slower prefill must raise prefix value ~10x \
+             (prior={val_from_prior:.3e}, observed={val_from_observed:.3e})"
+        );
+    }
 }

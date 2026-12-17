@@ -184,7 +184,7 @@ pub mod memory {
         enter_no_blocking_allocation,
     };
 }
-pub use seismic_runtime::probes::{carry as carry_probe_results, is_probe_invocation, probe_misses, probe_runs, serve_probe_if_asked, KeptProbe, ProbeFailure, ProbeRun, NAMESPACE as PROBE_NAMESPACE, PROBE_COMMAND, PROBE_LIMIT};
+pub use seismic_runtime::probes::{carry as carry_probe_results, has_unrun as has_unrun_probes, is_probe_invocation, probe_misses, probe_runs, serve_probe_if_asked, KeptProbe, ProbeFailure, ProbeRun, NAMESPACE as PROBE_NAMESPACE, PROBE_COMMAND, PROBE_LIMIT};
 /// What a native declaration reads of the device it runs on, `device.NAME`,
 /// and how each backend establishes it.
 pub use seismic_lang::device;
@@ -495,8 +495,9 @@ pub use seismic_runtime::native::{
 };
 pub use seismic_topology::{
     discrete_host_aperture_reserve, discrete_host_aperture_usable, mirrors_upload_to_device,
-    vulkan_non_device_local_submit_reserve, wddm_non_local_headroom, wddm_non_local_reserve,
-    wddm_non_local_room, AccessPath, AccessPathId, AllocationLimit, Availability, CacheSize,
+    unified_multi_heap_device_local_reserve, vulkan_non_device_local_submit_reserve,
+    wddm_non_local_headroom, wddm_non_local_reserve, wddm_non_local_room, AccessPath,
+    AccessPathId, AllocationLimit, Availability, CacheSize,
     Contract, DeviceMemory, DeviceTopology, Diagnostic, DiagnosticSource, DrmMemory, Executor,
     ExecutorId, ExecutorKind, ExecutorSelector, Grant, GrantKind, Host, HostReads, Identity,
     InterconnectKind, Kind, KindId, KindMemory, Limits, NativeKind, PhysicalDevice,
@@ -513,7 +514,7 @@ pub use seismic_topology::fixtures;
 #[cfg(feature = "fixtures")]
 pub use seismic_discovery::fixtures as host_samples;
 mod pool;
-pub use pool::{block_bytes, BlockSize, BlockSizing, NativeAllocations, Pool, PoolCharges, SizingError, WeakPool, BLOCK_ALIGNMENT};
+pub use pool::{block_bytes, block_bytes_for_capacity, BlockSize, BlockSizing, NativeAllocations, Pool, PoolCharges, SizingError, WeakPool, BLOCK_ALIGNMENT};
 pub use slab::{SlabFill, SlabLayout, SlabRegion, SlabTensor};
 
 use seismic_compiler::prepared::ArgumentValue;

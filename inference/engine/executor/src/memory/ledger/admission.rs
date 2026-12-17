@@ -139,6 +139,22 @@ pub enum Reclaim {
     Unbacked,
 }
 
+/// Whether a refused request-state claim exceeded the store's structural
+/// ceiling (`min(capacity, user_cap)`) even alone with all reclaimable cache
+/// freed, or was only blocked by transient live OS supply / competing
+/// processes (#620).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusalScope {
+    /// Fits structurally under `min(capacity, user_cap)` once reclaimable
+    /// cache is freed, but live OS supply currently leaves only `available`
+    /// bytes.
+    Live { available: u64 },
+    /// Exceeds structural `min(capacity, user_cap)` even alone with all
+    /// reclaimable cache freed; the loaded model can structurally give this
+    /// claim at most `available` bytes.
+    Structural { available: u64 },
+}
+
 /// A claim refused outright, of any kind: a load's allocation
 /// ([`DeviceLedgers::claim`]) or a need ([`Ledger::claim`]): `store` is
 /// `over` bytes short of the `required` the allocation adds there.
@@ -147,9 +163,17 @@ pub struct Short {
     pub store: seismic::StoreIdentity,
     pub required: u64,
     pub over: u64,
+    /// Optional single-owner structural vs live refusal classification
+    /// populated by request-state admission ([`Ledger::reclaim_and_draw`]).
+    pub scope: Option<RefusalScope>,
 }
 
 impl Short {
+    /// Construct a plain refusal without a structural/live classification.
+    pub fn new(store: seismic::StoreIdentity, required: u64, over: u64) -> Self {
+        Self { store, required, over, scope: None }
+    }
+
     /// Bytes of `required` available in `store`: zero when the store is
     /// already at or past its budget or boundary cap (`over >= required`).
     pub fn available(&self) -> u64 {
@@ -167,7 +191,7 @@ pub struct Over {
 impl Over {
     /// The refusal of `required` bytes in `store` this many short.
     pub(super) fn of(self, store: &seismic::StoreIdentity, required: u64) -> Short {
-        Short { store: store.clone(), required, over: self.bytes }
+        Short::new(store.clone(), required, self.bytes)
     }
 }
 
@@ -453,7 +477,15 @@ impl State {
             .iter()
             .filter_map(|(id, entry)| {
                 let (kind, bytes, releasing) = match entry.holding {
-                    Holding::Cache(ck) if of(ck) && entry.bytes > 0 => (ck, entry.bytes, 0),
+                    Holding::Cache(ck) if of(ck) && entry.bytes > 0 => {
+                        if boundary == ReliefBoundary::BankIdle
+                            && matches!(ck, CacheKind::Prefix | CacheKind::GraphSlots)
+                            && !self.entry_yields_to_bank(ck, entry.value)
+                        {
+                            return None;
+                        }
+                        (ck, entry.bytes, 0)
+                    }
                     Holding::Pool(_) => {
                         let key = self.entry_pool_key(*id, entry.holding);
                         if key != own_pool && of(CacheKind::Spare) && (entry.bytes > 0 || entry.releasing > 0) {
@@ -493,13 +525,28 @@ impl State {
     /// Yield up to `bytes` of [`Reclaim::Unbacked`] cache entries matching `of`
     /// (entries that hold no physical memory of their own). Returns any
     /// remaining bytes not covered by unbacked cache.
-    fn give_unbacked(&mut self, mut bytes: u64, of: &impl Fn(CacheKind) -> bool, to: Holding, rank: u32) -> u64 {
+    fn give_unbacked(
+        &mut self,
+        mut bytes: u64,
+        of: &impl Fn(CacheKind) -> bool,
+        to: Holding,
+        rank: u32,
+        boundary: ReliefBoundary,
+    ) -> u64 {
         let to_key = to.pooled().then(|| to.pool_class_for_rank(rank).map(|c| PoolKey::of(c, rank))).flatten();
         let mut order: Vec<(Value, CacheKind, EntryId)> = self
             .held
             .iter()
             .filter_map(|(id, entry)| match (entry.holding, self.reclaim.get(id)) {
-                (Holding::Cache(kind), Some(Reclaim::Unbacked)) if of(kind) && entry.bytes > 0 => Some((entry.value, kind, *id)),
+                (Holding::Cache(kind), Some(Reclaim::Unbacked)) if of(kind) && entry.bytes > 0 => {
+                    if boundary == ReliefBoundary::BankIdle
+                        && matches!(kind, CacheKind::Prefix | CacheKind::GraphSlots)
+                        && !self.entry_yields_to_bank(kind, entry.value)
+                    {
+                        return None;
+                    }
+                    Some((entry.value, kind, *id))
+                }
                 _ => None,
             })
             .collect();
@@ -674,7 +721,7 @@ impl State {
             self.waiting = true;
             return ReclaimStep::Done(Err(Over { bytes: need_alloc }.of(store, policy.bytes)));
         }
-        let owed = self.give_unbacked(need_room, &policy.of, holding, rank);
+        let owed = self.give_unbacked(need_room, &policy.of, holding, rank, boundary);
         let short = if policy.allow_guarantee { owed.saturating_sub(free - beside) } else { owed };
         if short > 0 {
             self.waiting = true;
@@ -755,7 +802,18 @@ impl Ledger {
     /// returns [`Short`] for a real shortfall below floor), then inserts the
     /// committed entry under the lock.
     pub(super) fn admit_or_reclaim<F: Fn(CacheKind) -> bool>(&self, policy: AdmitPolicy<F>) -> Result<EntryId, Short> {
-        self.reclaim_until(ReliefBoundary::Idle, |state, exhausted, reclaimed, boundary| {
+        self.admit_or_reclaim_at(ReliefBoundary::Idle, policy)
+    }
+
+    /// Like [`Self::admit_or_reclaim`], running synchronous cache reclaim at
+    /// `boundary` (e.g. [`ReliefBoundary::BankIdle`] for speculative
+    /// `CacheKind::Bank` backing claims).
+    pub(super) fn admit_or_reclaim_at<F: Fn(CacheKind) -> bool>(
+        &self,
+        boundary: ReliefBoundary,
+        policy: AdmitPolicy<F>,
+    ) -> Result<EntryId, Short> {
+        self.reclaim_until(boundary, |state, exhausted, reclaimed, boundary| {
             state.try_admit(&self.store.identity, self.rank, &policy, exhausted, reclaimed, boundary)
         })
     }
@@ -896,7 +954,7 @@ impl Ledger {
             // unbacked room and physical `allocatable` actually cover.
             let physical_units = most.min(free.saturating_add(unbacked_room).min(estimate.allocatable()) / unit.get());
             let physical_bytes = physical_units * unit.get();
-            let owed = state.give_unbacked(physical_bytes.saturating_sub(free), &yielding, holding, self.rank);
+            let owed = state.give_unbacked(physical_bytes.saturating_sub(free), &yielding, holding, self.rank, boundary);
             assert_eq!(owed, 0, "free and unbacked cache cover the units counted from them");
             ReclaimStep::Done((state.insert_for_rank(holding, physical_bytes, self.rank), physical_units))
         })
@@ -933,6 +991,14 @@ impl Ledger {
             let beside = if rem == 0 {
                 None
             } else {
+                // Mandatory request state may draw through transient `others`
+                // jitter (`allow_guarantee: true`, matching `claim_at`,
+                // `backing`, and `reserve_pool_alloc`), while continuing to
+                // respect an active OS pressure/thrash `Boundary::cap`
+                // (`within_boundary: true`) so an idle load under real OS
+                // pressure never grows past `B` into swap thrash; refusals
+                // caused by `B` or live supply are classified as `RefusalScope::Live`
+                // (retryable 503) rather than permanent 400 (#620).
                 let policy = AdmitPolicy {
                     at: None,
                     kind,
@@ -942,14 +1008,39 @@ impl Ledger {
                     of: |ck: CacheKind| !ck.valued(),
                     budget: AdmitBudget::Store,
                     within_boundary: true,
-                    allow_guarantee: false,
+                    allow_guarantee: true,
                 };
                 match state.try_admit(&self.store.identity, self.rank, &policy, exhausted, reclaimed, boundary) {
                     ReclaimStep::Reclaim { id, reclaimer, need } => {
                         return ReclaimStep::Reclaim { id, reclaimer, need };
                     }
                     ReclaimStep::Done(Err(short)) => {
-                        return ReclaimStep::Done(Err(Short { required: bytes, ..short }));
+                        let estimate = state
+                            .estimate(self.rank)
+                            .expect("invariant violated: try_admit refused without a reading");
+                        let structural_budget = estimate.structural_budget();
+                        let live_budget = estimate.budget();
+                        let effective_live = estimate
+                            .cap()
+                            .map_or(live_budget, |cap| live_budget.min(cap));
+                        let scope = if state.committed.saturating_add(rem) > structural_budget {
+                            let avail = drawn
+                                .saturating_add(structural_budget.saturating_sub(state.committed));
+                            RefusalScope::Structural { available: avail }
+                        } else if state.committed.saturating_add(rem) > effective_live {
+                            let avail = drawn
+                                .saturating_add(effective_live.saturating_sub(state.committed));
+                            RefusalScope::Live { available: avail }
+                        } else {
+                            RefusalScope::Live {
+                                available: bytes.saturating_sub(short.over),
+                            }
+                        };
+                        return ReclaimStep::Done(Err(Short {
+                            required: bytes,
+                            scope: Some(scope),
+                            ..short
+                        }));
                     }
                     ReclaimStep::Done(Ok(id)) => Some(id),
                 }

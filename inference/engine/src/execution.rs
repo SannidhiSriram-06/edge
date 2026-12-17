@@ -5105,7 +5105,7 @@ fn domain_refused(error: magnitude_executor::DomainError, ledgers: &DeviceLedger
         DomainError::Capacity(error) => match store(error.resource) {
             Some(store) => refused(
                 "the executor domain",
-                Short { store, required: error.required, over: error.lacks() },
+                Short::new(store, error.required, error.lacks()),
                 ledgers,
             ),
             None => internal(format!("the executor domain: {error}")),
@@ -6173,6 +6173,7 @@ mod tests {
             counted: seismic::Counted { at: now, lag: std::time::Duration::ZERO },
             cold: seismic::ColdPages { machine: 0, own: None },
             evicted_anon: 0,
+            swap_used: 0,
             own_reclaimed: None,
             wired: None,
             harm: None,
@@ -7456,6 +7457,7 @@ mod tests {
             counted: seismic::Counted { at: now, lag: std::time::Duration::ZERO },
             cold: seismic::ColdPages { machine: 0, own: None },
             evicted_anon: 0,
+            swap_used: 0,
             own_reclaimed: None,
             wired: None,
             harm: None,
