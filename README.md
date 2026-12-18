@@ -42,7 +42,17 @@ Get the latest installer from the [Releases page](https://github.com/SannidhiSri
 |---|---|---|
 | macOS | `Edge-<version>-arm64.dmg` | Apple silicon (M1 or later) |
 
-Windows, Linux and Intel Macs are not built for Edge yet (a Windows build is on hold until it can be tested on a real Windows machine). The upstream [Magnitude](https://github.com/magnitudedev/magnitude) installers cover those.
+Windows and Intel Macs are not built for Edge yet (a Windows build is on hold until it can be tested on a real Windows machine). The upstream [Magnitude](https://github.com/magnitudedev/magnitude) installers cover those.
+
+### Linux (experimental)
+
+For x64 and arm64, on Ubuntu, Debian and Fedora. The same command installs and updates:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/SannidhiSriram-06/edge/main/linux/install.sh | sh
+```
+
+It is built and started on test machines without a GPU, so model speed and GPU support on Linux are untested. Web search is in the Mac app only. Remove Magnitude's own package first if you have it.
 
 ### macOS
 
