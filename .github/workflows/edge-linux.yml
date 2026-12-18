@@ -1,0 +1,99 @@
+name: Edge for Linux
+
+# Builds Edge's .deb and .rpm, installs them, and screenshots the running app. Publishes nothing.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/linux-app]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Install build and display tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake clang lld rpm fakeroot libarchive-tools \
+            libgtk-3-0 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 \
+            xvfb xauth dbus-x11 xfwm4 xdotool imagemagick
+      - uses: actions/cache@v4
+        with:
+          path: ~/.magnitude/cache
+          key: edge-catalog-headers-${{ hashFiles('inference/catalog/models.lock.json') }}
+          restore-keys: edge-catalog-headers-
+      - name: Install dependencies
+        run: |
+          rustup toolchain install
+          bun install --frozen-lockfile
+          bun packages/version/scripts/generate-version.ts --dev
+      - name: Build the engine
+        run: bun run icn:build:release
+      - name: Build the desktop and packages
+        run: |
+          bun run --cwd desktop build
+          bun scripts/build-edge-linux.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edge-linux-${{ matrix.arch }}
+          path: |
+            dist-linux/*.deb
+            dist-linux/*.rpm
+          if-no-files-found: error
+      - name: Test the packaging and the installer
+        run: |
+          sh linux/install.test.sh
+          (cd packages/release && bunx --bun vitest run scripts/build src/linux-package.test.ts)
+          (cd packages/daemon-management && bunx --bun vitest run src/desktop-native)
+      - name: Install the .deb and run the app
+        run: |
+          sudo apt-get install -y ./dist-linux/*.deb
+          /usr/lib/edge-local/resources/inference/bin/magnitude-inference version --json
+          mkdir screenshots
+          cat > "$RUNNER_TEMP/tour.sh" <<'TOUR'
+          set -eux
+          xfwm4 &
+          edge-local > screenshots/app.log 2>&1 &
+          sleep 90
+          import -window root screenshots/1-first-run.png
+          for page in 1 2 3 comma; do
+            xdotool search --onlyvisible --name Edge windowactivate --sync key "ctrl+$page"
+            sleep 8
+            import -window root "screenshots/page-$page.png"
+          done
+          pgrep -f magnitude-service
+          TOUR
+          xvfb-run -a -s "-screen 0 1280x860x24" dbus-run-session -- bash "$RUNNER_TEMP/tour.sh"
+      - name: Install the .rpm on Fedora
+        run: |
+          docker run --rm -v "$PWD/dist-linux:/packages:ro" fedora:latest sh -ec '
+            dnf install -y /packages/*.rpm
+            /usr/lib/edge-local/resources/inference/bin/magnitude-inference version --json
+            /usr/bin/magnitude --version'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.arch }}
+          path: screenshots/

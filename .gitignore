@@ -36,6 +36,7 @@ packages/acn-protocol/src/rpc-version.ts
 
 # Local app builds and installers
 /dist-app*/
+/dist-linux/
 /dist-edge/
 /release-edge/
 /dist-edge-new/
