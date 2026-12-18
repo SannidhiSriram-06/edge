@@ -191,7 +191,7 @@ const diagnosticRoot = await mkdtemp(resolve(diagnosticParent, "mag-candidate-he
   return mkdtemp(resolve(tmpdir(), "mag-candidate-diagnostics-"))
 })
 const dataDir = resolve(root, "home-bootstrap", ".magnitude")
-let desktopApplication = "/usr/bin/magnitude-desktop"
+let desktopApplication = "/usr/bin/edge-local"
 let cliExecutable = "/usr/bin/magnitude"
 const environment = (home: string) => ({
   ...process.env,
@@ -280,7 +280,7 @@ try {
     MAGNITUDE_INSTALLED_ACCEPTANCE_CLI: cliExecutable,
     MAGNITUDE_INSTALLED_ACCEPTANCE_ADDON: process.platform === "darwin"
       ? resolve(desktopApplication, "Contents/Resources/desktop-host.node")
-      : "/usr/lib/magnitude-desktop/resources/desktop-host.node",
+      : "/usr/lib/edge-local/resources/desktop-host.node",
     MAGNITUDE_INSTALLED_ACCEPTANCE_VERSION: manifest.version,
     MAGNITUDE_ICN_PATH: "",
   }

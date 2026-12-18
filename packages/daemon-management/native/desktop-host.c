@@ -414,7 +414,7 @@ static const napi_type_tag installation_lease_tag = { UINT64_C(0x9ea889074de74b3
 /* A foreground host opens its own shared admission; it has no inherited desktop launcher. */
 static napi_value acquire_installation_lease(napi_env env, napi_callback_info info) {
   (void)info;
-  const char *path = "/var/lib/magnitude-desktop/installation.lock";
+  const char *path = "/var/lib/edge-local/installation.lock";
   int descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
   if (descriptor < 0) return failure(env, "Magnitude installation admission is missing or inaccessible; reinstall Magnitude");
   struct stat opened, installed;
@@ -424,7 +424,7 @@ static napi_value acquire_installation_lease(napi_env env, napi_callback_info in
     close(descriptor); return failure(env, "Magnitude installation admission is unsafe; repair the installation");
   }
   if (flock(descriptor, LOCK_SH | LOCK_NB) != 0 ||
-      lstat("/var/lib/magnitude-desktop/installing", &installed) == 0 || errno != ENOENT) {
+      lstat("/var/lib/edge-local/installing", &installed) == 0 || errno != ENOENT) {
     close(descriptor); return failure(env, "Magnitude installation is in progress or needs package-manager repair");
   }
   owner_lock *lease = calloc(1, sizeof(*lease));
@@ -457,12 +457,12 @@ static napi_value adopt_installation_lease(napi_env env, napi_callback_info info
   struct stat inherited, installed;
   const int descriptor = 9;
   if (fstat(descriptor, &inherited) != 0 ||
-      lstat("/var/lib/magnitude-desktop/installation.lock", &installed) != 0 ||
+      lstat("/var/lib/edge-local/installation.lock", &installed) != 0 ||
       !S_ISREG(inherited.st_mode) || inherited.st_uid != 0 || (inherited.st_mode & 0222) ||
       inherited.st_dev != installed.st_dev || inherited.st_ino != installed.st_ino)
     return failure(env, "Start Magnitude through its installed desktop launcher");
   if (flock(descriptor, LOCK_SH | LOCK_NB) != 0 ||
-      lstat("/var/lib/magnitude-desktop/installing", &installed) == 0 || errno != ENOENT)
+      lstat("/var/lib/edge-local/installing", &installed) == 0 || errno != ENOENT)
     return failure(env, "Magnitude installation is in progress or needs package-manager repair");
   int flags = fcntl(descriptor, F_GETFD);
   if (flags < 0 || fcntl(descriptor, F_SETFD, flags | FD_CLOEXEC) != 0)

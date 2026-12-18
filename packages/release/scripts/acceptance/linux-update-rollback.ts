@@ -7,11 +7,11 @@ import { renderLinuxMaintainerScripts } from "../build/linux-maintainer-scripts"
 class AcceptanceFailed extends Schema.TaggedError<AcceptanceFailed>()("AcceptanceFailed", { message: Schema.String }) {}
 const root = resolve(process.cwd())
 const name = "magnitude-update-rollback-fixture"
-const marker = "/var/lib/magnitude-desktop/installing"
+const marker = "/var/lib/edge-local/installing"
 const run = Effect.scoped(Effect.gen(function* () {
   if (process.platform !== "linux") return yield* new AcceptanceFailed({ message: "Run this fixture on an isolated Debian-family runner." })
   const fs = yield* FileSystem.FileSystem
-  const installed = yield* Command.make("dpkg-query", "-W", "-f=${Status}", "magnitude-desktop").pipe(Command.string, Effect.option)
+  const installed = yield* Command.make("dpkg-query", "-W", "-f=${Status}", "edge-local").pipe(Command.string, Effect.option)
   if (installed._tag === "Some" && installed.value.includes("installed")) return yield* new AcceptanceFailed({ message: "Do not run against an installed desktop." })
   if (yield* fs.exists(marker)) return yield* new AcceptanceFailed({ message: "An existing installation transaction must not be disturbed." })
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-rollback-" })
@@ -39,7 +39,7 @@ const run = Effect.scoped(Effect.gen(function* () {
     if (status !== "1.0.0 install ok installed" || (yield* fs.exists(marker))) {
       return yield* new AcceptanceFailed({ message: "Dpkg rollback did not restore admission to the old installation." })
     }
-    if ((yield* Command.make("flock", "--shared", "--nonblock", "/var/lib/magnitude-desktop/installation.lock", "true").pipe(Command.exitCode)) !== 0) {
+    if ((yield* Command.make("flock", "--shared", "--nonblock", "/var/lib/edge-local/installation.lock", "true").pipe(Command.exitCode)) !== 0) {
       return yield* new AcceptanceFailed({ message: "Rollback retained the installation lease." })
     }
     yield* Effect.log("PASS real dpkg rollback restores old package state and application admission")

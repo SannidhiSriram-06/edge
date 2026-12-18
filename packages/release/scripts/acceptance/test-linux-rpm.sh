@@ -6,7 +6,7 @@ test "$#" -eq 3 || { echo 'Usage: test-linux-rpm.sh BASE_RPM NEXT_RPM ICN_INSTAL
 base_rpm=$(realpath "$1")
 next_rpm=$(realpath "$2")
 export MAGNITUDE_ICN_PATH=$(realpath "$3")
-if rpm -q magnitude-desktop >/dev/null 2>&1; then
+if rpm -q edge-local >/dev/null 2>&1; then
   echo 'This test requires an unused Magnitude installation.' >&2
   exit 1
 fi
@@ -38,21 +38,21 @@ stop_server() {
   owner_pid=''
 }
 sudo -n dnf -y install "$base_rpm" > "$test_root/install.log" 2>&1
-base_identity=$(rpm -q magnitude-desktop)
+base_identity=$(rpm -q edge-local)
 start_server initial
 if sudo -n dnf -y upgrade "$next_rpm" > "$test_root/refused-upgrade.log" 2>&1; then
   echo 'Upgrade unexpectedly succeeded while serving.' >&2; exit 1
 fi
-test "$(rpm -q magnitude-desktop)" = "$base_identity"
+test "$(rpm -q edge-local)" = "$base_identity"
 /usr/bin/magnitude models list
 stop_server
 sudo -n dnf -y upgrade "$next_rpm" > "$test_root/upgrade.log" 2>&1
-test "$(rpm -q magnitude-desktop)" != "$base_identity"
+test "$(rpm -q edge-local)" != "$base_identity"
 start_server upgraded
-if sudo -n dnf -y remove magnitude-desktop > "$test_root/refused-removal.log" 2>&1; then
+if sudo -n dnf -y remove edge-local > "$test_root/refused-removal.log" 2>&1; then
   echo 'Removal unexpectedly succeeded while serving.' >&2; exit 1
 fi
-test -f /var/lib/magnitude-desktop/installing
+test -f /var/lib/edge-local/installing
 /usr/bin/magnitude models list
 stop_server
 if /usr/bin/magnitude serve > "$test_root/repair-guidance.log" 2>&1; then
@@ -60,12 +60,12 @@ if /usr/bin/magnitude serve > "$test_root/repair-guidance.log" 2>&1; then
 fi
 grep -q 'repair' "$test_root/repair-guidance.log"
 sudo -n dnf -y reinstall "$next_rpm" > "$test_root/repair.log" 2>&1
-test ! -e /var/lib/magnitude-desktop/installing
+test ! -e /var/lib/edge-local/installing
 start_server repaired
 /usr/bin/magnitude hardware
 stop_server
-sudo -n dnf -y remove magnitude-desktop > "$test_root/remove.log" 2>&1
+sudo -n dnf -y remove edge-local > "$test_root/remove.log" 2>&1
 test ! -e /usr/bin/magnitude
-test ! -e /var/lib/magnitude-desktop/installing
+test ! -e /var/lib/edge-local/installing
 test "$(cat "$MAGNITUDE_DEV_DATA_DIR/acceptance-sentinel")" = preserve
 printf 'RPM install, upgrade, live-owner refusal, repair and removal passed\n' | tee "$test_root/result.txt"

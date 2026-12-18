@@ -13,4 +13,4 @@ case $1 in
   /*) ;;
   *) exit 3 ;;
 esac
-exec /usr/lib/magnitude-desktop/resources/magnitude _install-application-update "$@"
+exec /usr/lib/edge-local/resources/magnitude _install-application-update "$@"

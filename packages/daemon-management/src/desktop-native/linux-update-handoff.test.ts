@@ -36,7 +36,7 @@ describe("Linux update handoff", () => {
     await Effect.runPromise(startLinuxUpdateHandoff(request("/tmp/magnitude-handoff")))
     expect(stdin.writableEnded).toBe(false)
     expect(Schema.decodeUnknownSync(Schema.parseJson(LinuxUpdateHandoffRequest))(Buffer.concat(chunks).toString())).toEqual(request("/tmp/magnitude-handoff"))
-    expect(vi.mocked(spawn).mock.calls[0]?.slice(0, 2)).toEqual(["/usr/lib/magnitude-desktop/resources/magnitude", ["_complete-application-update"]])
+    expect(vi.mocked(spawn).mock.calls[0]?.slice(0, 2)).toEqual(["/usr/lib/edge-local/resources/magnitude", ["_complete-application-update"]])
     stdin.destroy()
   })
   it("rejects noncanonical data directories", () => {
@@ -74,7 +74,7 @@ describe("Linux update handoff", () => {
           expect(command._tag).toBe("StandardCommand")
           if (command._tag === "StandardCommand") {
             expect(command.command).toBe("/usr/bin/pkexec")
-            expect(command.args).toEqual(["--disable-internal-agent", "/usr/lib/magnitude-desktop/resources/magnitude-install-update", join(directory, "updates", "update.json")])
+            expect(command.args).toEqual(["--disable-internal-agent", "/usr/lib/edge-local/resources/magnitude-install-update", join(directory, "updates", "update.json")])
           }
           return CommandExecutor.ExitCode(code)
         }),
@@ -83,7 +83,7 @@ describe("Linux update handoff", () => {
       expect(result.installation._tag).toBe(code === 0 ? "Attempted" : "Failed")
       expect(spawn).not.toHaveBeenCalled()
       await Effect.runPromise(relaunchLinuxAfterUpdate(input))
-      expect(vi.mocked(spawn).mock.calls[0]?.slice(0, 2)).toEqual(["/usr/bin/magnitude-desktop", ["--background"]])
+      expect(vi.mocked(spawn).mock.calls[0]?.slice(0, 2)).toEqual(["/usr/bin/edge-local", ["--background"]])
     } finally { await rm(directory, { recursive: true, force: true }) }
   })
 })

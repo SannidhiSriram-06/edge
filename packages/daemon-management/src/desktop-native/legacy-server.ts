@@ -34,7 +34,7 @@ Type=simple
 User=${LEGACY_SERVER_USER}
 Group=${LEGACY_SERVER_USER}
 Environment=HOME=${LEGACY_SERVER_HOME}
-ExecStartPre=+-/usr/bin/env /usr/lib/magnitude-desktop/resources/magnitude _convert-server
+ExecStartPre=+-/usr/bin/env /usr/lib/edge-local/resources/magnitude _convert-server
 ExecStart=/usr/bin/env ${LEGACY_SERVER_HOME}/.magnitude/bin/magnitude serve
 Restart=always
 RestartSec=10

@@ -176,9 +176,9 @@ export const windowsDesktopInstaller = (host: "windows-arm64-msvc" | "windows-x6
 export const linuxDesktopInstaller = (host: "linux-arm64-gnu" | "linux-x64-gnu", format: LinuxPackageFormat, version: string, revision: number) => {
   const arch = linuxPackageArchitecture(format, host === "linux-arm64-gnu" ? "arm64" : "x64")
   switch (format) {
-    case "deb": return `magnitude-desktop_${version}-${revision}_${arch}.deb`
-    case "rpm": return `magnitude-desktop-${version}-${revision}.${arch}.rpm`
-    case "pacman": return `magnitude-desktop-${linuxPackageVersion(format, version)}-${revision}-${arch}.pkg.tar.zst`
+    case "deb": return `edge-local_${version}-${revision}_${arch}.deb`
+    case "rpm": return `edge-local-${version}-${revision}.${arch}.rpm`
+    case "pacman": return `edge-local-${linuxPackageVersion(format, version)}-${revision}-${arch}.pkg.tar.zst`
   }
 }
 export const icnBaseArchive = (host: HostId) => `magnitude-icn-base-${host}.tar.gz`

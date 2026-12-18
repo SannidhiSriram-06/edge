@@ -27,8 +27,8 @@ describe("Linux package formats", () => {
   })
 
   it("reads pacman identity only from unambiguous metadata", () => {
-    expect(pacmanPackageIdentity("pkgname = magnitude-desktop\npkgver = 1.0.0-3\narch = x86_64\ndepend = glibc\n")).toBe("magnitude-desktop\t1.0.0-3\tx86_64")
-    expect(pacmanPackageIdentity("pkgname = magnitude-desktop\npkgname = other\npkgver = 1.0.0-3\narch = x86_64\n")).toBe("\t1.0.0-3\tx86_64")
-    expect(pacmanPackageIdentity("pkgname=magnitude-desktop\n")).toBe("\t\t")
+    expect(pacmanPackageIdentity("pkgname = edge-local\npkgver = 1.0.0-3\narch = x86_64\ndepend = glibc\n")).toBe("edge-local\t1.0.0-3\tx86_64")
+    expect(pacmanPackageIdentity("pkgname = edge-local\npkgname = other\npkgver = 1.0.0-3\narch = x86_64\n")).toBe("\t1.0.0-3\tx86_64")
+    expect(pacmanPackageIdentity("pkgname=edge-local\n")).toBe("\t\t")
   })
 })

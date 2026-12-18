@@ -52,12 +52,12 @@ if ! (
 @MAGNITUDE_INSTALL_BEGIN@
 ); then
   # DNF can remove automatic dependencies even when this package's removal fails.
-  touch /var/lib/magnitude-desktop/installing
+  touch /var/lib/edge-local/installing
   # The refusal above already said why; this only says what the retained gate means.
   if systemctl is-active --quiet magnitude.service 2>/dev/null; then
-    echo 'Magnitude was not removed, and its server keeps running. DNF may still remove packages it depends on in this transaction, so before the server starts again, reinstall its package (run the install script again, or `sudo dnf reinstall magnitude-desktop`).' >&2
+    echo 'Edge was not removed, and its server keeps running. DNF may still remove packages it depends on in this transaction, so before the server starts again, reinstall its package (run the install script again, or `sudo dnf reinstall edge-local`).' >&2
   else
-    echo 'Magnitude was not removed. DNF may still remove packages it depends on in this transaction, so before starting Magnitude again, reinstall its package (run the install script again, or `sudo dnf reinstall magnitude-desktop`).' >&2
+    echo 'Edge was not removed. DNF may still remove packages it depends on in this transaction, so before starting Edge again, reinstall its package (run the install script again, or `sudo dnf reinstall edge-local`).' >&2
   fi
   exit 1
 fi

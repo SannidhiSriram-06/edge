@@ -55,7 +55,7 @@ describe.each(formats)("privileged Linux $package package verification", format 
           const queriedPath = format.package === "pacman" ? command.args.at(-2)! : command.args.at(-1)!
           expect(queriedPath).not.toBe(archive)
           expect(await readFile(queriedPath)).toEqual(bytes)
-          return format.identity(scenario === "identity" ? "another-package" : "magnitude-desktop")
+          return format.identity(scenario === "identity" ? "another-package" : "edge-local")
         }),
       }), Effect.provideService(GuardedCommand, {
         run: (command, args, environment) => Effect.sync(() => {

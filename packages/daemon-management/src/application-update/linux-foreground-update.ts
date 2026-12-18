@@ -9,7 +9,7 @@ import { linuxUpdateFailureReason } from "../desktop-native/linux-update-package
 import { TerminalCommand } from "../desktop-native/terminal-command"
 import { ApplicationUpdateFailed, linuxDesktopDowngradeRefusal } from "./application-update"
 
-const installedCli = "/usr/lib/magnitude-desktop/resources/magnitude"
+const installedCli = "/usr/lib/edge-local/resources/magnitude"
 const ForegroundFailureReason = Schema.Literal("authorization", "verify", "install")
 /** `Server` is the system service installing on its own when idle; it never prompts, and `update install` is refused there. */
 export type LinuxUpdateInvoker = "Terminal" | "Unattended" | "Server"

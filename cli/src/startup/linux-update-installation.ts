@@ -12,7 +12,7 @@ import { readUpdateHandoff, UpdateHandoffChannelFailed } from "./update-handoff-
 export const runLinuxUpdateInstallation = (argv: readonly string[]) => Effect.runPromise(
   parseLinuxUpdateInstallation(argv).pipe(Effect.flatMap(({ request, parentStdin }) =>
     (parentStdin ? guardLinuxInstallerParent : Effect.void).pipe(Effect.zipRight(installLinuxApplicationUpdate(request, CLI_VERSION))))).pipe(
-    Effect.provide([BunContext.layer, guardedCommandLayer("/usr/lib/magnitude-desktop/resources/magnitude-command")]),
+    Effect.provide([BunContext.layer, guardedCommandLayer("/usr/lib/edge-local/resources/magnitude-command")]),
     Effect.catchAll(error => Effect.sync(() => {
       process.stderr.write(`${error.message}\n`)
       process.exitCode = linuxPackageUpdateExitCode[error.reason]
@@ -27,7 +27,7 @@ export const runLinuxUpdateHandoff = () => Effect.runPromise(Effect.gen(function
     yield* Effect.try({ try: () => writeSync(3, "ready\n"), catch: () => new UpdateHandoffChannelFailed() })
     yield* channel.awaitOwnerExit
     return yield* completeLinuxUpdateHandoff(channel.request).pipe(Effect.exit)
-  })).pipe(Effect.provide([nativeHostLayer("/usr/lib/magnitude-desktop/resources/desktop-host.node"), unixPrivateFilePermissions]))
+  })).pipe(Effect.provide([nativeHostLayer("/usr/lib/edge-local/resources/desktop-host.node"), unixPrivateFilePermissions]))
   yield* relaunchLinuxAfterUpdate(channel.request)
   yield* completed
 }).pipe(Effect.provide(BunContext.layer), Effect.catchAll(() => Effect.sync(() => { process.exitCode = 1 }))))

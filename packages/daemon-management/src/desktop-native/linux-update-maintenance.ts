@@ -9,11 +9,11 @@ import { LinuxPackageUpdateFailed, makeLinuxPackageInstaller } from "./linux-upd
 import { PreparedUpdate } from "./prepared-update"
 
 const Trust = Schema.Struct({ keyId: Schema.NonEmptyString, publicKey: Schema.NonEmptyString })
-const installedCli = "/usr/lib/magnitude-desktop/resources/magnitude"
+const installedCli = "/usr/lib/edge-local/resources/magnitude"
 
 export const guardLinuxInstallerParent = Effect.try({
   try: () => {
-    const native = createRequire(import.meta.url)("/usr/lib/magnitude-desktop/resources/desktop-host.node") as { guardInstallerParent(descriptor: number): void }
+    const native = createRequire(import.meta.url)("/usr/lib/edge-local/resources/desktop-host.node") as { guardInstallerParent(descriptor: number): void }
     native.guardInstallerParent(0)
   },
   catch: () => new LinuxPackageUpdateFailed({ reason: "install", message: "The installer could not retain the foreground command's lifetime." }),

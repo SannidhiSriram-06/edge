@@ -456,7 +456,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/magnitude-release-cli"
           tar -xzf "release/${{ matrix.id }}/magnitude-cli-${{ matrix.id }}.tar.gz" -C "$RUNNER_TEMP/magnitude-release-cli"
           tar -xzf "release/${{ matrix.id }}/magnitude-acn-${{ matrix.id }}.tar.gz" -C "$RUNNER_TEMP/magnitude-release-cli"
-          cmp "$RUNNER_TEMP/magnitude-release-cli/bin/magnitude-service" /usr/lib/magnitude-desktop/resources/magnitude-service
+          cmp "$RUNNER_TEMP/magnitude-release-cli/bin/magnitude-service" /usr/lib/edge-local/resources/magnitude-service
           xvfb-run -a dbus-run-session -- node desktop/src/fixtures/linux-installed-lifecycle.mjs
 
       - name: Accept Linux x64 release candidate in parallel
@@ -513,8 +513,8 @@ jobs:
                 --setopt=minrate=100000 --setopt=timeout=30 --setopt=max_parallel_downloads=10 "$1" \
                 xorg-x11-server-Xvfb xorg-x11-xauth xprop dbus-daemon \
                 xfwm4 desktop-file-utils shadow-utils diffutils
-              cmp /accepted/bin/magnitude-service /usr/lib/magnitude-desktop/resources/magnitude-service
-              test "$(stat -c "%u:%g:%a" /usr/lib/magnitude-desktop/chrome-sandbox)" = "0:0:4755"
+              cmp /accepted/bin/magnitude-service /usr/lib/edge-local/resources/magnitude-service
+              test "$(stat -c "%u:%g:%a" /usr/lib/edge-local/chrome-sandbox)" = "0:0:4755"
               useradd --create-home magnitude-test
               runuser -u magnitude-test -- env PATH=/node/bin:/usr/bin:/bin \
                 DEBUG=pw:browser \

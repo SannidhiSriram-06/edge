@@ -35,7 +35,7 @@ describe.skipIf(!os || !arch)("CLI-only installation script", () => {
     // Desktop locations and the code-signature check point into the fixture.
     script = join(root, "install.sh")
     writeFileSync(script, rendered.replace("destination=/Applications/Magnitude.app", `destination=${quote(join(root, "Magnitude.app"))}`)
-      .replace("linux_desktop=/usr/lib/magnitude-desktop/resources/magnitude", `linux_desktop=${quote(join(root, "desktop-magnitude"))}`)
+      .replace("linux_desktop=/usr/lib/edge-local/resources/magnitude", `linux_desktop=${quote(join(root, "desktop-magnitude"))}`)
       .replaceAll("/usr/bin/codesign", quote(join(bin, "codesign"))))
   })
   afterEach(() => rmSync(root, { recursive: true, force: true }))

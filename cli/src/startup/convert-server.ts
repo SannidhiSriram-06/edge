@@ -10,7 +10,7 @@ import { CLI_VERSION } from "../version"
 
 class ServerConversionFailed extends Schema.TaggedError<ServerConversionFailed>()("ServerConversionFailed", { message: Schema.String }) {}
 
-const PACKAGE_RESOURCES = "/usr/lib/magnitude-desktop/resources"
+const PACKAGE_RESOURCES = "/usr/lib/edge-local/resources"
 const PROFILE = join(LEGACY_SERVER_HOME, ".magnitude")
 const INSTALLATION = join(PROFILE, "cli")
 const COMMAND = join(PROFILE, "bin", "magnitude")
@@ -86,8 +86,8 @@ exec sudo -u ${LEGACY_SERVER_USER} -H ${COMMAND} "$@"
 
 /** Which command removes the desktop package on this distribution. */
 const removalCommand = Effect.gen(function* () {
-  for (const [tool, command] of [["apt-get", "DEBIAN_FRONTEND=noninteractive apt-get remove -y magnitude-desktop"],
-    ["dnf", "dnf remove -y magnitude-desktop"], ["pacman", "pacman -R --noconfirm magnitude-desktop"]] as const) {
+  for (const [tool, command] of [["apt-get", "DEBIAN_FRONTEND=noninteractive apt-get remove -y edge-local"],
+    ["dnf", "dnf remove -y edge-local"], ["pacman", "pacman -R --noconfirm edge-local"]] as const) {
     if (yield* output("sh", "-c", `command -v ${tool}`).pipe(Effect.as(true), Effect.orElseSucceed(() => false))) return command
   }
   return undefined
@@ -108,7 +108,7 @@ const retireDesktopPackage = Effect.gen(function* () {
   yield* step("Could not write the command wrapper", () => writeFile(LEGACY_SERVER_WRAPPER, wrapper).then(() => chmod(LEGACY_SERVER_WRAPPER, 0o755)))
   const removal = yield* removalCommand
   if (removal === undefined) return "kept (no supported package manager found)"
-  yield* output("systemd-run", "--unit=magnitude-desktop-removal", "--collect", "--on-active=60", "/bin/sh", "-c", removal)
+  yield* output("systemd-run", "--unit=edge-local-removal", "--collect", "--on-active=60", "/bin/sh", "-c", removal)
   return "scheduled for removal"
 })
 

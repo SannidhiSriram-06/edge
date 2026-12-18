@@ -22,7 +22,7 @@ describe("Debian maintainer scripts", () => {
 
   it("writes an old server's converted unit on configure only, before the gate check can exit", () => {
     const postinst = scripts.postinst!.split("\n")
-    expect(postinst[1]).toBe('if [ "$1" = configure ]; then /usr/lib/magnitude-desktop/resources/magnitude _convert-server --unit || :; fi')
+    expect(postinst[1]).toBe('if [ "$1" = configure ]; then /usr/lib/edge-local/resources/magnitude _convert-server --unit || :; fi')
     expect(postinst.findIndex(line => line.includes("exit 0") && line.includes("installing"))).toBeGreaterThan(1)
     expect(Object.entries(scripts).filter(([name]) => name !== "postinst").some(([, body]) => body.includes("_convert-server"))).toBe(false)
   })
@@ -31,13 +31,13 @@ describe("Debian maintainer scripts", () => {
     const lines = scripts[name]!.split("\n")
     const reload = lines.indexOf("if [ -d /run/systemd/system ]; then systemctl daemon-reload || :; fi")
     expect(reload).toBeGreaterThan(0)
-    expect(reload).toBeLessThan(lines.findIndex(line => line.includes("|| exit 0") && line.includes("/var/lib/magnitude-desktop")))
+    expect(reload).toBeLessThan(lines.findIndex(line => line.includes("|| exit 0") && line.includes("/var/lib/edge-local")))
   })
 
   it.each(["postinst", "postrm"])("%s refreshes the desktop database, for the magnitude:// handler, before the gate check can exit", name => {
     const body = scripts[name]!
     expect(body).toContain(refreshDesktopDatabase)
-    expect(body.indexOf(refreshDesktopDatabase)).toBeLessThan(body.indexOf("/var/lib/magnitude-desktop/"))
+    expect(body.indexOf(refreshDesktopDatabase)).toBeLessThan(body.indexOf("/var/lib/edge-local/"))
   })
 
   it("never undoes a converted server on removal or purge", () => {
@@ -48,7 +48,7 @@ describe("Debian maintainer scripts", () => {
   it("keeps the installation gate on remove and deletes it on purge", () => {
     const postrm = scripts.postrm!
     expect(postrm).toMatch(/^case "\$1" in remove\|purge\)/)
-    expect(postrm.trimEnd().split("\n").at(-1)).toBe('if [ "$1" = purge ]; then rm -rf /var/lib/magnitude-desktop; fi')
+    expect(postrm.trimEnd().split("\n").at(-1)).toBe('if [ "$1" = purge ]; then rm -rf /var/lib/edge-local; fi')
   })
 })
 
@@ -65,7 +65,7 @@ describe("pacman install script", () => {
   it("writes an old server's converted unit on install and upgrade, and reloads systemd in every scriptlet", () => {
     const [install, upgrade, remove] = ["post_install()", "post_upgrade()", "post_remove()"].map((name, index, names) =>
       script.slice(script.indexOf(name), index + 1 < names.length ? script.indexOf(names[index + 1]!) : undefined))
-    for (const body of [install!, upgrade!]) expect(body).toContain("/usr/lib/magnitude-desktop/resources/magnitude _convert-server --unit || :\n")
+    for (const body of [install!, upgrade!]) expect(body).toContain("/usr/lib/edge-local/resources/magnitude _convert-server --unit || :\n")
     expect(remove).not.toContain("_convert-server")
     for (const body of [install!, upgrade!, remove!]) expect(body).toContain("systemctl daemon-reload || :")
     expect(upgrade!.indexOf("daemon-reload")).toBeLessThan(upgrade!.indexOf("|| exit 0"))

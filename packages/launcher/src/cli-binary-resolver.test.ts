@@ -22,8 +22,8 @@ describe("desktop CLI locations", () => {
     expect(await resolve("darwin", [`${app}/Contents/MacOS/Magnitude`, `${app}/Contents/Resources/magnitude`])).toMatchObject({ right: { application: app } })
   })
   it("keeps the Linux guarded desktop entry point", async () => {
-    expect(await resolve("linux", ["/usr/bin/magnitude-desktop", "/usr/lib/magnitude-desktop/resources/magnitude"])).toMatchObject({ right: {
-      application: "/usr/bin/magnitude-desktop", executable: "/usr/lib/magnitude-desktop/resources/magnitude",
+    expect(await resolve("linux", ["/usr/bin/edge-local", "/usr/lib/edge-local/resources/magnitude"])).toMatchObject({ right: {
+      application: "/usr/bin/edge-local", executable: "/usr/lib/edge-local/resources/magnitude",
     } })
   })
   it("finds the Windows per-user installation", async () => {
@@ -34,12 +34,12 @@ describe("desktop CLI locations", () => {
     expect(await resolve("linux", ["/custom app/magnitude", "/custom app/resources/magnitude"], "/custom app/magnitude")).toMatchObject({ right: { application: "/custom app/magnitude" } })
   })
   it("does not fall back from a missing explicit application", async () => {
-    expect((await resolve("linux", ["/usr/bin/magnitude-desktop", "/usr/lib/magnitude-desktop/resources/magnitude"], "/missing"))._tag).toBe("Left")
+    expect((await resolve("linux", ["/usr/bin/edge-local", "/usr/lib/edge-local/resources/magnitude"], "/missing"))._tag).toBe("Left")
   })
   it("rejects relative paths, missing CLI, non-executable files and unsupported platforms", async () => {
     for (const result of await Promise.all([
-      resolve("linux", [], "relative"), resolve("linux", ["/usr/bin/magnitude-desktop"]),
-      resolve("linux", ["/usr/bin/magnitude-desktop", "/usr/lib/magnitude-desktop/resources/magnitude"], undefined, false), resolve("freebsd", []),
+      resolve("linux", [], "relative"), resolve("linux", ["/usr/bin/edge-local"]),
+      resolve("linux", ["/usr/bin/edge-local", "/usr/lib/edge-local/resources/magnitude"], undefined, false), resolve("freebsd", []),
     ])) expect(result._tag).toBe("Left")
   })
 })

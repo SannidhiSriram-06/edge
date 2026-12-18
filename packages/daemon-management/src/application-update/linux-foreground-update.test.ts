@@ -24,7 +24,7 @@ const fixture = (scenario: "success" | "absent" | "verify" | "attempt" | "instal
   const terminal = TerminalCommand.of({
     run: (executable, args, options) => step("installer").pipe(Effect.map(() => {
       expect(executable).toBe("/usr/bin/sudo")
-      expect(args).toEqual([...(prompt ? [] : ["-n"]), "--", "/usr/lib/magnitude-desktop/resources/magnitude", "_install-application-update", "/profile/updates/update.json", "--parent-stdin"])
+      expect(args).toEqual([...(prompt ? [] : ["-n"]), "--", "/usr/lib/edge-local/resources/magnitude", "_install-application-update", "/profile/updates/update.json", "--parent-stdin"])
       expect(options.stdin).toBe("lifetime")
       return scenario === "installer" ? installerCode : 0
     })),
@@ -32,7 +32,7 @@ const fixture = (scenario: "success" | "absent" | "verify" | "attempt" | "instal
   const executor = { ...CommandExecutor.makeExecutor(() => Effect.die("Unexpected start")),
     string: (command: import("@effect/platform/Command").Command) => step("version").pipe(Effect.map(() => {
       if (command._tag !== "StandardCommand") throw new Error("Expected version command")
-      expect(command.command).toBe("/usr/lib/magnitude-desktop/resources/magnitude")
+      expect(command.command).toBe("/usr/lib/edge-local/resources/magnitude")
       expect(command.args).toEqual(["--version"])
       return scenario === "version" ? "0.1.5\n" : "0.1.6\n"
     })),
@@ -70,7 +70,7 @@ describe("foreground Linux update completion", () => {
       ...CommandExecutor.makeExecutor(() => Effect.die("Unexpected start")),
       string: (command: import("@effect/platform/Command").Command) => Effect.sync(() => {
         if (command._tag !== "StandardCommand") throw new Error("Expected command")
-        if (command.command === "/usr/bin/dpkg-deb") return `magnitude-desktop\t0.1.6-1\t${arch}\n`
+        if (command.command === "/usr/bin/dpkg-deb") return `edge-local\t0.1.6-1\t${arch}\n`
         return "0.1.6\n"
       }),
     }

@@ -6,13 +6,13 @@ test "$#" -ge 3 && test "$#" -le 4 || { echo 'Usage: test-linux-install-script.s
 artifact=$(realpath "$1")
 version=$2
 export MAGNITUDE_ICN_PATH=$(realpath "$3")
-if command -v dpkg-query >/dev/null && dpkg-query -W -f='${Status}' magnitude-desktop 2>/dev/null | grep -q 'install ok installed'; then
+if command -v dpkg-query >/dev/null && dpkg-query -W -f='${Status}' edge-local 2>/dev/null | grep -q 'install ok installed'; then
   echo 'Remove the test installation before running this acceptance.' >&2; exit 1
 fi
-if command -v rpm >/dev/null && rpm -q magnitude-desktop >/dev/null 2>&1; then
+if command -v rpm >/dev/null && rpm -q edge-local >/dev/null 2>&1; then
   echo 'Remove the test installation before running this acceptance.' >&2; exit 1
 fi
-if command -v pacman >/dev/null && pacman -Q magnitude-desktop >/dev/null 2>&1; then
+if command -v pacman >/dev/null && pacman -Q edge-local >/dev/null 2>&1; then
   echo 'Remove the test installation before running this acceptance.' >&2; exit 1
 fi
 sudo -n true

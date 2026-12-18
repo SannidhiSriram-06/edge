@@ -182,15 +182,15 @@ jobs:
           addon=$(find "$RUNNER_TEMP/magnitude-update-acceptance/application" -name desktop-host.node -print -quit)
           test -n "$addon"
           fixture="$GITHUB_WORKSPACE/packages/daemon-management/src/desktop-native/fixtures/linux-installation-lease.cjs"
-          install -d -m 755 /var/lib/magnitude-desktop
-          touch /var/lib/magnitude-desktop/installation.lock
-          chmod 444 /var/lib/magnitude-desktop/installation.lock
+          install -d -m 755 /var/lib/edge-local
+          touch /var/lib/edge-local/installation.lock
+          chmod 444 /var/lib/edge-local/installation.lock
           node "$fixture" "$addon" invalid
           node "$fixture" "$addon" invalid 9</dev/null
-          node "$fixture" "$addon" valid 9</var/lib/magnitude-desktop/installation.lock
-          touch /var/lib/magnitude-desktop/installing
-          node "$fixture" "$addon" invalid 9</var/lib/magnitude-desktop/installation.lock
-          rm /var/lib/magnitude-desktop/installing
+          node "$fixture" "$addon" valid 9</var/lib/edge-local/installation.lock
+          touch /var/lib/edge-local/installing
+          node "$fixture" "$addon" invalid 9</var/lib/edge-local/installation.lock
+          rm /var/lib/edge-local/installing
       - name: Publish GitHub acceptance artifacts and register metadata
         run: bun packages/release/scripts/acceptance/prepare-artifacts.ts
         env:

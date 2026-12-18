@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import type { Options as PackagerOptions } from "@electron/packager"
 import { resolve, join, dirname, basename } from "node:path"
 import { fileURLToPath } from "node:url"
-import { ACN_EXECUTABLE_NAME } from "../../src/executables"
+import { ACN_EXECUTABLE_NAME, LINUX_DESKTOP_PACKAGE_NAME } from "../../src/executables"
 import { MACOS_DEPLOYMENT_TARGET } from "../../src/targets"
 import { windowsCompanyName } from "./common"
 
@@ -68,7 +68,7 @@ export const buildDesktopApplication = (options: {
   yield* fs.makeDirectory(resources)
   yield* fs.copy(join(root, "desktop/out"), join(app, "out"))
   yield* fs.writeFileString(join(app, "package.json"), yield* Schema.encode(Schema.parseJson(ApplicationPackage))({
-    name: "magnitude-desktop", version: options.version, type: "module", main: "out/main/main.js",
+    name: platform === "linux" ? LINUX_DESKTOP_PACKAGE_NAME : "magnitude-desktop", version: options.version, type: "module", main: "out/main/main.js",
   }))
   const serviceName = `${ACN_EXECUTABLE_NAME}${platform === "win32" ? ".exe" : ""}`
   const service = join(resources, serviceName)
@@ -93,7 +93,7 @@ export const buildDesktopApplication = (options: {
   yield* fs.copyFile(join(root, "assets/brand/trayTemplate@2x.png"), tray)
   const windowsTrayIcons = platform === "win32" ? ["tray-black.ico", "tray-white.ico"].map(name => join(resources, name)) : []
   for (const path of windowsTrayIcons) yield* fs.copyFile(join(root, "assets/brand", basename(path)), path)
-  yield* fs.copyFile(join(root, "assets/brand/application-icon.png"), icon)
+  yield* fs.copyFile(join(root, platform === "linux" ? "assets/brand/edge/application-icon.png" : "assets/brand/application-icon.png"), icon)
   yield* fs.copyFile(join(root, "LICENSE"), license)
   if (platform === "win32") yield* fs.copyFile(join(root, `packages/daemon-management/dist/native/win32-${arch}/magnitude-launcher.exe`), launcher)
   if (platform !== "win32") {

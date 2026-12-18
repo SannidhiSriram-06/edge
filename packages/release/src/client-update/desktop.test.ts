@@ -17,7 +17,7 @@ const manifest = (version: string, artifact: object) => ({
 
 describe("Mac desktop update selection", () => {
   it("skips a newer CLI-only release and returns the exact desktop archive", async () => {
-    const root = await mkdtemp(join(tmpdir(), "magnitude-desktop-update-"))
+    const root = await mkdtemp(join(tmpdir(), "edge-local-update-"))
     const server = Bun.serve({ port: 0, fetch(request) {
       const url = decodeURIComponent(new URL(request.url).pathname)
       if (url === "/registry") return Response.json({ latest: "2.0.0", beta: "1.5.0-beta.1" })
@@ -37,7 +37,7 @@ describe("Mac desktop update selection", () => {
     { ...archive, filename: "magnitude-desktop-darwin-arm64.dmg" },
     { ...archive, id: "desktop-darwin-arm64" },
   ])("rejects an archive with wrong host, format or identity: $id / $filename / $host", async artifact => {
-    const root = await mkdtemp(join(tmpdir(), "magnitude-desktop-update-"))
+    const root = await mkdtemp(join(tmpdir(), "edge-local-update-"))
     const server = Bun.serve({ port: 0, fetch(request) {
       return Response.json(new URL(request.url).pathname === "/registry" ? { latest: "2.0.0" } : manifest("2.0.0", artifact))
     } })

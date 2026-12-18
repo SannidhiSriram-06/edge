@@ -11,7 +11,7 @@ import { updateInstallerFilename } from "../../../release/src/hosted-update"
 import { GuardedCommand } from "@magnitudedev/utils/guarded-command"
 import { installLinuxApplicationUpdate, parseLinuxUpdateInstallation } from "./linux-update-maintenance"
 
-const installed = "/usr/lib/magnitude-desktop"
+const installed = "/usr/lib/edge-local"
 const caller = 1000
 
 describe("privileged update installer grammar", () => {
@@ -88,7 +88,7 @@ describe.skipIf(process.getuid?.() !== 0)("privileged update installer refusals"
     return Effect.runPromise(installLinuxApplicationUpdate(requestPath, currentVersion).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(CommandExecutor.CommandExecutor, { ...executor,
-        string: () => Effect.succeed(`magnitude-desktop\t2.0.0-1\t${target.arch === "arm64" ? "arm64" : "amd64"}`) }),
+        string: () => Effect.succeed(`edge-local\t2.0.0-1\t${target.arch === "arm64" ? "arm64" : "amd64"}`) }),
       Effect.provideService(GuardedCommand, { run: () => Effect.sync(() => { installs += 1; return { code: 0, stdout: "", stderr: "" } }) } as never),
       Effect.provide(Layer.empty), Effect.either))
   }

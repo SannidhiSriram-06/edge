@@ -5,10 +5,10 @@
 Operation = Upgrade
 Operation = Remove
 Type = Package
-Target = magnitude-desktop
+Target = edge-local
 
 [Action]
-Description = Checking that Magnitude is not running...
+Description = Checking that Edge is not running...
 When = PreTransaction
-Exec = /usr/share/libalpm/scripts/magnitude-desktop-installation-begin
+Exec = /usr/share/libalpm/scripts/edge-local-installation-begin
 AbortOnFail

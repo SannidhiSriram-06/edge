@@ -92,7 +92,7 @@ describe("application bootstrap selection", () => {
 
   it.each([
     ["darwin", "/Applications/Magnitude.app/Contents/Resources", "/Applications/Magnitude.app/Contents/Resources/magnitude-service"],
-    ["linux", "/usr/lib/magnitude-desktop/resources", "/usr/lib/magnitude-desktop/resources/magnitude-service"],
+    ["linux", "/usr/lib/edge-local/resources", "/usr/lib/edge-local/resources/magnitude-service"],
     ["win32", "C:\\Users\\Test User\\Magnitude\\resources", "C:\\Users\\Test User\\Magnitude\\resources\\magnitude-service.exe"],
   ])("uses matched installed resources on %s", (platform, resourcesDirectory, executable) => {
     const runtime: ApplicationRuntime = { _tag: "Installed", resourcesDirectory, layout: "Desktop" }

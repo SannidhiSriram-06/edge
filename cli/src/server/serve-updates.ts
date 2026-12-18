@@ -18,8 +18,8 @@ import { CLI_VERSION } from "../version"
 const WINDOWS_LAUNCHER_CONTINUE = 75
 import { withLocalService } from "./server-reach"
 
-const linuxInstalledCli = "/usr/lib/magnitude-desktop/resources/magnitude"
-const linuxInstallationLock = "/var/lib/magnitude-desktop/installation.lock"
+const linuxInstalledCli = "/usr/lib/edge-local/resources/magnitude"
+const linuxInstallationLock = "/var/lib/edge-local/installation.lock"
 /** How long a deferred installation waits before trying again at the next idle point. */
 const deferredRetry = Duration.minutes(15)
 /** How long a failed unattended installation holds back the next unattended attempt. */

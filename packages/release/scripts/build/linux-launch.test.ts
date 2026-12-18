@@ -17,7 +17,7 @@ const fixture = () => {
   writeFileSync(app, `#!/bin/sh\necho "started $*"\n`, { mode: 0o755 })
   writeFileSync(join(bin, "notify-send"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${root}/notified"\n`, { mode: 0o755 })
   const script = join(root, "launch")
-  writeFileSync(script, source.replace("gate=/var/lib/magnitude-desktop", `gate=${gate}`).replace("/usr/lib/magnitude-desktop/magnitude", app), { mode: 0o755 })
+  writeFileSync(script, source.replace("gate=/var/lib/edge-local", `gate=${gate}`).replace("/usr/lib/edge-local/magnitude", app), { mode: 0o755 })
   const run = (args: readonly string[] = ["--background"]) =>
     spawnSync("/bin/sh", [script, ...args], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
   const notified = () => { try { return readFileSync(join(root, "notified"), "utf8") } catch { return null } }
@@ -84,8 +84,8 @@ describe.skipIf(process.platform !== "linux" || !hasFlock)("Linux installed laun
     const result = run()
     expect(result.status).toBe(75)
     expect(result.stdout).toBe("")
-    expect(result.stderr).toContain("Reinstall the magnitude-desktop package")
-    expect(notified()).toContain("Reinstall the magnitude-desktop package")
+    expect(result.stderr).toContain("Reinstall the edge-local package")
+    expect(notified()).toContain("Reinstall the edge-local package")
   })
   it("reports repair guidance instead of a shell error when the gate is missing", () => {
     const { run, notified } = fixture()

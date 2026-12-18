@@ -35,7 +35,7 @@ export const cliBinaryResolverLayer = (location: DesktopLocation) => Layer.effec
       onSome: application => [application],
       onNone: () => location.platform === "darwin"
         ? ["/Applications/Magnitude.app", path.join(location.home, "Applications", "Magnitude.app")]
-        : location.platform === "linux" ? ["/usr/bin/magnitude-desktop"]
+        : location.platform === "linux" ? ["/usr/bin/edge-local"]
         : Option.match(location.localAppData, {
           onNone: () => [],
           onSome: directory => [path.join(directory, "Programs", "Magnitude", "Magnitude.exe")],
@@ -45,8 +45,8 @@ export const cliBinaryResolverLayer = (location: DesktopLocation) => Layer.effec
       if (!path.isAbsolute(application)) continue
       const executable = location.platform === "darwin"
         ? path.join(application, "Contents", "Resources", "magnitude")
-        : location.platform === "linux" && application === "/usr/bin/magnitude-desktop"
-        ? "/usr/lib/magnitude-desktop/resources/magnitude"
+        : location.platform === "linux" && application === "/usr/bin/edge-local"
+        ? "/usr/lib/edge-local/resources/magnitude"
         : path.join(path.dirname(application), "resources", location.platform === "win32" ? "magnitude.exe" : "magnitude")
       const appExecutable = location.platform === "darwin" ? path.join(application, "Contents", "MacOS", "Magnitude") : application
       const usable = yield* Effect.forEach([appExecutable, executable], file => fs.stat(file).pipe(

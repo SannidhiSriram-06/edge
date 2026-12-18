@@ -17,7 +17,7 @@ export const LinuxUpdateHandoffRequest = Schema.Struct({
 }).pipe(Schema.filter(request => [request.dataDirectory, request.stateDirectory].every(path =>
   isAbsolute(path) && resolve(path) === path && !path.includes("\0"))))
 export type LinuxUpdateHandoffRequest = typeof LinuxUpdateHandoffRequest.Type
-const cli = "/usr/lib/magnitude-desktop/resources/magnitude"
+const cli = "/usr/lib/edge-local/resources/magnitude"
 const failed = () => new LinuxPackageUpdateFailed({ reason: "install", message: "Could not start the application update installer." })
 
 /** The inherited pipe closes when Electron exits, before package installation starts. */

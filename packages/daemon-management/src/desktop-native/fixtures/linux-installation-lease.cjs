@@ -5,7 +5,7 @@ const addon = require(process.argv[2])
 if (process.argv[3] === 'invalid') {
   assert.throws(() => addon.adoptInstallationLease())
 } else {
-  const path = '/var/lib/magnitude-desktop/installation.lock'
+  const path = '/var/lib/edge-local/installation.lock'
   const flags = () => parseInt(fs.readFileSync('/proc/self/fdinfo/9', 'utf8').match(/^flags:\s+([0-7]+)$/m)[1], 8)
   assert.equal(fs.readlinkSync('/proc/self/fd/9'), path)
   addon.adoptInstallationLease()

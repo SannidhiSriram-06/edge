@@ -12,11 +12,11 @@ import { linuxDesktopInstaller } from "../../src/targets"
 
 describe("Linux prerelease asset names", () => {
   it.each([
-    ["linux-arm64-gnu", "deb", "magnitude-desktop_0.1.0-alpha.0-40_arm64.deb"],
-    ["linux-x64-gnu", "deb", "magnitude-desktop_0.1.0-alpha.0-40_amd64.deb"],
-    ["linux-arm64-gnu", "rpm", "magnitude-desktop-0.1.0-alpha.0-40.aarch64.rpm"],
-    ["linux-x64-gnu", "rpm", "magnitude-desktop-0.1.0-alpha.0-40.x86_64.rpm"],
-    ["linux-x64-gnu", "pacman", "magnitude-desktop-0.1.0alpha.0-40-x86_64.pkg.tar.zst"],
+    ["linux-arm64-gnu", "deb", "edge-local_0.1.0-alpha.0-40_arm64.deb"],
+    ["linux-x64-gnu", "deb", "edge-local_0.1.0-alpha.0-40_amd64.deb"],
+    ["linux-arm64-gnu", "rpm", "edge-local-0.1.0-alpha.0-40.aarch64.rpm"],
+    ["linux-x64-gnu", "rpm", "edge-local-0.1.0-alpha.0-40.x86_64.rpm"],
+    ["linux-x64-gnu", "pacman", "edge-local-0.1.0alpha.0-40-x86_64.pkg.tar.zst"],
   ] as const)("names the %s %s asset", (host, format, expected) => {
     expect(linuxDesktopInstaller(host, format, "0.1.0-alpha.0", 40)).toBe(expected)
   })
@@ -24,23 +24,23 @@ describe("Linux prerelease asset names", () => {
 
 describe("Linux package publisher-trust protection", () => {
   it.each([
-    ["deb", "drwxr-xr-x root/root 0 2026-09-13 00:00 ./usr/lib/magnitude-desktop/resources/\n-rw-r--r-- root/root 153 2026-09-13 00:00 ./usr/lib/magnitude-desktop/resources/update-trust.json"],
-    ["rpm", "/usr/lib/magnitude-desktop/resources 40755 root root\n/usr/lib/magnitude-desktop/resources/update-trust.json 100644 root root"],
-    ["pacman", "drwxr-xr-x  0 root   root        0 Oct  7 18:31 usr/lib/magnitude-desktop/resources/\n-rw-r--r--  0 root   root      153 Oct  7 18:31 usr/lib/magnitude-desktop/resources/update-trust.json"],
+    ["deb", "drwxr-xr-x root/root 0 2026-09-13 00:00 ./usr/lib/edge-local/resources/\n-rw-r--r-- root/root 153 2026-09-13 00:00 ./usr/lib/edge-local/resources/update-trust.json"],
+    ["rpm", "/usr/lib/edge-local/resources 40755 root root\n/usr/lib/edge-local/resources/update-trust.json 100644 root root"],
+    ["pacman", "drwxr-xr-x  0 root   root        0 Oct  7 18:31 usr/lib/edge-local/resources/\n-rw-r--r--  0 root   root      153 Oct  7 18:31 usr/lib/edge-local/resources/update-trust.json"],
   ] as const)("accepts protected %s package contents", async (format, listing) => {
     await expect(Effect.runPromise(validateLinuxPayloadPermissions(format, listing))).resolves.toBeUndefined()
   })
   it.each([
-    ["deb", "drwxrwxr-x root/root 0 2026-09-13 00:00 ./usr/lib/magnitude-desktop/resources/"],
-    ["deb", "-rw-r--rw- root/root 153 2026-09-13 00:00 ./usr/lib/magnitude-desktop/resources/update-trust.json"],
-    ["deb", "-rw-r--r-- builder/root 153 2026-09-13 00:00 ./usr/lib/magnitude-desktop/resources/update-trust.json"],
-    ["rpm", "/usr/lib/magnitude-desktop/resources 40775 root root"],
-    ["rpm", "/usr/lib/magnitude-desktop 40775 root root"],
-    ["rpm", "/usr/lib/magnitude-desktop/resources/update-trust.json 100646 root root"],
-    ["rpm", "/usr/lib/magnitude-desktop/resources/update-trust.json 100644 builder root"],
-    ["pacman", "drwxrwxr-x  0 root   root        0 Oct  7 18:31 usr/lib/magnitude-desktop/resources/"],
-    ["pacman", "-rw-r--rw-  0 root   root      153 Oct  7 18:31 usr/lib/magnitude-desktop/resources/update-trust.json"],
-    ["pacman", "-rw-r--r--  0 builder root      153 Oct  7 18:31 usr/lib/magnitude-desktop/resources/update-trust.json"],
+    ["deb", "drwxrwxr-x root/root 0 2026-09-13 00:00 ./usr/lib/edge-local/resources/"],
+    ["deb", "-rw-r--rw- root/root 153 2026-09-13 00:00 ./usr/lib/edge-local/resources/update-trust.json"],
+    ["deb", "-rw-r--r-- builder/root 153 2026-09-13 00:00 ./usr/lib/edge-local/resources/update-trust.json"],
+    ["rpm", "/usr/lib/edge-local/resources 40775 root root"],
+    ["rpm", "/usr/lib/edge-local 40775 root root"],
+    ["rpm", "/usr/lib/edge-local/resources/update-trust.json 100646 root root"],
+    ["rpm", "/usr/lib/edge-local/resources/update-trust.json 100644 builder root"],
+    ["pacman", "drwxrwxr-x  0 root   root        0 Oct  7 18:31 usr/lib/edge-local/resources/"],
+    ["pacman", "-rw-r--rw-  0 root   root      153 Oct  7 18:31 usr/lib/edge-local/resources/update-trust.json"],
+    ["pacman", "-rw-r--r--  0 builder root      153 Oct  7 18:31 usr/lib/edge-local/resources/update-trust.json"],
     ["deb", ""], ["rpm", ""], ["pacman", ""],
   ] as const)("rejects unprotected or missing %s payload: %s", async (format, listing) => {
     await expect(Effect.runPromise(validateLinuxPayloadPermissions(format, listing))).rejects.toThrow("root-owned")
@@ -50,7 +50,7 @@ describe("Linux package publisher-trust protection", () => {
 describe("Linux desktop entry", () => {
   it("starts the launcher and handles no link scheme", () => {
     const lines = linuxDesktopEntry.split("\n")
-    expect(lines).toContain("Exec=magnitude-desktop")
+    expect(lines).toContain("Exec=edge-local")
     expect(lines.some(line => line.startsWith("MimeType="))).toBe(false)
   })
   it("refreshes the desktop database after an RPM installs or removes the entry", () => {
@@ -64,9 +64,9 @@ describe("Linux desktop entry", () => {
 
 describe("Debian dependencies", () => {
   it("puts GLib's trash helper before KDE's, so apt never pulls a KDE stack onto a server", async () => {
-    const control = "Package: magnitude-desktop\nDepends: libgtk-3-0, libsecret-1-0, kde-cli-tools | kde-runtime | trash-cli | libglib2.0-bin | gvfs, pkexec\n"
+    const control = "Package: edge-local\nDepends: libgtk-3-0, libsecret-1-0, kde-cli-tools | kde-runtime | trash-cli | libglib2.0-bin | gvfs, pkexec\n"
     expect(await Effect.runPromise(preferLightTrashHelper(control))).toBe(
-      "Package: magnitude-desktop\nDepends: libgtk-3-0, libsecret-1-0, libglib2.0-bin | gvfs | trash-cli | kde-cli-tools | kde-runtime, pkexec\n")
+      "Package: edge-local\nDepends: libgtk-3-0, libsecret-1-0, libglib2.0-bin | gvfs | trash-cli | kde-cli-tools | kde-runtime, pkexec\n")
   })
 
   it("fails the build when Electron's installer changes its trash helpers", async () => {
@@ -85,7 +85,7 @@ describe("Linux system files", () => {
     await expect(validate(listing, [...listing.keys(), path])).rejects.toThrow("must not contain global build-ID links")
   })
   it("accepts bundled binaries in the application directory", async () => {
-    await expect(validate(listing, [...listing.keys(), "usr/lib/magnitude-desktop/chrome-sandbox", "usr/lib/magnitude-desktop/libEGL.so"])).resolves.toBeUndefined()
+    await expect(validate(listing, [...listing.keys(), "usr/lib/edge-local/chrome-sandbox", "usr/lib/edge-local/libEGL.so"])).resolves.toBeUndefined()
   })
   it("rejects a group-writable policy", async () => {
     await expect(validate(new Map([...listing, ["usr/share/polkit-1/actions/dev.magnitude.update.policy", { mode: 0o664, owner: "root/root" }]]))).rejects.toThrow("root-owned")
@@ -95,7 +95,7 @@ describe("Linux system files", () => {
     [`a setuid ${wrapper}`, wrapper, { mode: 0o4755, owner: "root/root" }],
     [`a foreign-owned ${wrapper}`, wrapper, { mode: 0o755, owner: "builder/root" }],
   ] as const))("rejects %s", async (_, wrapper, entry) => {
-    await expect(validate(new Map([...listing, [`usr/lib/magnitude-desktop/resources/${wrapper}`, entry]]))).rejects.toThrow("root-owned")
+    await expect(validate(new Map([...listing, [`usr/lib/edge-local/resources/${wrapper}`, entry]]))).rejects.toThrow("root-owned")
   })
   it.each(["dev.magnitude.update.policy", "magnitude-install-update"])("rejects a package missing %s", async name => {
     await expect(validate(new Map([...listing].filter(([path]) => !path.includes(name))))).rejects.toThrow("root-owned")
@@ -120,8 +120,8 @@ describe("Linux password-free Polkit actions", () => {
       await expect(Effect.runPromise(validateLinuxPolkitPolicy(policy, wrapper))).resolves.toBeUndefined()
     })
     it.each([
-      ["the CLI itself", policy.replace(wrapper, "/usr/lib/magnitude-desktop/resources/magnitude")],
-      ["another wrapper", policy.replace(wrapper, "/usr/lib/magnitude-desktop/resources/magnitude-other")],
+      ["the CLI itself", policy.replace(wrapper, "/usr/lib/edge-local/resources/magnitude")],
+      ["another wrapper", policy.replace(wrapper, "/usr/lib/edge-local/resources/magnitude-other")],
       ["an argument annotation polkit 0.105 ignores", policy.replace("</annotate>", `</annotate>\n    ${annotation("argv1", "_install-application-update")}`)],
       ["a second action", policy.replace("</policyconfig>", `${policy.slice(policy.indexOf("  <action"), policy.indexOf("</policyconfig>"))}</policyconfig>`)],
       ["no program", policy.replace(/\s*<annotate[^\n]*\n/, "\n")],
@@ -137,7 +137,7 @@ describe("Linux password-free Polkit actions", () => {
     writeFileSync(cli, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
     chmodSync(cli, 0o755)
     const text = readFileSync(source(name), "utf8")
-    writeFileSync(wrapper, text.replace("exec /usr/lib/magnitude-desktop/resources/magnitude ", `exec ${cli} `))
+    writeFileSync(wrapper, text.replace("exec /usr/lib/edge-local/resources/magnitude ", `exec ${cli} `))
     const run = (...args: string[]) => {
       const result = spawnSync("/bin/sh", [wrapper, ...args], { env: {} })
       return { status: result.status, stdout: result.stdout.toString() }
@@ -150,7 +150,7 @@ describe("Linux password-free Polkit actions", () => {
     it("runs the installed CLI by absolute path", () => {
       expect(text.startsWith("#!/bin/sh\n")).toBe(true)
       expect(text).toMatch(/^set -eu$/m)
-      expect(text.match(/^exec .*$/gm)).toEqual(['exec /usr/lib/magnitude-desktop/resources/magnitude _install-application-update "$@"'])
+      expect(text.match(/^exec .*$/gm)).toEqual(['exec /usr/lib/edge-local/resources/magnitude _install-application-update "$@"'])
     })
     it.each([
       [["/home/ada/.magnitude/updates/update.json"]],
@@ -179,10 +179,10 @@ describe("pacman package metadata modes", () => {
   const manifest = (mode: string) => `#mtree\n/set type=file uid=0 gid=0 mode=${mode}\n./.INSTALL time=1 size=1145\n./.PKGINFO time=1 size=830\n/set mode=755\n./usr type=dir\n`
 
   it("resolves modes from /set defaults and entry overrides", () => {
-    const modes = mtreeFileModes(`${manifest("644")}./usr/lib/magnitude-desktop/chrome-sandbox mode=4755\n`)
+    const modes = mtreeFileModes(`${manifest("644")}./usr/lib/edge-local/chrome-sandbox mode=4755\n`)
     expect(modes.get(".INSTALL")).toBe(0o644)
     expect(modes.get("usr")).toBe(0o755)
-    expect(modes.get("usr/lib/magnitude-desktop/chrome-sandbox")).toBe(0o4755)
+    expect(modes.get("usr/lib/edge-local/chrome-sandbox")).toBe(0o4755)
   })
 
   it("accepts makepkg-equivalent metadata", async () => {
@@ -214,24 +214,24 @@ describe.skipIf(process.platform !== "linux" || !hasBsdtar)("pacman package asse
       }
       const { output, artifact } = await Effect.runPromise(buildLinuxDesktopInstaller({ format: "pacman", arch: "x64", version: "1.2.0-beta.3", revision: 7, app, output: join(root, "out") })
         .pipe(Effect.provide(BunContext.layer)))
-      expect(artifact).toMatchObject({ id: "desktop-linux-x64-gnu-pacman", filename: "magnitude-desktop-1.2.0beta.3-7-x86_64.pkg.tar.zst" })
+      expect(artifact).toMatchObject({ id: "desktop-linux-x64-gnu-pacman", filename: "edge-local-1.2.0beta.3-7-x86_64.pkg.tar.zst" })
       const read = (member: string) => spawnSync("bsdtar", ["-xOf", output, member]).stdout as Buffer
       expect(read(".PKGINFO").toString()).toMatch(/^pkgver = 1\.2\.0beta\.3-7$/m)
-      expect(read("usr/lib/magnitude-desktop/resources/update-package.json").toString()).toBe('{"format":"pacman"}')
+      expect(read("usr/lib/edge-local/resources/update-package.json").toString()).toBe('{"format":"pacman"}')
       const install = join(root, "install.sh")
       writeFileSync(install, read(".INSTALL"))
       expect(spawnSync("/bin/sh", ["-n", install]).status).toBe(0)
       const mtree = gunzipSync(read(".MTREE")).toString()
       expect(mtree).toMatch(/uid=0 gid=0/)
       expect(mtree).not.toMatch(/uid=[1-9]/)
-      expect(mtree).toMatch(/^\.\/usr\/lib\/magnitude-desktop\/chrome-sandbox .*mode=4755/m)
+      expect(mtree).toMatch(/^\.\/usr\/lib\/edge-local\/chrome-sandbox .*mode=4755/m)
       expect(mtree).not.toMatch(/sudoers/)
       expect(read(".INSTALL").toString()).toContain("rm -f /etc/sudoers.d/magnitude")
-      expect(read("usr/share/applications/magnitude-desktop.desktop").toString()).toBe(linuxDesktopEntry)
+      expect(read("usr/share/applications/edge-local.desktop").toString()).toBe(linuxDesktopEntry)
       expect(mtree).not.toMatch(/systemd\/system\/magnitude\.service|magnitude-server-remove/)
       expect(read("usr/share/polkit-1/actions/dev.magnitude.update.policy").toString()).toContain("<allow_active>yes</allow_active>")
-      expect(read("usr/lib/magnitude-desktop/resources/magnitude-install-update").toString()).toContain("_install-application-update")
-      expect(mtreeFileModes(mtree).get("usr/lib/magnitude-desktop/resources/magnitude-install-update")).toBe(0o755)
+      expect(read("usr/lib/edge-local/resources/magnitude-install-update").toString()).toContain("_install-application-update")
+      expect(mtreeFileModes(mtree).get("usr/lib/edge-local/resources/magnitude-install-update")).toBe(0o755)
       expect(mtreeFileModes(mtree).get(".INSTALL")).toBe(0o644)
       expect(mtreeFileModes(mtree).get(".PKGINFO")).toBe(0o644)
       const listing = spawnSync("bsdtar", ["-tvf", output], { env: { ...process.env, LC_ALL: "C" } }).stdout.toString()

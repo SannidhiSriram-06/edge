@@ -7,16 +7,16 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {_electron as electron} from 'playwright';
 assert.equal(process.platform,'linux');
 assert.equal(process.versions.bun,undefined,'Playwright Electron acceptance requires Node, not the Bun node shim');
-const executablePath='/usr/bin/magnitude-desktop';
+const executablePath='/usr/bin/edge-local';
 const cliExecutable=process.env.MAGNITUDE_TEST_CLI_EXECUTABLE;
 assert.ok(cliExecutable,'MAGNITUDE_TEST_CLI_EXECUTABLE must name the compiled CLI');
 const assembled=process.env.MAGNITUDE_TEST_ASSEMBLED_DESKTOP;
 if(assembled){
  for(const file of ['magnitude','resources/magnitude-service','resources/desktop-host.node','resources/magnitude-command','resources/app.asar','resources/application-icon.png','resources/trayTemplate@2x.png','resources/Magnitude-LICENSE.txt','chrome-sandbox','LICENSES.chromium.html']){
-   assert.deepEqual(await readFile(join('/usr/lib/magnitude-desktop',file)),await readFile(join(assembled,file)),`Installed payload changed: ${file}`);
+   assert.deepEqual(await readFile(join('/usr/lib/edge-local',file)),await readFile(join(assembled,file)),`Installed payload changed: ${file}`);
  }
- assert.deepEqual(await readFile('/usr/share/doc/magnitude-desktop/copyright'),await readFile(join(assembled,'LICENSE')));
- const sandbox=await stat('/usr/lib/magnitude-desktop/chrome-sandbox');
+ assert.deepEqual(await readFile('/usr/share/doc/edge-local/copyright'),await readFile(join(assembled,'LICENSE')));
+ const sandbox=await stat('/usr/lib/edge-local/chrome-sandbox');
  assert.equal(sandbox.uid,0);assert.equal(sandbox.gid,0);assert.equal(sandbox.mode & 0o7777,0o4755);
  console.log('PASS installed executables, renderer, icons and licenses match the assembled app; sandbox permissions are correct');
 }
@@ -91,7 +91,7 @@ try {
  console.log('PASS simulated Linux powerMonitor shutdown: no veto, exit0, owner stopped; not an OS logout test');
 
  {
-   execFileSync('gio',['launch','/usr/share/applications/magnitude-desktop.desktop'],{env,stdio:'inherit'});
+   execFileSync('gio',['launch','/usr/share/applications/edge-local.desktop'],{env,stdio:'inherit'});
    await until(async()=>{try{coldOwner=(await request('Observe')).pid;return true}catch{return false}});
    await until(()=>{
      const ids=execFileSync('xprop',['-root','_NET_CLIENT_LIST'],{env,encoding:'utf8'}).match(/0x[0-9a-f]+/g)??[];

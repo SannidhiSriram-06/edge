@@ -36,7 +36,7 @@ const arch = process.arch === "x64" || process.arch === "arm64" ? process.arch :
 describe.skipIf(process.platform !== "linux" || !arch || !python || !setsid)("Linux desktop installation", () => {
   let root: string, bin: string, log: string, script: string, environment: Record<string, string>
   beforeEach(async () => {
-    root = mkdtempSync(join(tmpdir(), "magnitude-desktop-"))
+    root = mkdtempSync(join(tmpdir(), "edge-local-"))
     bin = join(root, "bin")
     log = join(root, "events")
     mkdirSync(bin)

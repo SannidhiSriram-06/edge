@@ -28,9 +28,9 @@ export const refreshDesktopDatabase = "if command -v update-desktop-database >/d
  */
 export const renderLinuxMaintainerScripts = (begin: string, end: string): Readonly<Record<string, string>> => ({
   preinst: `case "$1" in install|upgrade) ;; *) exit 0 ;; esac\n${begin}`,
-  postinst: `case "$1" in configure|abort-upgrade|abort-remove) ;; *) exit 0 ;; esac\nif [ "$1" = configure ]; then ${writeConvertedServerUnit.trimEnd()}; fi\n${reloadSystemd}${refreshDesktopDatabase}[ -f /var/lib/magnitude-desktop/installing ] || exit 0\n${end}`,
+  postinst: `case "$1" in configure|abort-upgrade|abort-remove) ;; *) exit 0 ;; esac\nif [ "$1" = configure ]; then ${writeConvertedServerUnit.trimEnd()}; fi\n${reloadSystemd}${refreshDesktopDatabase}[ -f /var/lib/edge-local/installing ] || exit 0\n${end}`,
   prerm: `case "$1" in remove) ;; *) exit 0 ;; esac\n${begin}`,
-  postrm: `case "$1" in remove|purge) ;; *) exit 0 ;; esac\n${removeServerGrant}${reloadSystemd}${refreshDesktopDatabase}[ -f /var/lib/magnitude-desktop/installation.lock ] || exit 0\n${end}\nif [ "$1" = purge ]; then rm -rf /var/lib/magnitude-desktop; fi\n`,
+  postrm: `case "$1" in remove|purge) ;; *) exit 0 ;; esac\n${removeServerGrant}${reloadSystemd}${refreshDesktopDatabase}[ -f /var/lib/edge-local/installation.lock ] || exit 0\n${end}\nif [ "$1" = purge ]; then rm -rf /var/lib/edge-local; fi\n`,
 })
 
 /**
@@ -39,7 +39,7 @@ export const renderLinuxMaintainerScripts = (begin: string, end: string): Readon
  * deletes the hook's own files, so completion is a scriptlet, which pacman keeps for post_remove.
  */
 export const renderPacmanInstallScript = (begin: string, end: string): string => {
-  const completion = `[ -f /var/lib/magnitude-desktop/installing ] || exit 0\n${end}`
+  const completion = `[ -f /var/lib/edge-local/installing ] || exit 0\n${end}`
   const scriptlet = (name: string, body: string) => `${name}() (\nset -eu\n${body.trimEnd()}\n)\n`
   return [
     scriptlet("post_install", `${begin}\n${end}\n${writeConvertedServerUnit}${reloadSystemd}${refreshDesktopDatabase}`),

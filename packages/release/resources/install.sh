@@ -9,7 +9,7 @@ channel=${MAGNITUDE_CHANNEL:-stable}
 channel_explicit=${MAGNITUDE_CHANNEL:+yes}
 requested_version=${MAGNITUDE_VERSION:-}
 destination=/Applications/Magnitude.app
-linux_desktop=/usr/lib/magnitude-desktop/resources/magnitude
+linux_desktop=/usr/lib/edge-local/resources/magnitude
 server_marker=/etc/magnitude/server
 fail() { [ -z "${progress_pid:-}" ] || stop_progress; printf '%s\n' "$*" >&2; exit 1; }
 usage='Run `curl -fsSL https://magnitude.dev/install.sh | sh` for the CLI only, or `curl -fsSL https://magnitude.dev/install.sh | sh -s -- --desktop` for the desktop app.'
@@ -321,9 +321,9 @@ has_terminal() { (: </dev/tty) 2>/dev/null; }
 # The installed Magnitude version without the package revision, or nothing when it is not installed.
 installed_version() {
   case "$package" in
-    deb) version=$(dpkg-query -W -f '${Version}' magnitude-desktop 2>/dev/null) || version='' ;;
-    rpm) version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' magnitude-desktop 2>/dev/null) || version='' ;;
-    *) version=$(pacman -Q magnitude-desktop 2>/dev/null) && version=${version#* } || version='' ;;
+    deb) version=$(dpkg-query -W -f '${Version}' edge-local 2>/dev/null) || version='' ;;
+    rpm) version=$(rpm -q --qf '%{VERSION}-%{RELEASE}' edge-local 2>/dev/null) || version='' ;;
+    *) version=$(pacman -Q edge-local 2>/dev/null) && version=${version#* } || version='' ;;
   esac
   printf '%s' "${version%-*}"
 }
@@ -497,9 +497,9 @@ desktop_installed() {
     darwin) [ -d "$destination" ] || [ -d "$HOME/Applications/Magnitude.app" ] ;;
     linux)
       [ -e "$linux_desktop" ] && return 0
-      case "$(dpkg-query -W -f '${Status}' magnitude-desktop 2>/dev/null)" in *' installed') return 0 ;; esac
-      rpm -q magnitude-desktop >/dev/null 2>&1 && return 0
-      pacman -Q magnitude-desktop >/dev/null 2>&1 ;;
+      case "$(dpkg-query -W -f '${Status}' edge-local 2>/dev/null)" in *' installed') return 0 ;; esac
+      rpm -q edge-local >/dev/null 2>&1 && return 0
+      pacman -Q edge-local >/dev/null 2>&1 ;;
   esac
 }
 # Files a CLI-only release holds; anything else in the archive is refused.
