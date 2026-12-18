@@ -188,6 +188,11 @@ pub trait ElasticBank {
     /// on (`TwoRowPricing::regime`); none before a pass is timed.
     fn measured(&self) -> Option<crate::experts::Measured>;
 
+    /// Pre-enable shadow logging/stepping on fronting or drafted partial-bank
+    /// loads so `Shadows` starts recording from the first decode step instead
+    /// of waiting for the first `measured()` call.
+    fn enable_shadows(&self) {}
+
     /// The bank-wide turnover's current epoch (`experts::horizon::Times::bank_epoch`):
     /// what the domain's own live rates (the host's turns after verify passes)
     /// roll on.
@@ -275,6 +280,13 @@ pub trait ElasticBank {
     /// block release in flight.
     fn records_releasing(&self, _tier: crate::planning::BankTier) -> bool {
         false
+    }
+
+    /// Synchronously return up to `need` bytes of already-free whole/vacatable
+    /// blocks from `tier`'s records pools to the OS without evicting any
+    /// resident bank slots. Returns the bytes physically returned.
+    fn return_free_blocks(&self, _tier: crate::planning::BankTier, _need: u64) -> Result<u64, super::DomainError> {
+        Ok(0)
     }
 
     /// Where the load's routed experts are now ([`ExpertResidency`]), each

@@ -180,7 +180,7 @@ pub mod memory {
     pub use seismic_runtime::memory::{
         AllocationFailure, Backed, BackedCharge, CarvableCharge, Carved, Change, Charge, Charging,
         DropInChange, Entry, Grant, HostBlock, NoBlockingAllocationGuard, PageSize, Refused,
-        ScopedDrop, Store, Tally, Wiring, assert_blocking_allocation_allowed,
+        ScopedDrop, Store, Tally, TransientBuffer, Wiring, assert_blocking_allocation_allowed,
         enter_no_blocking_allocation,
     };
 }
@@ -350,6 +350,7 @@ pub use seismic_runtime::native::tune::{
     Violation, Work, Workers, WorkloadRotation, WrittenRows, BF16_ROUNDING_RMS,
     COMPARISON_VERSION, GOVERNING_STEP, MARGIN_BITS,
 };
+pub use seismic_runtime::api::formation_worker_count;
 pub use seismic_runtime::native::{
     Footprint, GraphReplays, NativeAdmission, NativeArtifactIdentity, NativeQueue, Observed, Quote,
 };
@@ -459,11 +460,12 @@ pub use seismic_compiler::blocks::Packing as DeviceBlockPacking;
 /// the host's. CUDA blocks are whole granules of the driver's recommended
 /// allocation granularity, 2 MiB on every device measured, with ranges 256
 /// aligned; Vulkan blocks are exact, capped at 1 GiB (a device whose
-/// allocation limit is lower caps them lower), with ranges 16 aligned.
+/// allocation limit is lower caps them lower), with ranges 256 aligned
+/// (matching Vulkan's `MINIMUM_ALIGNMENT` for CPU/GPU cache-line isolation).
 pub fn device_block_packing(backend: BackendName) -> Option<DeviceBlockPacking> {
     match backend {
         BackendName::Cuda => Some(DeviceBlockPacking::new(DEVICE_BLOCK_CAP_BYTES, 2 << 20, 256)),
-        BackendName::Vulkan => Some(DeviceBlockPacking::new(DEVICE_BLOCK_CAP_BYTES, 1, 16)),
+        BackendName::Vulkan => Some(DeviceBlockPacking::new(DEVICE_BLOCK_CAP_BYTES, 1, 256)),
         BackendName::Metal | BackendName::Cpu => None,
     }
 }
@@ -476,7 +478,7 @@ pub use seismic_discovery::{
     MemoryLimits, MemoryNode, ObservationError, OwnReclaimed, PciLocation, PressureEvents,
     PressureLevel, PressureWaker, ProcessPlacement, Processors, PsiStallUs, RuntimeStatus, Sample,
     Status, StoreMemoryLimit, Supply, SystemIdentity, Wake, WiredFigures, WiredLimit,
-    PSI_FULL_CRITICAL_PCT,
+    IOGPU_WIRE_RELEASE_LAG, PSI_FULL_CRITICAL_PCT,
 };
 pub use seismic_lang::forms::MetalPacking;
 /// The threads this process may run at once (`seismic-threads`): its share
@@ -892,10 +894,21 @@ impl Device {
     pub fn staff(&self, workers: Option<Arc<Workers>>) {
         self.inner.staff(workers)
     }
+    /// Create a formation worker pool sized for this device's backend and live
+    /// OS-managed host RAM supply ([`formation_worker_count`]).
+    pub fn formation_workers(&self) -> Arc<Workers> {
+        self.inner.formation_workers()
+    }
     /// Drop cached program-store lookup entries held by this device's program
     /// formers once load-time kernel formation has completed.
     pub fn release_formation_cache(&self) {
         self.inner.release_formation_cache()
+    }
+    /// Clear accumulated toolchain compile-time observations so optional
+    /// tuning search prices challenger compiles without mandatory-census
+    /// parallel-contention bias.
+    pub fn reset_compile_pricing(&self) {
+        self.inner.reset_compile_pricing()
     }
     /// Whether this opened device forms Metal tensor operations (false on
     /// every other backend).
@@ -1394,6 +1407,18 @@ impl Element {
     /// host threads. `None` as [`Element::decode_f32_host`].
     pub fn decode_f32_bytes_host(self, shape: &[u64], bytes: &[u8]) -> Option<Vec<u8>> {
         seismic_native_cpu::decode::decode_f32_bytes(self.0, shape, bytes)
+    }
+    /// Fast native CPU decode of canonical dense, packed-row, or external GGUF
+    /// bytes of a tensor of `shape` directly into caller-owned `out`
+    /// (`element_count * 4` little-endian `f32` bytes), avoiding intermediate
+    /// heap allocations.
+    pub fn decode_f32_bytes_into_host(
+        self,
+        shape: &[u64],
+        bytes: &[u8],
+        out: &mut [u8],
+    ) -> Option<()> {
+        seismic_native_cpu::decode::decode_f32_bytes_into(self.0, shape, bytes, out)
     }
     /// Rows of `columns` values stored as `source`, through the registered
     /// conversion of `source` into this storage, whose values are integer
@@ -5302,6 +5327,14 @@ impl NativeGraphFamilyActive<'_> {
     pub fn write_input(&mut self, port: &NativePort, bytes: &[u8]) -> Result<(), TensorError> {
         self.inner.write_input(port.inner, bytes)
     }
+    pub fn write_input_with(
+        &mut self,
+        port: &NativePort,
+        byte_len: usize,
+        fill: impl FnOnce(&mut [u8]),
+    ) -> Result<(), TensorError> {
+        self.inner.write_input_with(port.inner, byte_len, fill)
+    }
     pub fn attach(
         &mut self,
         bindings: NativeGraphBindings,
@@ -5383,6 +5416,14 @@ pub struct NativeGraphSlot {
 impl NativeGraphSlot {
     pub fn write_input(&mut self, port: &NativePort, bytes: &[u8]) -> Result<(), TensorError> {
         self.inner.write_input(port.inner, bytes)
+    }
+    pub fn write_input_with(
+        &mut self,
+        port: &NativePort,
+        byte_len: usize,
+        fill: impl FnOnce(&mut [u8]),
+    ) -> Result<(), TensorError> {
+        self.inner.write_input_with(port.inner, byte_len, fill)
     }
     pub fn attach(
         &mut self,

@@ -242,7 +242,7 @@ describe("MachineCard memory limits progressive disclosure", () => {
     })
   })
 
-  it("orders multi-GPU memory-limit domains and machineView GPUs consistently with active GPU first (#588)", () => {
+  it("orders multi-GPU memory-limit domains and machineView GPUs consistently with active GPU first (issue 588)", () => {
     const uuidA = LocalInferenceAcceleratorIdSchema.make("uuid:aaaa")
     const uuidB = LocalInferenceAcceleratorIdSchema.make("uuid:bbbb")
     const devA = LocalInferenceDeviceIdSchema.make("vulkan:0")

@@ -111,6 +111,7 @@ pub(crate) fn host_sample(total: u64, available: u64) -> seismic::HostSample {
         lag: NOW,
         user_reserve: 0,
         user_cap: None,
+        commit_headroom: None,
     }
 }
 
@@ -1980,6 +1981,7 @@ fn linux_unified_host_prices_cuda_and_vulkan_grants_without_wired_figures() {
         lag: seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO },
         user_reserve: 0,
         user_cap: None,
+        commit_headroom: None,
     };
 
     // Unified CUDA on GB10: `path.grant()` is `CudaTotalMemory` (`GB10_CUDA_TOTAL`), `wired` is `None`.
@@ -5441,6 +5443,7 @@ fn wired_metal_admits_in_ram_cold_while_unwired_uma_excludes_swap_cold_reclaimab
         lag: seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO },
         user_reserve: 0,
         user_cap: None,
+        commit_headroom: None,
     };
     ledger.read(ledger.sampled(at), Reading::unified(&sample, 48 * GB));
 
@@ -6452,6 +6455,7 @@ fn issue_620_reserve_bypasses_guarantee_and_cap_and_classifies_structural_vs_liv
             cold: seismic::ColdPages { machine: 4 * GB, own: Some(0) },
             evicted_anon: 0,
             swap_used: 0,
+            used: None,
             own_reclaimed: None,
             wired: None,
             harm: Some(seismic::Harm { machine: harm_machine, own: 0 }),
@@ -6460,6 +6464,7 @@ fn issue_620_reserve_bypasses_guarantee_and_cap_and_classifies_structural_vs_liv
             lag: seismic::Lag { release: Duration::ZERO, growth: Duration::ZERO },
             user_reserve: 0,
             user_cap: cap_user,
+            commit_headroom: None,
         });
         ledger.read(ledger.sampled(at), r);
     };
@@ -6617,4 +6622,626 @@ fn yielding_prefix_and_bank_idle_reclaim_gate_each_state_pool_independently() {
     drop(recurrent_prefix);
     drop(history_prefix);
     drop(bank);
+}
+
+/// Issue #413 Bug #2: committed admissions (`reserve_pool_alloc`, `admit_units`,
+/// `claim_at(None, ...)`) on a store with `bank_hold_ceiling() < budget()`
+/// (such as Windows WDDM `WddmLocal` 1 GiB VidMm reserve) must proactively
+/// reclaim backed elastic cache so `live_left` never drops below `wddm_reserve`,
+/// while still admitting mandatory committed work inside `budget()` once all
+/// backed cache is at floor. Also verifies `AdmitBudget::Bank` never uses
+/// `own_spare` (`bank_spare`) to bypass `bank_budget()` while over ceiling.
+#[test]
+fn issue_413_bug2_committed_admission_preserves_wddm_reserve_and_bank_spare_cannot_bypass() {
+    use std::sync::Mutex;
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+    const TOTAL: u64 = 16 * GIB;
+    const OTHERS: u64 = 2 * GIB;
+    const BUDGET: u64 = TOTAL - OTHERS; // 14 GiB
+    const WDDM_RESERVE: u64 = 1024 * MIB; // 1 GiB
+    const BANK_BUDGET: u64 = BUDGET - WDDM_RESERVE; // 13 GiB
+    const STATE_BLOCK: u64 = 256 * MIB;
+    const BANK_BLOCK: u64 = 64 * MIB;
+
+    let scope = Ledgers::new();
+    let sample0 = Sample::scripted(scope.changes(), host_sample(64 * GIB, 32 * GIB));
+    let (ledgers, _) = DeviceLedgers::discrete_in(&scope, shape()).read_granted(
+        &sample0,
+        DeviceGrant::Own {
+            capacity: TOTAL,
+            free: BUDGET,
+            cache_reserve: WDDM_RESERVE,
+            reserve_policy: crate::memory::supply::DiscreteCacheReservePolicy::WddmLocal,
+        },
+    );
+    let ledger = ledgers.device().clone();
+    let t0 = Instant::now();
+    let read_wddm = |at: Instant| {
+        let alloc = ledger.estimate().allocated();
+        ledger.read(
+            ledger.sampled(at),
+            Reading::device(TOTAL, BUDGET.saturating_sub(alloc), NOW)
+                .with_reserve_policy(crate::memory::supply::DiscreteCacheReservePolicy::WddmLocal),
+        );
+    };
+    read_wddm(t0);
+    assert_eq!(ledger.estimate().budget(), BUDGET);
+    assert_eq!(ledger.estimate().bank_budget(), BANK_BUDGET);
+
+    let history_pool = ledger
+        .pool_block(PoolClass::HistoryState, NonZeroU64::new(STATE_BLOCK).unwrap())
+        .blocks;
+    let records_pool = ledger
+        .pool_block(PoolClass::PRIMARY_RECORDS, NonZeroU64::new(BANK_BLOCK).unwrap())
+        .blocks;
+
+    // 1. Committed baseline (4 GiB) + backed expert bank (8.5 GiB) + 448 MiB
+    //    records-pool `bank_spare` -> allocated = 12.9375 GiB (64 MiB below
+    //    `bank_budget = 13 GiB`, `live_left = 1088 MiB >= wddm_reserve`).
+    let base_committed = 4 * GIB;
+    let base_claim = ledger
+        .change(|keeping| ledger.claim_at(&keeping.claims(), None, CommittedKind::Load, base_committed))
+        .expect("base committed fits");
+    ledger
+        .change(|_| base_claim.entry().take(&base_claim.entry().change(), base_committed, Pageable))
+        .expect("base committed allocated");
+
+    let initial_bank = 8 * GIB + 512 * MIB;
+    let bank_spare = 448 * MIB;
+    let bank_claim = ledger
+        .change(|keeping| ledger.backing(&keeping.claims(), PoolClass::PRIMARY_RECORDS, initial_bank))
+        .expect("bank fits");
+    ledger
+        .change(|_| records_pool.take(&records_pool.change(), initial_bank + bank_spare, Pageable))
+        .expect("records pool allocated");
+
+    let bank_slot: Arc<Mutex<Option<Cached>>> = Arc::new(Mutex::new(None));
+    let bank_held = Arc::new(std::sync::atomic::AtomicU64::new(initial_bank));
+    let bank_reclaimed = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let bank_slot_for_reclaim = Arc::clone(&bank_slot);
+    let bank_held_for_reclaim = Arc::clone(&bank_held);
+    let bank_reclaimed_for_reclaim = Arc::clone(&bank_reclaimed);
+    let records_pool_for_reclaim = Arc::clone(&records_pool);
+    let bank_reclaimer: Arc<dyn CacheReclaimer> = LocalReclaimer::new(move |need, _boundary| {
+        let cur = bank_held_for_reclaim.load(Ordering::SeqCst);
+        if cur == 0 {
+            return Ok(ReclaimOutcome::AtFloor);
+        }
+        let drop_bytes = need.div_ceil(BANK_BLOCK).saturating_mul(BANK_BLOCK).min(cur);
+        if drop_bytes == 0 {
+            return Ok(ReclaimOutcome::AtFloor);
+        }
+        let next = cur - drop_bytes;
+        bank_held_for_reclaim.store(next, Ordering::SeqCst);
+        bank_reclaimed_for_reclaim.fetch_add(drop_bytes, Ordering::SeqCst);
+        if let Some(cached) = bank_slot_for_reclaim.lock().unwrap().as_mut() {
+            cached.shrink_to(next);
+        }
+        records_pool_for_reclaim.freed(&records_pool_for_reclaim.change(), drop_bytes, Pageable);
+        Ok(ReclaimOutcome::Reclaimed(drop_bytes))
+    });
+    let bank_cached = bank_claim.into_backed_cache(
+        CacheKind::Bank,
+        Reclaim::Backed(Arc::downgrade(&bank_reclaimer)),
+    );
+    *bank_slot.lock().unwrap() = Some(bank_cached);
+    read_wddm(t0 + Duration::from_secs(1));
+    assert_eq!(ledger.estimate().bank_spare(), bank_spare);
+    assert_eq!(ledger.estimate().bank_reserve_excess(), 0);
+
+    // 2. Request 3 allocates a new 256 MiB HistoryState physical block via
+    //    `reserve_pool_backing`: without proactive reserve protection, this would
+    //    fit inside `budget = 14 GiB` and push `live_left` 192 MiB below
+    //    `wddm_reserve = 1024 MiB`. With the fix, `reserve_pool_backing`
+    //    reclaims >= 192 MiB from `BankReclaimer` BEFORE the 256 MiB block
+    //    allocates so `live_left >= wddm_reserve` throughout!
+    let state_backing = ledger
+        .change(|keeping| ledger.reserve_pool_backing(&keeping.claims(), PoolClass::HistoryState, STATE_BLOCK))
+        .expect("reserve_pool_backing succeeds");
+    assert!(
+        bank_reclaimed.load(Ordering::SeqCst) >= 192 * MIB,
+        "reserve_pool_alloc must proactively reclaim backed bank cache before breaching wddm_reserve (reclaimed={})",
+        bank_reclaimed.load(Ordering::SeqCst)
+    );
+    ledger
+        .change(|_| history_pool.take(&history_pool.change(), STATE_BLOCK, Pageable))
+        .expect("state block allocated");
+    read_wddm(t0 + Duration::from_secs(2));
+    assert_eq!(
+        ledger.estimate().bank_reserve_excess(),
+        0,
+        "live_left ({}) must remain >= wddm_reserve ({WDDM_RESERVE}) after +256 MiB state block",
+        ledger.estimate().supply()
+    );
+    assert!(
+        ledger.estimate().supply() >= WDDM_RESERVE as i64,
+        "WDDM live_left ({}) must stay >= wddm_reserve ({WDDM_RESERVE})",
+        ledger.estimate().supply()
+    );
+
+    // 3. Request 5 16k prefill allocates 2 GiB `GroupClass` via `admit_units`:
+    //    must reclaim down to `bank_hold_ceiling()` (not stop at `budget()`!).
+    let unit = NonZeroU64::new(512 * MIB).unwrap();
+    let (group_claim, units) = ledger.change(|keeping| {
+        ledger.claim_units(&keeping.claims(), CommittedKind::GroupClass, unit, 4)
+    });
+    assert_eq!(units, 4, "GroupClass must still receive all 4 requested units (2 GiB)");
+    ledger
+        .change(|_| group_claim.entry().take(&group_claim.entry().change(), 4 * unit.get(), Pageable))
+        .expect("group class allocated");
+    read_wddm(t0 + Duration::from_secs(3));
+    assert_eq!(
+        ledger.estimate().bank_reserve_excess(),
+        0,
+        "admit_units must reclaim down to bank_hold_ceiling so live_left ({}) stays >= wddm_reserve ({WDDM_RESERVE})",
+        ledger.estimate().supply()
+    );
+
+    // 4. Verify `AdmitBudget::Bank` (`backing(Records, ...)`) MUST NOT bypass
+    //    `bank_budget()` via `own_spare` (`bank_spare`) when external pressure
+    //    pushes `physical_resident() > bank_budget()` (`live_left < wddm_reserve`).
+    let alloc_now = ledger.estimate().allocated();
+    let tightened_left = WDDM_RESERVE - 192 * MIB; // 832 MiB < 1024 MiB
+    ledger.read(
+        ledger.sampled(t0 + Duration::from_secs(4)),
+        Reading::device(TOTAL, tightened_left, NOW)
+            .with_reserve_policy(crate::memory::supply::DiscreteCacheReservePolicy::WddmLocal),
+    );
+    assert_eq!(ledger.estimate().bank_reserve_excess(), 192 * MIB);
+    assert!(ledger.estimate().bank_spare() >= BANK_BLOCK);
+    let grow_while_over = ledger.change(|keeping| {
+        ledger.backing(&keeping.claims(), PoolClass::PRIMARY_RECORDS, BANK_BLOCK)
+    });
+    assert!(
+        grow_while_over.is_err(),
+        "AdmitBudget::Bank must refuse growth via own_spare while live_left < wddm_reserve (alloc={alloc_now})"
+    );
+
+    // 5. Mandatory committed claim MUST still succeed inside `budget()` once
+    //    all backed cache has drained to floor (`AtFloor`), with zero false refusals.
+    let big_need = ledger.estimate().free() + bank_held.load(Ordering::SeqCst) - 64 * MIB;
+    let mandatory = ledger.change(|keeping| {
+        ledger.claim_at(&keeping.claims(), None, CommittedKind::Component, big_need)
+    });
+    assert!(
+        mandatory.is_ok(),
+        "mandatory committed admission inside budget() must still succeed once backed bank reaches floor"
+    );
+
+    drop(mandatory);
+    drop(group_claim);
+    drop(state_backing);
+    drop(bank_slot.lock().unwrap().take());
+    drop(base_claim);
+}
+
+/// Regression test (#413): multi-pool `bank_spare` allocated by
+/// `PoolClass::Records` during elastic bank growth must never push live
+/// physical residency past `bank_hold_ceiling()` (e.g. Linux CUDA 512 MiB
+/// `Fixed` reserve or Windows `WddmLocal` reserve), which would otherwise
+/// immediately trip `bank_reserve_excess()` and oscillate grow -> shrink.
+/// Mandatory `BankFloor` (before any `CacheKind::Bank` / `Table` exists)
+/// remains bounded only by full `budget()`.
+#[test]
+fn records_pool_elastic_block_allocation_respects_bank_hold_ceiling() {
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+    const TOTAL: u64 = 16 * GIB;
+    const RESERVE: u64 = 512 * MIB;
+    const BANK_CEILING: u64 = TOTAL - RESERVE;
+    const BLOCK: u64 = 64 * MIB;
+
+    let scope = Ledgers::new();
+    let sample0 = Sample::scripted(scope.changes(), host_sample(64 * GIB, 32 * GIB));
+    let (ledgers, _) = DeviceLedgers::discrete_in(&scope, shape()).read_granted(
+        &sample0,
+        DeviceGrant::Own {
+            capacity: TOTAL,
+            free: TOTAL,
+            cache_reserve: RESERVE,
+            reserve_policy: crate::memory::supply::DiscreteCacheReservePolicy::Fixed,
+        },
+    );
+    let ledger = ledgers.device().clone();
+    let t0 = Instant::now();
+    ledger.read(
+        ledger.sampled(t0),
+        Reading::device(TOTAL, TOTAL, NOW)
+            .with_cache_reserve(RESERVE)
+            .with_reserve_policy(crate::memory::supply::DiscreteCacheReservePolicy::Fixed),
+    );
+    assert_eq!(ledger.estimate().budget(), TOTAL);
+    assert_eq!(ledger.estimate().bank_hold_ceiling(), BANK_CEILING);
+
+    let records_pool = ledger
+        .pool_block(PoolClass::PRIMARY_RECORDS, NonZeroU64::new(BLOCK).unwrap())
+        .blocks;
+
+    // 1. Committed baseline + elastic bank cache + fragmented `bank_spare`
+    //    sitting 128 MiB below `bank_hold_ceiling` (640 MiB below `budget`).
+    let base_committed = 5 * GIB;
+    let base_claim = ledger
+        .change(|keeping| ledger.claim_at(&keeping.claims(), None, CommittedKind::Load, base_committed))
+        .expect("base committed fits");
+    ledger
+        .change(|_| base_claim.entry().take(&base_claim.entry().change(), base_committed, Pageable))
+        .expect("base committed allocated");
+
+    let initial_bank = 10 * GIB;
+    let initial_spare = 384 * MIB; // 5 GiB + 10 GiB + 384 MiB = 15.375 GiB (128 MiB below 15.5 GiB ceiling)
+    let bank_claim = ledger
+        .change(|keeping| ledger.backing(&keeping.claims(), PoolClass::PRIMARY_RECORDS, initial_bank))
+        .expect("initial bank fits");
+    let bank_cached = bank_claim.into_backed_cache(CacheKind::Bank, Reclaim::Unbacked);
+    ledger
+        .change(|_| records_pool.take(&records_pool.change(), initial_bank + initial_spare, Pageable))
+        .expect("initial records blocks fit within bank_hold_ceiling");
+    assert_eq!(ledger.estimate().bank_reserve_excess(), 0);
+    assert_eq!(ledger.estimate().physical_resident(), BANK_CEILING - 128 * MIB);
+
+    // 2. Grow logical bank claim via `own_spare` (succeeds with external == 0),
+    //    then try to physically allocate 256 MiB of new pool blocks (fits in
+    //    `budget` with 640 MiB free, but would exceed `bank_hold_ceiling` by
+    //    128 MiB): MUST be refused with `available == 128 MiB` so physical
+    //    residency never crosses `bank_hold_ceiling`.
+    let extra_claim = ledger
+        .change(|keeping| ledger.backing(&keeping.claims(), PoolClass::PRIMARY_RECORDS, 128 * MIB))
+        .expect("logical backing fits via own_spare");
+    let extra_cached = extra_claim.into_backed_cache(CacheKind::Bank, Reclaim::Unbacked);
+    let over_err = ledger
+        .change(|_| records_pool.take(&records_pool.change(), 256 * MIB, Pageable))
+        .expect_err("elastic records pool block past bank_hold_ceiling must be refused");
+    assert_eq!(over_err.available, 128 * MIB);
+    assert_eq!(ledger.estimate().bank_reserve_excess(), 0);
+
+    // 3. A 128 MiB block that lands right at `bank_hold_ceiling` still succeeds.
+    ledger
+        .change(|_| records_pool.take(&records_pool.change(), 128 * MIB, Pageable))
+        .expect("records block landing at bank_hold_ceiling succeeds");
+    assert_eq!(ledger.estimate().physical_resident(), BANK_CEILING);
+    assert_eq!(ledger.estimate().bank_reserve_excess(), 0);
+
+    drop(extra_cached);
+    drop(bank_cached);
+    records_pool.freed(&records_pool.change(), initial_bank + initial_spare + 128 * MIB, Pageable);
+    drop(base_claim);
+
+    // 4. Mandatory `BankFloor` (no `CacheKind::Bank`/`Table` held) can still
+    //    allocate inside the last 512 MiB of full `budget()`.
+    let big_committed = TOTAL - 256 * MIB;
+    let big_claim = ledger
+        .change(|keeping| ledger.claim_at(&keeping.claims(), None, CommittedKind::Load, big_committed))
+        .expect("big committed fits");
+    ledger
+        .change(|_| big_claim.entry().take(&big_claim.entry().change(), big_committed, Pageable))
+        .expect("big committed allocated");
+    let floor_claim = ledger
+        .change(|keeping| ledger.claim_at(&keeping.claims(), None, CommittedKind::BankFloor, 128 * MIB))
+        .expect("mandatory bank floor fits inside budget");
+    ledger
+        .change(|_| records_pool.take(&records_pool.change(), 128 * MIB, Pageable))
+        .expect("mandatory bank floor pool allocation is not blocked by elastic reserve");
+    records_pool.freed(&records_pool.change(), 128 * MIB, Pageable);
+    drop(floor_claim);
+    drop(big_claim);
+}
+
+/// Regression for Apple Silicon IOGPU deferred-release lag:
+/// 1. Mid-run release of wired Metal buffers returns pages to XNU immediately
+///    (`free_beyond_target` rises, `others` stays flat) while `AGXAccelerator`
+///    `"In use system memory"` lags 100-600 ms (M4 Pro) to multi-second (M2
+///    Pro). `others_wired` must NOT absorb our own just-freed buffers 1:1
+///    (eliminating the M2 Pro 226->89 self-shrink death spiral and M4 Pro
+///    echo-shrink) and `accounting_violations` must stay 0.
+/// 2. Once AGX flushes the released buffers, pending wired releases are
+///    acknowledged so a subsequent real external GPU competitor is caught
+///    immediately.
+/// 3. A simultaneous own wired release and real external GPU competitor
+///    immediately reports the competitor's exact wired growth.
+/// 4. At startup after a dead Metal process exits (AGX stale at 22 GiB while
+///    26 GiB of 32 GiB is free), physical RAM conservation (`others_wired <=
+///    others`) prevents `wired_grant` and `MemoryBudget::live_status()` from
+///    collapsing to 0.
+#[test]
+fn macos_iogpu_deferred_release_prevents_self_shrink_death_spiral_and_echo_shrink() {
+    use crate::MemoryBudget;
+    use seismic::memory::Wiring::Wired;
+
+    const TOTAL_32G: u64 = 32 * GB;
+    const WORKING_SET: u64 = 22 * GB;
+    const RESERVE: u64 = 512 << 20;
+    const BASE_OTHERS: u64 = 6 * GB; // macOS kernel + CPU apps
+    const BASE_OTHERS_WIRED: u64 = 512 << 20; // WindowServer
+    const OWN_BASE: u64 = 14 * GB;
+    const OWN_RELEASE: u64 = 2 * GB;
+
+    let scope = Ledgers::new();
+    let ledger = scope.ledger(seismic::StoreIdentity::HostRam, shape());
+    let base = Instant::now();
+    let sample_at = |at: Instant, wire_count: u64, free: u64| seismic::HostSample {
+        at,
+        reclaim_band: RESERVE,
+        counted: seismic::Counted { at, lag: Duration::ZERO },
+        wired: Some(seismic::WiredFigures {
+            limit: seismic::WiredLimit::OsDefault,
+            wire_count,
+            at,
+        }),
+        ..host_sample(TOTAL_32G, free)
+    };
+
+    // Reading 0: steady state with 14 GiB own wired + 512 MiB WindowServer wired.
+    let t0 = base;
+    ledger.read(
+        ledger.sampled(t0),
+        Reading::unified(&sample_at(t0, BASE_OTHERS_WIRED, TOTAL_32G - BASE_OTHERS), WORKING_SET),
+    );
+    let own_claim = ledger
+        .change(|keeping| ledger.claim_at(&keeping.claims(), None, CommittedKind::Load, OWN_BASE))
+        .expect("14 GiB fits");
+    let release_claim = ledger
+        .change(|keeping| ledger.claim_at(&keeping.claims(), None, CommittedKind::Load, OWN_RELEASE))
+        .expect("2 GiB fits");
+    ledger
+        .change(|_| {
+            own_claim.entry().take(&own_claim.entry().change(), OWN_BASE, Wired)?;
+            release_claim.entry().take(&release_claim.entry().change(), OWN_RELEASE, Wired)
+        })
+        .expect("16 GiB wired");
+    let t1 = t0 + Duration::from_secs(1);
+    let est_steady = ledger.read(
+        ledger.sampled(t1),
+        Reading::unified(
+            &sample_at(
+                t1,
+                OWN_BASE + OWN_RELEASE + BASE_OTHERS_WIRED,
+                TOTAL_32G - BASE_OTHERS - OWN_BASE - OWN_RELEASE,
+            ),
+            WORKING_SET,
+        ),
+    );
+    let expected_budget = WORKING_SET - BASE_OTHERS_WIRED - RESERVE;
+    assert_eq!(est_steady.budget(), expected_budget);
+
+    // 1. Release 2 GiB wired; XNU immediately returns 2 GiB to `free`, while
+    //    AGXAccelerator lags for 2+ seconds at the old 16.5 GiB wire_count!
+    ledger.change(|_| release_claim.entry().freed(&release_claim.entry().change(), OWN_RELEASE, Wired));
+    drop(release_claim);
+
+    for ms in [100u64, 500, 1500, 2500] {
+        let t = t1 + Duration::from_millis(ms);
+        let est_lagged = ledger.read(
+            ledger.sampled(t),
+            Reading::unified(
+                &sample_at(
+                    t,
+                    OWN_BASE + OWN_RELEASE + BASE_OTHERS_WIRED, // STALE AGX!
+                    TOTAL_32G - BASE_OTHERS - OWN_BASE,         // XNU freed immediately!
+                ),
+                WORKING_SET,
+            ),
+        );
+        assert_eq!(
+            est_lagged.budget(),
+            expected_budget,
+            "at +{ms}ms stale AGX must not drop wired_grant or trigger echo-shrink"
+        );
+        assert_eq!(est_lagged.accounting_violations(), 0, "immediate free return must not cause accounting violations");
+    }
+
+    // 2. At +3.0s AGX flushes our 2 GiB release; at +3.2s a real 1 GiB external
+    //    GPU competitor arrives and MUST be caught immediately (not masked by
+    //    already-flushed releases).
+    let t_flushed = t1 + Duration::from_millis(3000);
+    let est_flushed = ledger.read(
+        ledger.sampled(t_flushed),
+        Reading::unified(
+            &sample_at(t_flushed, OWN_BASE + BASE_OTHERS_WIRED, TOTAL_32G - BASE_OTHERS - OWN_BASE),
+            WORKING_SET,
+        ),
+    );
+    assert_eq!(est_flushed.budget(), expected_budget);
+
+    let t_comp = t1 + Duration::from_millis(3200);
+    let est_comp = ledger.read(
+        ledger.sampled(t_comp),
+        Reading::unified(
+            &sample_at(
+                t_comp,
+                OWN_BASE + BASE_OTHERS_WIRED + GB,
+                TOTAL_32G - BASE_OTHERS - OWN_BASE - GB,
+            ),
+            WORKING_SET,
+        ),
+    );
+    assert_eq!(
+        est_comp.budget(),
+        expected_budget - GB,
+        "real 1 GiB external GPU competitor after AGX flush must reduce wired_grant immediately"
+    );
+
+    // 3. Echo-shrink & simultaneous competitor: release 1 GiB to answer the
+    //    competitor while ANOTHER 1 GiB external GPU competitor arrives AND AGX
+    //    lags on our 1 GiB release -> net +1 GiB competitor is caught immediately
+    //    while our own 1 GiB release does NOT echo-shrink!
+    ledger.change(|_| own_claim.entry().freed(&own_claim.entry().change(), GB, Wired));
+    let t_both = t_comp + Duration::from_millis(200);
+    let est_both = ledger.read(
+        ledger.sampled(t_both),
+        Reading::unified(
+            &sample_at(
+                t_both,
+                OWN_BASE + BASE_OTHERS_WIRED + 2 * GB, // our 1 GiB release lagged + 1 GiB new competitor
+                TOTAL_32G - BASE_OTHERS - (OWN_BASE - GB) - 2 * GB,
+            ),
+            WORKING_SET,
+        ),
+    );
+    assert_eq!(
+        est_both.budget(),
+        expected_budget - 2 * GB,
+        "simultaneous own release + real competitor catches competitor without echoing own release"
+    );
+
+    ledger.change(|_| own_claim.entry().freed(&own_claim.entry().change(), OWN_BASE - GB, Wired));
+    drop(own_claim);
+
+    // 4. Startup stale dead-process AGX counter: 22 GiB reported in wire_count
+    //    while 26 GiB of 32 GiB is free (`others = 6 GiB`). Neither `Ledger`
+    //    nor `MemoryBudget::live_status()` may collapse to 0.
+    let fresh_scope = Ledgers::new();
+    let fresh_ledger = fresh_scope.ledger(seismic::StoreIdentity::HostRam, shape());
+    let t_start = Instant::now();
+    let stale_startup = sample_at(t_start, 22 * GB, 26 * GB);
+    let est_start = fresh_ledger.read(
+        fresh_ledger.sampled(t_start),
+        Reading::unified(&stale_startup, WORKING_SET),
+    );
+    assert_eq!(
+        est_start.budget(),
+        WORKING_SET - BASE_OTHERS - RESERVE,
+        "startup stale dead-process AGX must be bounded by physical `others`, never 0"
+    );
+    let m4_pro = seismic::fixtures::recorded::m4_pro();
+    let metal = m4_pro
+        .executors()
+        .iter()
+        .find(|e| e.backend() == seismic::BackendName::Metal)
+        .unwrap();
+    let status = seismic::Status {
+        sample: seismic::Sample {
+            taken: std::time::SystemTime::now(),
+            host: stale_startup,
+            volumes: Vec::new(),
+            executors: m4_pro.executors().iter().map(|executor| executor.id()).collect(),
+            grants: Vec::new(),
+            memory_limits: seismic::MemoryLimits::default(),
+        },
+        runtime: Default::default(),
+    };
+    let live = MemoryBudget::live_status(&m4_pro, metal, &status).unwrap();
+    assert!(
+        live.available() >= 15 * GB,
+        "live_status budget_available must not collapse to 0 under stale dead-process AGX, got {}",
+        live.available()
+    );
+
+    // 5. Small `others` + lagged AGX release followed by CPU `others` growth:
+    //    `deferred_own` must be reconciled against `raw_others_wired` before
+    //    clamping by `phys_wired_cap`, so a tight `phys_wired_cap` never
+    //    prematurely drops pending AGX releases and causes a later false
+    //    echo-shrink when a non-GPU process allocates host RAM.
+    let small_scope = Ledgers::new();
+    let small_ledger = small_scope.ledger(seismic::StoreIdentity::HostRam, shape());
+    let ts0 = Instant::now();
+    small_ledger.read(
+        small_ledger.sampled(ts0),
+        Reading::unified(&sample_at(ts0, BASE_OTHERS_WIRED, TOTAL_32G - (1536 << 20)), WORKING_SET),
+    );
+    let small_base = small_ledger
+        .change(|keeping| small_ledger.claim_at(&keeping.claims(), None, CommittedKind::Load, OWN_BASE))
+        .expect("14 GiB fits");
+    let small_rel = small_ledger
+        .change(|keeping| small_ledger.claim_at(&keeping.claims(), None, CommittedKind::Load, OWN_RELEASE))
+        .expect("2 GiB fits");
+    small_ledger
+        .change(|_| {
+            small_base.entry().take(&small_base.entry().change(), OWN_BASE, Wired)?;
+            small_rel.entry().take(&small_rel.entry().change(), OWN_RELEASE, Wired)
+        })
+        .expect("16 GiB wired");
+    let ts1 = ts0 + Duration::from_secs(1);
+    small_ledger.read(
+        small_ledger.sampled(ts1),
+        Reading::unified(
+            &sample_at(
+                ts1,
+                OWN_BASE + OWN_RELEASE + BASE_OTHERS_WIRED,
+                TOTAL_32G - (1536 << 20) - OWN_BASE - OWN_RELEASE,
+            ),
+            WORKING_SET,
+        ),
+    );
+    small_ledger.change(|_| small_rel.entry().freed(&small_rel.entry().change(), OWN_RELEASE, Wired));
+    drop(small_rel);
+    // At +100ms: `phys_wired_cap` is only 1.5 GiB < `raw_others_wired` (2.5 GiB).
+    let ts2 = ts1 + Duration::from_millis(100);
+    let est_tight = small_ledger.read(
+        small_ledger.sampled(ts2),
+        Reading::unified(
+            &sample_at(
+                ts2,
+                OWN_BASE + OWN_RELEASE + BASE_OTHERS_WIRED,
+                TOTAL_32G - (1536 << 20) - OWN_BASE,
+            ),
+            WORKING_SET,
+        ),
+    );
+    assert_eq!(est_tight.budget(), expected_budget);
+    // At +200ms: a CPU-only app allocates 1 GiB (`phys_wired_cap` rises to 2.5 GiB)
+    // while AGX still lags at the same stale `wire_count` -> ZERO false echo-shrink!
+    let ts3 = ts1 + Duration::from_millis(200);
+    let est_cpu_rise = small_ledger.read(
+        small_ledger.sampled(ts3),
+        Reading::unified(
+            &sample_at(
+                ts3,
+                OWN_BASE + OWN_RELEASE + BASE_OTHERS_WIRED,
+                TOTAL_32G - (2560 << 20) - OWN_BASE,
+            ),
+            WORKING_SET,
+        ),
+    );
+    assert_eq!(
+        est_cpu_rise.budget(),
+        expected_budget,
+        "CPU-only RAM growth during AGX lag must not echo-shrink after tight phys_wired_cap"
+    );
+    small_ledger.change(|_| small_base.entry().freed(&small_base.entry().change(), OWN_BASE, Wired));
+    drop(small_base);
+}
+
+/// Regression for Track 2: opening a multi-place prefill `GroupClass` via
+/// `claim_units` (`admit_units`) must reclaim cold/yielding `CacheKind::Prefix`
+/// BEFORE shrinking live `CacheKind::Bank`, while sparing hot `Prefix` that
+/// genuinely outvalues `Bank` (and leaving `CommittedKind::Scratch` untouched).
+#[test]
+fn admit_units_group_class_reclaims_cold_prefix_before_bank_and_spares_hot_prefix() {
+    let (_scope, ledger, _pool) = host();
+    let mut clock = Clock::new();
+    read(&ledger, &mut clock, 64 * GB, 64 * GB, None);
+    let _weights = commit(&ledger, 40 * GB);
+    let bank = ledger.cached(CacheKind::Bank, 18 * GB).expect("bank fits");
+    let cold_prefix = ledger.cached(CacheKind::Prefix, 4 * GB).expect("cold prefix fits");
+    let hot_prefix = ledger.cached(CacheKind::Prefix, 2 * GB).expect("hot prefix fits");
+    read(&ledger, &mut clock, 64 * GB, 0, None);
+
+    // Bank valued at 500 ns/B, cold Prefix at 50 ns/B (yields to Bank),
+    // hot Prefix at 2000 ns/B (outvalues Bank).
+    bank.value(Value::per_byte(500.0e-9 * (18 * GB) as f64, NonZeroU64::new(18 * GB).unwrap()));
+    cold_prefix.value(Value::per_byte(50.0e-9 * (4 * GB) as f64, NonZeroU64::new(4 * GB).unwrap()));
+    hot_prefix.value(Value::per_byte(2000.0e-9 * (2 * GB) as f64, NonZeroU64::new(2 * GB).unwrap()));
+
+    // 1. Opening a 3 GB prefill `GroupClass` reclaims cold Prefix first and
+    //    leaves live `Bank` and `hot_prefix` 100% untouched.
+    let unit = NonZeroU64::new(GB).unwrap();
+    let (group_class, units) = ledger.change(|keeping| {
+        ledger.claim_units(&keeping.claims(), CommittedKind::GroupClass, unit, 3)
+    });
+    assert_eq!(units, 3, "GroupClass gets all 3 GB from cold Prefix");
+    assert_eq!(cold_prefix.bytes(), GB, "cold Prefix yielded 3 GB");
+    assert_eq!(bank.bytes(), 18 * GB, "live Bank must remain 100% untouched");
+    assert_eq!(hot_prefix.bytes(), 2 * GB, "hot Prefix must remain untouched");
+    drop(group_class);
+
+    // 2. A huge GroupClass request exhausting cold Prefix + Bank must STILL
+    //    never evict `hot_prefix` (which outvalues Bank).
+    let (big_group, big_units) = ledger.change(|keeping| {
+        ledger.claim_units(&keeping.claims(), CommittedKind::GroupClass, unit, 24)
+    });
+    assert_eq!(big_units, 22, "free (3 GB) + remaining cold Prefix (1 GB) + Bank (18 GB) = 22 GB, sparing hot Prefix (2 GB)");
+    assert_eq!(cold_prefix.bytes(), 0, "cold Prefix fully reclaimed");
+    assert_eq!(hot_prefix.bytes(), 2 * GB, "hot Prefix outvaluing Bank must NOT be evicted by optional GroupClass");
+    drop(big_group);
 }

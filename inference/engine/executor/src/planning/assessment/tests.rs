@@ -493,11 +493,15 @@ fn checked_head_family_includes_chained_and_shaped_classes() {
         experts: 4,
         selected: 2,
         intermediate: 64,
+        routed_input: None,
         router: Router {
             weight: descriptor("router", &[4, hidden]),
             input: RouterInput::Operator,
             score: ScoreFunction::Softmax,
-            selection: ExpertSelection::TopK { bias: None },
+            selection: ExpertSelection::TopK {
+                bias: None,
+                bias_space: magnitude_family_contracts::RouterBiasSpace::Score,
+            },
             media_bias: None,
             normalization: RouteNormalization::Sum,
             scale: 1.0,
@@ -605,7 +609,9 @@ fn checked_head_family_includes_chained_and_shaped_classes() {
     let mut site = match &definition.decoder.exit.norm {
         ExitNorm::HyperConnectionHead(exit) => match crate::operators::ExitMix::of(exit).unwrap() {
             crate::operators::ExitMix::Own(site) => site.clone(),
-            crate::operators::ExitMix::Previous(_) | crate::operators::ExitMix::Mean(_) => unreachable!(),
+            crate::operators::ExitMix::Previous(_)
+            | crate::operators::ExitMix::Mean(_)
+            | crate::operators::ExitMix::Static(_) => unreachable!(),
         },
         _ => unreachable!(),
     };
@@ -1370,6 +1376,7 @@ fn checked_vision_family_bounds_exact_patch_classes() {
     use magnitude_family_contracts::{
         ActivationDType, CellReduction, MergerStage, PositionSampling, VisionActivation,
         VisionAttention, VisionOperator, VisionAttentionScale, VisionAttentionSpan, VisionBlock,
+        VisionRotary,
         VisionDescription, VisionFeedForward, VisionLinear, VisionMerger, VisionNorm,
         VisionPositions, VisionPreprocessing, VisionResampling, VisionResize, VisionStem,
         VisionUp, WeightDescriptor,
@@ -1432,7 +1439,7 @@ fn checked_vision_family_bounds_exact_patch_classes() {
                 query_norm: None,
                 key_norm: None,
                 value_norm: None,
-                rotary_base: Some(10000.0),
+                rotary: Some(VisionRotary::standard(10000.0)),
                 scale: VisionAttentionScale::InverseSqrtWidth,
                 span: VisionAttentionSpan::Full,
                 output: linear("o", 128, 128),
@@ -1489,7 +1496,7 @@ fn checked_vision_family_bounds_exact_patch_classes() {
     let VisionOperator::Attention(attention) = &mut radio.blocks[0].operator else {
         unreachable!("the fixture block attends")
     };
-    attention.rotary_base = None;
+    attention.rotary = None;
     radio.merger = VisionMerger {
         norm: None,
         reduction: CellReduction::Concatenate,
@@ -4432,6 +4439,9 @@ fn idle_class_demand_deducts_prefill_arena_covered_by_shared_startup_arena() {
         readout_census: Default::default(),
         draft_census: None,
         other_kernels: Default::default(),
+        drafter_kernels: Default::default(),
+        drafter_chunk_div: 1,
+        vision_binding_constant_bytes: 0,
         state_kernels: Default::default(),
         state_bank_capacity: None,
     };
@@ -4980,6 +4990,9 @@ fn phase_b2_vision_prices_max_of_upload_and_runtime_graph_storage() {
         readout_census: Default::default(),
         draft_census: None,
         other_kernels: Default::default(),
+        drafter_kernels: Default::default(),
+        drafter_chunk_div: 1,
+        vision_binding_constant_bytes: 0,
         state_kernels: Default::default(),
         state_bank_capacity: None,
     };

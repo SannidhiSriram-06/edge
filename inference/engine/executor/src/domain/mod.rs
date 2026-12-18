@@ -1517,7 +1517,26 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
         bank: &dyn ElasticBank,
         read: impl FnOnce(&[(&crate::experts::derived::HoldingTarget<'_>, u64)]) -> R,
     ) -> Result<R, DomainError> {
-        let holdings = bank.targets()?;
+        let mut holdings = bank.targets()?;
+        let pending_idle_class = if self.wants_idle_class_gap.get() {
+            let dev_est = self.resources.ledgers().of(crate::planning::BankTier::Bank).estimate();
+            if dev_est.graph_slots_yield_to_bank() {
+                self.idle_class
+                    .bytes()
+                    .min(dev_est.cache_of(crate::memory::ledger::CacheKind::GraphSlots))
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        attach_bank_physical_headroom(
+            self.resources.ledgers(),
+            bank,
+            self.domain.device().device_local_headroom(),
+            pending_idle_class,
+            &mut holdings,
+        );
         let reserve = self.head_component.parked_bytes();
         Ok(read(&crate::experts::derived::derive_with_device_reserve(
             self.resources.ledgers(),
@@ -1535,6 +1554,7 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
         derived_targets_for(
             self.resources.ledgers(),
             bank,
+            self.domain.device().device_local_headroom(),
             self.head_component.parked_bytes(),
         )
     }
@@ -1948,14 +1968,45 @@ struct StoreAnswer<'d> {
     owed: crate::memory::ledger::Owed,
 }
 
+/// Attach single-owner live physical reserve headroom/excess onto the first
+/// `BankTier::Bank` holding in `holdings` (excluding any `pending_idle_class`
+/// already waiting for a quiet gap to detach).
+fn attach_bank_physical_headroom(
+    ledgers: &crate::memory::ledger::DeviceLedgers,
+    bank: &dyn ElasticBank,
+    live_device_local: Option<seismic::DeviceLocalHeadroom>,
+    pending_idle_class: u64,
+    holdings: &mut [crate::experts::derived::HoldingTarget<'_>],
+) {
+    let bank_est = ledgers.of(crate::planning::BankTier::Bank).estimate();
+    let Some(mut room) = crate::experts::derived::bank_physical_headroom(
+        &bank_est,
+        bank.records_releasing(crate::planning::BankTier::Bank),
+        live_device_local,
+    ) else {
+        return;
+    };
+    if pending_idle_class > 0 {
+        room.excess = room.excess.saturating_sub(pending_idle_class);
+    }
+    if let Some(target) = holdings
+        .iter_mut()
+        .find(|target| target.tier == crate::planning::BankTier::Bank && target.device_headroom.is_none())
+    {
+        target.device_headroom = Some(room);
+    }
+}
+
 /// Each of `bank`'s holdings beside its derived target, as the bank follows
 /// it (`experts::derived::derive_with_device_reserve`).
 fn derived_targets_for(
     ledgers: &crate::memory::ledger::DeviceLedgers,
     bank: &dyn ElasticBank,
+    live_device_local: Option<seismic::DeviceLocalHeadroom>,
     device_growth_reserve: u64,
 ) -> Result<Vec<crate::experts::derived::DerivedTarget>, DomainError> {
-    let holdings = bank.targets()?;
+    let mut holdings = bank.targets()?;
+    attach_bank_physical_headroom(ledgers, bank, live_device_local, 0, &mut holdings);
     Ok(crate::experts::derived::derive_with_device_reserve(ledgers, &holdings, device_growth_reserve)
         .iter()
         .map(|(target, slots)| crate::experts::derived::DerivedTarget {
@@ -2154,7 +2205,7 @@ impl<'d> MemoryProbe<'d> {
         drop(self.answer(
             &std::collections::BTreeSet::new(),
             crate::memory::ledger::ReliefBoundary::InFlight,
-            || derived_targets_for(self.ledgers, bank, 0).unwrap_or_default(),
+            || derived_targets_for(self.ledgers, bank, None, 0).unwrap_or_default(),
         ));
         match before - bank_cache() {
             0 => None,
@@ -2541,6 +2592,14 @@ impl ExecutorDomain<NativeFamily> {
 }
 
 impl<F: ProgramFamily> ExecutorDomain<F> {
+    /// Whether retained checkpoints from this domain's target store support
+    /// zero-copy interior forking at arbitrary positions without dedicated
+    /// interior checkpoints (true only for pure causal KV models without
+    /// recurrent state or sliding-window domains).
+    pub fn supports_unbounded_interior_fork(&self) -> bool {
+        self.target_store.supports_unbounded_interior_fork()
+    }
+
     /// The target launches graphs were sealed for: the launch row bound and
     /// the target store's span limit.
     fn target_class_limits(&self) -> crate::batching::ClassLimits {
@@ -2583,6 +2642,12 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
     /// fit in device VRAM.
     pub fn parks_drafter_for_prefill(&self) -> bool {
         self.execution.load().parks_drafter_for_prefill()
+    }
+
+    /// Finite sliding-window bound of the attached drafter head
+    /// (`StateResourcePlan::head_window`), e.g. `Some(128)` for DSpark.
+    pub fn head_window(&self) -> Option<usize> {
+        self.execution.resources().head_window()
     }
 
     /// Whether the optional drafter head is currently bound on the device.
@@ -3585,6 +3650,61 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
         Ok(true)
     }
 
+    /// Promote an `OptionalSlotState::Idle` component back to committed
+    /// `Bound` before provisioning proceeds, so subsequent ledger claims
+    /// (`open_group`, state growth, output provisioning) cannot synchronously
+    /// reclaim and unbind the component required by the current operation.
+    /// If the idle cache was already taken or its runtime-scratch reserve
+    /// cannot be restored, unloads it cleanly so `bind_component_with_group`
+    /// re-imports/re-binds it on the normal path.
+    fn activate_idle_component(&mut self, lane: ReservationLane) {
+        enum IdleAction {
+            None,
+            UnloadCached(Vec<crate::memory::ledger::Cached>),
+            UnloadClaims(Vec<crate::memory::ledger::Claim>),
+        }
+        let component = match lane {
+            ReservationLane::Head if self.head_component.has_idle_cache() => {
+                OptionalComponent::Drafter
+            }
+            ReservationLane::Vision if self.vision_component.has_idle_cache() => {
+                OptionalComponent::Vision
+            }
+            _ => return,
+        };
+        let changes = self.resources.ledgers().changes().clone();
+        let action = changes.change(|keeping| match component {
+            OptionalComponent::Drafter => {
+                if let Some(taken) = self.head_component.keep(&keeping) {
+                    IdleAction::UnloadCached(taken)
+                } else if let Some(failed) = self.head_component.restore_reserves(&keeping.claims())
+                {
+                    IdleAction::UnloadClaims(failed)
+                } else {
+                    self.head_component.activate();
+                    IdleAction::None
+                }
+            }
+            OptionalComponent::Vision => {
+                if let Some(taken) = self.vision_component.keep(&keeping) {
+                    IdleAction::UnloadCached(taken)
+                } else if let Some(failed) =
+                    self.vision_component.restore_reserves(&keeping.claims())
+                {
+                    IdleAction::UnloadClaims(failed)
+                } else {
+                    self.vision_component.activate();
+                    IdleAction::None
+                }
+            }
+        });
+        match action {
+            IdleAction::None => {}
+            IdleAction::UnloadCached(taken) => self.unload_component(component, taken),
+            IdleAction::UnloadClaims(failed) => self.unload_component(component, failed),
+        }
+    }
+
     /// Import and bind the optional component `lane` needs when it is
     /// unbound, each allocation under its claim (`Self::claim_growth`), in
     /// one change that keeps nothing: the import's resident weights held by
@@ -3596,6 +3716,19 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
     /// import, the loader is unloaded so weight bytes are never leaked on the
     /// ledger.
     fn bind_component(&mut self, lane: ReservationLane) -> Result<(), DomainError> {
+        self.bind_component_with_group(lane, true)
+    }
+
+    fn bind_component_preserving_group(&mut self, lane: ReservationLane) -> Result<(), DomainError> {
+        self.bind_component_with_group(lane, false)
+    }
+
+    fn bind_component_with_group(
+        &mut self,
+        lane: ReservationLane,
+        close_group: bool,
+    ) -> Result<(), DomainError> {
+        self.activate_idle_component(lane);
         let needs_bind = match lane {
             ReservationLane::Head => !self.family.head_is_bound(),
             ReservationLane::Vision => !self.family.vision_is_bound(),
@@ -3616,7 +3749,7 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
         // strictly in `Value` order if device VRAM is actually tight, instead
         // of unconditionally dropping warm `IdleClass` buffers when free VRAM
         // already covers the component import/restore.
-        if self.group_class.is_some() {
+        if close_group && self.group_class.is_some() {
             self.close_group()?;
         }
         self.idle_optional();
@@ -4416,6 +4549,15 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
             teardown: Default::default(),
         });
         domain.attach_reclaimers();
+        if (domain.fronts()
+            || domain.fronts_target()
+            || domain.execution.policy().method().draft_rows() > 0)
+            && domain.is_partial_expert_bank()
+        {
+            if let Some(bank) = domain.family.expert_bank() {
+                bank.enable_shadows();
+            }
+        }
         let bindings = StateBindings {
             target: target_state,
             head: head_state,

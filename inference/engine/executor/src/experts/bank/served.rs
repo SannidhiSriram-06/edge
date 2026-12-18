@@ -627,6 +627,10 @@ impl ElasticBank for ServedBank {
         self.bank.watcher.shared().measured()
     }
 
+    fn enable_shadows(&self) {
+        self.bank.watcher.shared().enable_shadows();
+    }
+
     fn bank_epoch(&self) -> u64 {
         self.bank.watcher.shared().bank_epoch()
     }
@@ -752,6 +756,10 @@ impl ElasticBank for ServedBank {
 
     fn records_releasing(&self, tier: BankTier) -> bool {
         self.bank.pool_releasing(tier).is_some()
+    }
+
+    fn return_free_blocks(&self, tier: BankTier, need: u64) -> Result<u64, DomainError> {
+        self.bank.return_free_blocks(tier, need)
     }
 
     fn residency(&self) -> Result<ExpertResidency, DomainError> {

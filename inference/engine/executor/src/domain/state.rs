@@ -356,7 +356,7 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
             && self.operations_need_prefill_arena(operations)
         {
             self.open_group(bindings, operations)?;
-            if let Err(error) = self.bind_component(ReservationLane::Head) {
+            if let Err(error) = self.bind_component_preserving_group(ReservationLane::Head) {
                 let _ = self.close_group();
                 if matches!(error, DomainError::Capacity(_)) {
                     // Tight device where warm `IdleClass` + restored drafter
@@ -399,6 +399,16 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
             // (`CacheKind::GraphSlots`) so a failed `provision()` can never leak
             // permanent `CommittedKind::GroupClass` ("Overhead").
             let _ = self.close_group();
+        } else {
+            debug_assert!(
+                !(lane == ReservationLane::Head || super::operations_require_head(operations))
+                    || self.family.head_is_bound(),
+                "invariant violated: provision succeeded without binding required head"
+            );
+            debug_assert!(
+                lane != ReservationLane::Vision || self.family.vision_is_bound(),
+                "invariant violated: provision succeeded without binding required vision"
+            );
         }
         outcome
     }
@@ -1627,24 +1637,7 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
                 )));
             }
         }
-        let bank_whole = self
-            .family
-            .expert_bank()
-            .is_some_and(super::ElasticBank::all_whole_published);
-        let mut capacity = self
-            .chain_capacity()
-            .get()
-            .min(self.execution.load().pass(self.execution.policy().limits()).get());
-        // When an elastic bank already holds every expert in its home slots
-        // (`all_whole_published`, `RunStage::Resident`), there are zero
-        // streaming misses to amortize across chained chunks: run 1-place
-        // `RunStage::Resident` prefill (`capacity = 1`) exactly like a wholly
-        // resident `PlanForm::Whole` load, avoiding multi-place `GroupBuffers`,
-        // `merged.experts`, and `OnceStage::Pass` overhead that would otherwise
-        // crowd out KV cache and evict the whole bank on tight VRAM/RAM.
-        if bank_whole {
-            capacity = 1;
-        }
+        let mut capacity = self.prompt_group_places().get();
         if let Some(cap) = max_places {
             capacity = capacity.min(cap.max(1));
         }
@@ -1669,6 +1662,15 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
                 )));
             }
             return Ok(());
+        }
+        // Conclude any speculative `Queue::Successor` before checking `quiet()`
+        // or opening `group_class`: otherwise a pipelined lookahead step keeps
+        // `queue_pinned` set and `steps_idle()` false, forcing synchronous
+        // `GroupClass` `Prefix` / `Spare` / `Table` reclaim inside
+        // `admit_units` to return `ReclaimOutcome::Pending` and fall through
+        // into shrinking live `CacheKind::Bank` slots.
+        if matches!(self.queue, super::queue::Queue::Successor(_)) {
+            self.conclude_chain()?;
         }
         let Some(quiet) = self.quiet() else {
             if min_places == 1 {
@@ -2282,6 +2284,32 @@ impl<F: ProgramFamily> ExecutorDomain<F> {
     /// chain runs at most that many launches.
     pub fn group_places(&self) -> std::num::NonZeroUsize {
         self.group_class.as_ref().map_or(std::num::NonZeroUsize::MIN, |class| class.places)
+    }
+
+    /// Maximum prompt chunks one uncontended prompt-group pass chains right
+    /// now: `1` when an elastic expert bank already holds every expert in its
+    /// home slots (`all_whole_published`, `RunStage::Resident`, where there
+    /// are zero streaming misses to amortize across chained chunks), otherwise
+    /// `min(chain_capacity, load.pass(limits))`. Single owner shared by
+    /// `open_group_capped` and periodic prefix checkpoint stride alignment.
+    pub fn prompt_group_places(&self) -> std::num::NonZeroUsize {
+        if self
+            .family
+            .expert_bank()
+            .is_some_and(super::ElasticBank::all_whole_published)
+        {
+            return std::num::NonZeroUsize::MIN;
+        }
+        let places = self
+            .chain_capacity()
+            .get()
+            .min(self.execution.load().pass(self.execution.policy().limits()).get());
+        std::num::NonZeroUsize::new(places).unwrap_or(std::num::NonZeroUsize::MIN)
+    }
+
+    /// Total prompt groups opened so far on this domain.
+    pub fn served_prompt_groups(&self) -> u64 {
+        self.served.borrow().prompt_groups
     }
 
     /// The slots the expert bank commits now; none without an elastic bank.
