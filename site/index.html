@@ -1,18 +1,18 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Edge: run AI models on your own computer</title>
-  <meta name="description" content="Edge is a desktop app that runs open AI models on your own computer. Your chats and models stay on your machine. Available for Apple silicon Macs.">
-  <meta name="theme-color" content="#050505" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f9f9f9" media="(prefers-color-scheme: light)">
-  <meta property="og:title" content="Edge: run AI models on your own computer">
-  <meta property="og:description" content="A desktop app that runs open AI models locally. Chats and models stay on your machine.">
+  <title>Edge: open AI models on your own Mac</title>
+  <meta name="description" content="Edge is a native Mac app that runs open AI models on your own computer. Your chats and models stay on your machine.">
+  <meta name="theme-color" content="#262624" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#faf9f5" media="(prefers-color-scheme: light)">
+  <meta property="og:title" content="Edge: open AI models on your own Mac">
+  <meta property="og:description" content="A native Mac app that runs open AI models locally.">
   <meta property="og:type" content="website">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="/fonts/inter-tight-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/fonts/geist-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/instrument-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <script>
     // Set the theme before first paint: the visitor's saved choice, else their system setting.
     (function () {
@@ -28,219 +28,96 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-
   <header class="bar">
-    <a class="brand" href="/" aria-label="Edge home">
-      <img src="/favicon.svg" alt="" width="28" height="28">
-      <span>Edge</span>
-    </a>
-    <nav aria-label="Primary">
-      <a href="#features">Features</a>
-      <a href="#new">What's new</a>
-      <a href="#download">Download</a>
-      <a href="https://github.com/SannidhiSriram-06/edge">GitHub</a>
-    </nav>
-    <div class="theme" role="group" aria-label="Colour theme">
-      <button type="button" data-set-theme="light" aria-pressed="false">Light</button>
-      <button type="button" data-set-theme="dark" aria-pressed="true">Dark</button>
+    <div class="wrap">
+      <a class="brand" href="/" aria-label="Edge home"><img src="/favicon.svg" alt="" width="32" height="32">Edge</a>
+      <nav aria-label="Primary">
+        <a href="#new">What's new</a>
+        <a href="#chat">Chat</a>
+        <a href="#models">Models</a>
+        <a href="#download">Download</a>
+        <a href="https://github.com/SannidhiSriram-06/edge">GitHub</a>
+      </nav>
+      <div class="segmented" role="group" aria-label="Colour theme">
+        <button type="button" data-set-theme="light" aria-pressed="true">Light</button>
+        <button type="button" data-set-theme="dark" aria-pressed="false">Dark</button>
+      </div>
     </div>
   </header>
 
   <main id="main">
     <section class="hero">
-      <div class="hero-copy">
-        <p class="label">Local AI for your desktop</p>
-        <h1>Run AI models on your own computer.</h1>
-        <p class="lede">Edge is a desktop app for running open models locally. Your chats and your models stay on your machine, and the app shows you exactly what is using your memory.</p>
-        <div class="actions">
-          <a class="btn primary" href="#download">Download for Mac</a>
-          <a class="btn" href="https://github.com/SannidhiSriram-06/edge">View on GitHub</a>
-        </div>
-        <p class="meta">Apple silicon Macs (M1 or later) &middot; Mac only for now: Intel, Windows and Linux builds are not available yet</p>
+      <span class="pill clay">Edge 0.3.0 for Apple silicon</span>
+      <h1>Open models, <em>on your own Mac.</em></h1>
+      <p class="lede">A native app for chatting with AI models that run on your computer. Your chats and models stay with you, and Edge shows what each one costs in memory.</p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/SannidhiSriram-06/edge/releases/download/v0.3.0/Edge-0.3.0-arm64.dmg">Download for Mac</a>
+        <a class="btn" href="https://github.com/SannidhiSriram-06/edge">View on GitHub</a>
       </div>
-
+      <p class="meta">macOS 14 or later &middot; M1 or later &middot; .dmg</p>
       <figure class="shot">
-        <img class="on-dark" src="/img/models-dark.jpg" width="1120" height="800" alt="The Edge Models page in the dark theme. A card at the top shows the model that is serving with its memory breakdown (weights, context, overhead, free and other apps) and Chat and Stop buttons. Below it, the downloaded model with its size, quantization, context length and estimated speed, and an Explore option for finding more.">
-        <img class="on-light" src="/img/models-light.jpg" width="1120" height="800" loading="lazy" alt="The Edge Models page in the light theme. A card at the top shows the model that is serving with its memory breakdown (weights, context, overhead, free and other apps) and Chat and Stop buttons. Below it, the downloaded model with its size, quantization, context length and estimated speed, and an Explore option for finding more.">
+        <img class="on-light" src="/img/chat-light.jpg" width="1429" height="840" alt="A chat in Edge answered by Mistral 7B running on the Mac, with its speed under the reply">
+        <img class="on-dark" src="/img/chat-dark.jpg" width="1429" height="840" alt="A chat in Edge answered by Mistral 7B running on the Mac, with its speed under the reply">
       </figure>
     </section>
 
-    <section id="features" class="features" aria-labelledby="features-title">
-      <h2 id="features-title" class="label">Features</h2>
-      <ul class="grid">
-        <li>
-          <h3>Runs on your machine</h3>
-          <p>Models run on your Mac's GPU through Metal. Your chats and models stay on your computer. Edge goes online to search for and download models from Hugging Face.</p>
-        </li>
-        <li>
-          <h3>Chat that shows its work</h3>
-          <p>Replies stream in, the model's thinking folds away until you want it, and every reply can be copied or retried. Stop a reply mid-way if it runs on.</p>
-        </li>
-        <li>
-          <h3>Thinking levels</h3>
-          <p>Pick Off, Light, Medium, High or Max, so a small model cannot think forever.</p>
-        </li>
-        <li>
-          <h3>See what is in memory</h3>
-          <p>The Models page shows the model that is serving, its weights, context and overhead, and how much memory is left.</p>
-        </li>
-        <li>
-          <h3>Speed you can read</h3>
-          <p>Under each reply, see prefill and decode speed in tokens per second and the time to the first token.</p>
-        </li>
-        <li>
-          <h3>Models you already have</h3>
-          <p>Edge uses the same <code>~/.magnitude</code> folder as Magnitude, and also looks in your Hugging Face cache and the LM Studio, llama.cpp and Ollama folders. Add any other folder in Settings. It lists the GGUF models its engine can run.</p>
-        </li>
-        <li>
-          <h3>Find more models</h3>
-          <p>Explore models from inside the app and download them without leaving it.</p>
-        </li>
-        <li>
-          <h3>A command palette</h3>
-          <p>Press <kbd>⌘K</kbd> to jump anywhere, load or stop a model. <kbd>⌘1</kbd>, <kbd>⌘2</kbd> and <kbd>⌘3</kbd> switch pages.</p>
-        </li>
-        <li>
-          <h3>Use it from other apps</h3>
-          <p>Connections gives you a local OpenAI-compatible endpoint (Anthropic-compatible too) that other apps on your computer can point at, with one-click setup for Hermes and Claude Code.</p>
-        </li>
-        <li>
-          <h3>Light and dark</h3>
-          <p>Follow your system, or pick Light or Dark in Settings.</p>
-        </li>
-        <li>
-          <h3>Reveal in Finder</h3>
-          <p>Every downloaded model's menu has Reveal in Finder, which opens its folder.</p>
-        </li>
-        <li>
-          <h3>Settings per model</h3>
-          <p>Each model keeps its own system prompt, temperature, maximum output tokens and default thinking level.</p>
-        </li>
-        <li>
-          <h3>Usage at a glance</h3>
-          <p>Settings shows token activity, input, cached and output tokens, requests, generation speed and time to first token, for today or all time, by model.</p>
-        </li>
-        <li>
-          <h3>Chats that are kept</h3>
-          <p>Chats are named for you, saved between launches, and can be renamed or deleted from the sidebar.</p>
-        </li>
-        <li>
-          <h3>Other devices, if you want</h3>
-          <p>Network access is off until you turn it on in Settings, then other devices on your network can use Edge too. You can also have Edge start at login.</p>
-        </li>
-        <li>
-          <h3>One app, nothing else to install</h3>
-          <p>Edge carries its own service and inference engine, so it opens like any other app.</p>
-        </li>
+    <section id="new" class="block">
+      <h2>New in <em>0.3.0</em></h2>
+      <ul class="cards">
+        <li class="card"><span class="pill clay">New</span><h3>Mistral 5</h3><p>The engine now supports Mistral 5 (NemoChonk) Nano 95B and Flash 422B. They are very large (the smallest Nano file is about 30 GB) and we have not run one ourselves.</p></li>
+        <li class="card"><span class="pill clay">Fixed</span><h3>More models load</h3><p>Mistral 7B Instruct and other SentencePiece vocabularies with an unknown token load instead of failing. Llama 3.1 and 3.2 files that scale rotary in the payload or tie the head now run.</p></li>
+        <li class="card"><span class="pill clay">New</span><h3>A current engine</h3><p>Magnitude 0.3.38 underneath, with faster Mistral 5 prompt reading and generation, and fixes for memory use on Macs. Explore can now sort and filter Hugging Face results.</p></li>
       </ul>
     </section>
 
-    <section id="new" class="new" aria-labelledby="new-title">
-      <h2 id="new-title" class="label">What Edge adds to Magnitude</h2>
-      <p class="intro">Edge is a fork of <a href="https://github.com/magnitudedev/magnitude">Magnitude</a>, the open source engine that spreads models across your GPU, RAM and SSD. Everything that makes Magnitude fast is still here. Edge changes what you look at, and adds a few things on top.</p>
-      <ul class="changes">
-        <li>
-          <h3>A new look</h3>
-          <p>Ink black and one orange signal, hairline borders, square corners and readouts in Chakra Petch, in light and dark. Menus float over the window instead of being clipped by a list.</p>
-        </li>
-        <li>
-          <h3>A command palette</h3>
-          <p>⌘K to go anywhere or load and stop models, with ⌘1, ⌘2 and ⌘3 for the pages.</p>
-        </li>
-        <li>
-          <h3>A status strip</h3>
-          <p>A line at the bottom of every page: what is serving, loading or idle, and how much memory is in use.</p>
-        </li>
-        <li>
-          <h3>A serving card</h3>
-          <p>The model in memory leads the Models page, with its memory breakdown and one-click Chat or Stop.</p>
-        </li>
-        <li>
-          <h3>Thinking levels</h3>
-          <p>Models that only had thinking off or on now get Off, Light, Medium, High and Max. Light, Medium and High cap reasoning at 1,024, 4,096 and 16,384 tokens. Max leaves it uncapped.</p>
-        </li>
-        <li>
-          <h3>Reveal in Finder</h3>
-          <p>A button on every downloaded model, and in its menu, that opens the model's folder.</p>
-        </li>
-        <li>
-          <h3>A Metal compiler fix</h3>
-          <p>Newer macOS Metal compilers reject some of Magnitude's kernels, which made models fail to load. Edge includes the fix.</p>
-        </li>
-        <li>
-          <h3>A standalone app</h3>
-          <p>Edge carries its own service and inference engine, so there is nothing else to start.</p>
-        </li>
-        <li>
-          <h3>No surprise updates</h3>
-          <p>Edge does not use Magnitude's in-app updater, which trusts Magnitude's servers and would replace Edge. New versions come from this project's GitHub releases.</p>
-        </li>
-        <li>
-          <h3>Its own identity</h3>
-          <p>A new name, icon and mark, and its own app identifier, so macOS treats Edge and Magnitude as separate apps. They share one data folder, so do not run both at the same time.</p>
-        </li>
-        <li>
-          <h3>Small touches</h3>
-          <p>Suggested prompts on an empty chat, a compact empty state and sentence-case controls.</p>
-        </li>
-        <li>
-          <h3>A memory readout that matches your Mac</h3>
-          <p>New in 0.1.3: the memory in use that Edge shows comes from macOS's own Memory Used count, the same figure Activity Monitor reports, instead of an estimate of what a model could still claim. The memory figure on the serving card also shows its own unit, so a small model reads MB, not GB.</p>
-        </li>
-        <li>
-          <h3>A redesigned Explore</h3>
-          <p>New in 0.1.3: search Hugging Face for any model, quant or finetune, or paste a link. Edge Picks for your machine, Popular, Uncensored and Finetunes lists with an estimated speed for each, and a Supported families filter.</p>
-        </li>
+    <section id="chat" class="block">
+      <h2>A chat that <em>shows its work.</em></h2>
+      <p class="intro">Press <kbd>⌘K</kbd> to jump anywhere, and <kbd>⌘1</kbd> <kbd>⌘2</kbd> <kbd>⌘3</kbd> to switch between Models, Connections and Chat.</p>
+      <ul class="cards">
+        <li class="card"><h3>Replies you can measure</h3><p>Every reply shows its speed, with prefill, decode and time to first token under Details.</p></li>
+        <li class="card"><h3>Compare two models</h3><p>Send one question to two models and read the answers side by side.</p></li>
+        <li class="card"><h3>Chat with a folder</h3><p>Point a chat at a folder and see which passages the answer drew on.</p></li>
+        <li class="card"><h3>A panel for code</h3><p>Open a code block beside the chat. HTML runs in a sandbox with no network access.</p></li>
+        <li class="card"><h3>Thinking levels</h3><p>Choose how long a reasoning model may think, per model.</p></li>
+        <li class="card"><h3>Web, only if you ask</h3><p>Add your own Tavily or Exa key to search the web or fact check a reply. Those requests leave your Mac.</p></li>
       </ul>
     </section>
 
-    <section id="download" class="download" aria-labelledby="download-title">
-      <h2 id="download-title" class="label">Download</h2>
-      <ul class="platforms">
-        <li id="mac" class="available">
-          <div>
-            <h3>macOS</h3>
-            <p id="mac-note">Apple silicon, M1 or later</p>
-          </div>
-          <div class="mac-controls">
-            <label class="sr-only" for="chip">Mac chip</label>
-            <select id="chip" name="chip">
-              <option value="arm">Apple silicon (M1, M2, M3, M4)</option>
-              <option value="intel">Intel</option>
-            </select>
-            <a id="mac-download" class="btn primary" href="https://github.com/SannidhiSriram-06/edge/releases/latest">Download</a>
-          </div>
-        </li>
-        <li>
-          <div>
-            <h3>Windows</h3>
-            <p>64-bit Intel and AMD</p>
-          </div>
-          <span class="chip">Not available yet</span>
-        </li>
-        <li>
-          <div>
-            <h3>Linux</h3>
-            <p>64-bit</p>
-          </div>
-          <span class="chip">Not available yet</span>
-        </li>
-      </ul>
-      <p class="hint">Not sure which chip your Mac has? Open the Apple menu, choose About This Mac, and look for Chip (an Apple M-series chip) or Processor (Intel).</p>
-
-      <div class="notes">
-        <h3>First launch on a Mac</h3>
-        <p>Open the disk image and drag Edge into Applications before you open it. Edge cannot start from inside the disk image itself.</p>
-        <p>Edge is signed ad hoc and is not notarized, so macOS warns the first time. Right-click Edge in Applications, choose Open, then Open again. Or remove the quarantine flag once:</p>
-        <pre><code>xattr -dr com.apple.quarantine /Applications/Edge.app</code></pre>
-        <p>The first time you load a model, Edge measures your machine and tunes its kernels. That can take a few minutes and uses extra memory while it runs. Later loads skip it.</p>
+    <section id="models" class="block">
+      <h2>See what fits <em>before it loads.</em></h2>
+      <p class="intro">The model in memory leads the Models page, next to what everything else on your Mac is using.</p>
+      <div class="card memory" aria-hidden="true">
+        <span class="pill">Serving now</span>
+        <div class="track"><i class="model"></i><i class="rest"></i></div>
       </div>
+      <figure class="shot">
+        <img class="on-light" src="/img/models-light.jpg" width="1429" height="840" loading="lazy" alt="The Models page with Mistral 7B serving, its share of memory, and the downloaded models below">
+        <img class="on-dark" src="/img/models-dark.jpg" width="1429" height="840" loading="lazy" alt="The Models page with Mistral 7B serving, its share of memory, and the downloaded models below">
+      </figure>
+      <ul class="cards">
+        <li class="card"><span class="pill">Runs smoothly</span><h3>Know before you download</h3><p>Explore Hugging Face and see the size, memory, speed and fit of each version on your Mac.</p></li>
+        <li class="card"><span class="pill">Already on disk</span><h3>Your GGUF files</h3><p>Edge finds models in your Hugging Face, LM Studio, llama.cpp and Ollama folders, and any folder you add.</p></li>
+        <li class="card"><span class="pill">Local API</span><h3>Use it from other apps</h3><p>An OpenAI-compatible endpoint on your own computer, with setup for coding agents.</p></li>
+      </ul>
+    </section>
+
+    <section id="download" class="block">
+      <h2>Get <em>Edge.</em></h2>
+      <div class="card download">
+        <div><h3>Edge 0.3.0 for Mac</h3><p>Apple silicon only. Intel Macs, Windows and Linux are not built yet.</p></div>
+        <a class="btn primary" href="https://github.com/SannidhiSriram-06/edge/releases/download/v0.3.0/Edge-0.3.0-arm64.dmg">Download .dmg</a>
+      </div>
+      <p class="intro">Drag Edge into Applications, then open it from there. It is signed ad hoc and not notarized, so macOS warns the first time: allow it under System Settings &rarr; Privacy &amp; Security, or run this once.</p>
+      <pre><code>xattr -dr com.apple.quarantine /Applications/Edge.app</code></pre>
+      <p class="intro">The first time a model loads, Edge tunes its kernels to your Mac, which takes a few minutes. There are no automatic updates.</p>
     </section>
   </main>
 
-  <footer class="foot">
-    <p>Edge is an independent fork of <a href="https://github.com/magnitudedev/magnitude">Magnitude</a>, which does the heavy lifting underneath. It is not made by or endorsed by the Magnitude team.</p>
-    <p><a href="https://github.com/SannidhiSriram-06/edge">Source on GitHub</a></p>
+  <footer>
+    <div class="wrap">
+      <p>Edge is an independent fork of <a href="https://github.com/magnitudedev/magnitude">Magnitude</a>, which does the heavy lifting underneath. It is not made by or endorsed by the Magnitude team.</p>
+      <p><a href="https://github.com/SannidhiSriram-06/edge">Source on GitHub</a></p>
+    </div>
   </footer>
 
   <script>
@@ -266,26 +143,6 @@
         var saved = null;
         try { saved = localStorage.getItem("edge-theme"); } catch (e) {}
         if (!saved) show(event.matches ? "light" : "dark");
-      });
-
-      // Mac chip: only the Apple silicon build exists for now.
-      var chip = document.getElementById("chip");
-      var link = document.getElementById("mac-download");
-      var note = document.getElementById("mac-note");
-      var release = link.getAttribute("href");
-      chip.addEventListener("change", function () {
-        var intel = chip.value === "intel";
-        if (intel) {
-          link.removeAttribute("href");
-          link.setAttribute("aria-disabled", "true");
-          link.textContent = "Not available yet";
-          note.textContent = "Intel Macs: not available yet";
-        } else {
-          link.setAttribute("href", release);
-          link.removeAttribute("aria-disabled");
-          link.textContent = "Download";
-          note.textContent = "Apple silicon, M1 or later";
-        }
       });
     })();
   </script>
