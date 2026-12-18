@@ -327,13 +327,20 @@ impl ByteBpeTokenizer {
             Ok(encoder)
         };
         let encoders = [make(true, Arc::clone(&model))?, make(false, model)?];
+        let mut suppressed_tokens = config.suppressed_tokens;
+        suppressed_tokens.extend(
+            (0u32..)
+                .zip(&config.kinds)
+                .filter(|(_, kind)| **kind == PieceKind::Unknown)
+                .map(|(id, _)| TokenId(id)),
+        );
         Ok(Self {
             encoders,
             pieces,
             kinds: config.kinds,
             implicit_bos: config.implicit_bos,
             stop_tokens: config.stop_tokens,
-            suppressed_tokens: config.suppressed_tokens,
+            suppressed_tokens,
             strips_leading_space,
             identity,
             artifact_identity: config.artifact_identity,
@@ -428,13 +435,18 @@ impl BpeConfig {
                     .map(|byte| vec![byte])
                     .ok_or("byte-fallback piece is not <0xXX>"),
                 (PieceKind::Control | PieceKind::Unused, _)
-                | (PieceKind::UserDefined, PieceEncoding::ByteLevel) => {
+                | (PieceKind::UserDefined, PieceEncoding::ByteLevel)
+                // With every byte spelled, an unknown piece is never needed:
+                // no merge yields it and it is never generated.
+                | (PieceKind::Unknown, PieceEncoding::MetaspaceByteFallback) => {
                     Ok(piece.as_bytes().to_vec())
                 }
                 (PieceKind::Byte, PieceEncoding::ByteLevel) => {
                     Err("byte-level BPE does not have byte-fallback pieces")
                 }
-                (PieceKind::Unknown, _) => Err("BPE does not implement unknown pieces"),
+                (PieceKind::Unknown, PieceEncoding::ByteLevel) => {
+                    Err("byte-level BPE does not have unknown pieces")
+                }
             })
             .collect::<Result<Vec<Vec<u8>>, &str>>()?;
         // BPE without an unknown token silently omits text its vocabulary
@@ -660,12 +672,12 @@ impl magnitude_grammar::TokenTable for ByteBpeTokenizer {
     fn len(&self) -> usize {
         self.vocabulary()
     }
-    /// Unused pieces, and pieces containing bytes that can never appear in
+    /// Unused and unknown pieces, and pieces containing bytes that can never appear in
     /// valid UTF-8, never spell grammar text.
     fn bytes(&self, token: TokenId) -> Option<&[u8]> {
         let id = token.0 as usize;
         let piece = self.pieces.get(id)?;
-        (self.kinds[id] != PieceKind::Unused
+        (!matches!(self.kinds[id], PieceKind::Unused | PieceKind::Unknown)
             && !piece
                 .iter()
                 .any(|&byte| matches!(byte, 0xc0 | 0xc1 | 0xf5..=0xff)))
@@ -764,6 +776,38 @@ mod tests {
             suppressed_tokens: BTreeSet::new(),
         })
         .unwrap()
+    }
+
+    /// SentencePiece vocabularies (Mistral 7B) carry an `<unk>` piece. Every
+    /// byte is spelled, so it is inert: never encoded, generated or matched.
+    #[test]
+    fn a_byte_fallback_unknown_piece_is_never_encoded_or_generated() {
+        use magnitude_grammar::TokenTable;
+
+        let mut pieces: Vec<String> = (0..=255u8).map(|b| format!("<0x{b:02X}>")).collect();
+        pieces.push("<unk>".into());
+        let mut kinds = vec![PieceKind::Byte; 256];
+        kinds.push(PieceKind::Unknown);
+        let tokenizer = ByteBpeTokenizer::new(BpeConfig {
+            artifact_identity: "test".into(),
+            pieces,
+            kinds,
+            merges: vec![],
+            normalization: Normalization::None,
+            splits: vec![],
+            encoding: PieceEncoding::MetaspaceByteFallback,
+            ignore_merges: false,
+            implicit_bos: None,
+            stop_tokens: BTreeSet::new(),
+            suppressed_tokens: BTreeSet::new(),
+        })
+        .unwrap();
+
+        let typed = tokenizer.encode("<unk>", SpecialTokens::Recognize).unwrap();
+        assert_eq!(typed.len(), 5);
+        assert!(typed.iter().all(|&token| token != TokenId(256)));
+        assert!(tokenizer.suppressed_tokens().contains(&TokenId(256)));
+        assert_eq!(TokenTable::bytes(&tokenizer, TokenId(256)), None);
     }
 
     #[test]
