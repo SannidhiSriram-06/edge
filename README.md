@@ -59,13 +59,21 @@ If you would rather not trust a binary from the internet, [build it yourself](#b
 
 **The first time a model loads,** Edge measures your machine and tunes its kernels. That takes a few minutes and uses extra memory while it runs. Later loads skip it.
 
+### Updating
+
+Run this to install the latest release over your current one. It checks the download against the release's checksum, and your models and chats are kept.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/SannidhiSriram-06/edge/main/mac/update.sh | sh
+```
+
 ### Your data
 
 Edge keeps models, chats and settings in `~/.magnitude`, the same folder Magnitude uses. That means Edge picks up models you already downloaded, and it also means you should not run Edge and Magnitude at the same time.
 
 ### What Edge cannot do
 
-Edge runs GGUF language models on Apple silicon. It does not generate images, and it has no automatic updates.
+Edge runs GGUF language models on Apple silicon. It does not generate images, and it does not update itself; run the command under [Updating](#updating).
 
 ## Build from source
 
