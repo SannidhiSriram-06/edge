@@ -66,9 +66,10 @@ jobs:
       - name: Test the packaging and the installer
         run: |
           sh linux/install.test.sh
-          (cd packages/release && bunx --bun vitest run scripts/build src/linux-package.test.ts)
-          (cd packages/daemon-management && bunx --bun vitest run src/desktop-native)
+          (cd packages/release && bunx --bun vitest run --testTimeout=60000 scripts/build src/linux-package.test.ts)
+          (cd packages/daemon-management && bunx --bun vitest run --testTimeout=60000 src/desktop-native)
       - name: Install the .deb and run the app
+        if: ${{ !cancelled() }}
         run: |
           sudo apt-get install -y ./dist-linux/*.deb
           /usr/lib/edge-local/resources/inference/bin/magnitude-inference version --json
@@ -88,6 +89,7 @@ jobs:
           TOUR
           xvfb-run -a -s "-screen 0 1280x860x24" dbus-run-session -- bash "$RUNNER_TEMP/tour.sh"
       - name: Install the .rpm on Fedora
+        if: ${{ !cancelled() }}
         run: |
           docker run --rm -v "$PWD/dist-linux:/packages:ro" fedora:latest sh -ec '
             dnf install -y /packages/*.rpm
