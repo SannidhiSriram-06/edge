@@ -27,7 +27,11 @@ final class ServiceOwner: @unchecked Sendable {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
-        let log = NSHomeDirectory() + "/.magnitude/logs/service.log"
+        // On a Mac that never ran Edge the folder is missing, and the spawn fails to open the log.
+        let logs = NSHomeDirectory() + "/.magnitude/logs"
+        try FileManager.default.createDirectory(
+            atPath: logs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let log = logs + "/service.log"
         posix_spawn_file_actions_adddup2(&actions, pipeEnds[0], 0)
         posix_spawn_file_actions_addopen(&actions, 1, log, O_WRONLY | O_APPEND | O_CREAT, 0o600)
         posix_spawn_file_actions_adddup2(&actions, 1, 2)

@@ -1,0 +1,81 @@
+name: Edge for Mac
+
+# Builds the service, command line tool and engine that mac/build.sh bundles, with the official Bun, so they
+# run on older macOS than the builder's, and starts the service from an empty home. Publishes nothing.
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/linux-app]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.magnitude/cache
+          key: edge-catalog-headers-${{ hashFiles('inference/catalog/models.lock.json') }}
+          restore-keys: edge-catalog-headers-
+      - name: Install dependencies
+        run: |
+          rustup toolchain install
+          bun install --frozen-lockfile
+          bun packages/version/scripts/generate-version.ts --dev
+      - name: Build the engine
+        run: bun run icn:build:release
+      - name: Build the service and command line tool
+        run: |
+          echo 'import { buildAcnBinary } from "./packages/release/scripts/build/acn"
+          import { buildCliBinary } from "./packages/release/scripts/build/cli"
+          await buildCliBinary("bun-darwin-arm64")
+          await buildAcnBinary("bun-darwin-arm64")' > build-mac-service.ts
+          bun build-mac-service.ts
+          mkdir resources
+          cp bin/magnitude-service resources/
+          cp bin/magnitude-cli resources/magnitude
+          cp packages/daemon-management/dist/native/darwin-arm64/desktop-host.node resources/
+          cp -R inference/target/development resources/inference
+          tar -czf edge-mac-resources.tar.gz -C resources .
+      - name: Check that nothing needs more than macOS 15
+        run: |
+          find resources -type f -perm +111 | while read -r f; do
+            minimum=$(otool -l "$f" | awk '/minos/{print $2; exit}')
+            [ -z "$minimum" ] && continue
+            echo "$minimum $f"
+            [ "${minimum%%.*}" -le 15 ] || exit 1
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: edge-mac-resources
+          path: edge-mac-resources.tar.gz
+
+  older-macos:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-14]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: edge-mac-resources
+      - name: Start the service from an empty home
+        run: |
+          mkdir resources && tar -xzf edge-mac-resources.tar.gz -C resources
+          sw_vers -productVersion
+          resources/inference/bin/magnitude-inference version --json
+          sh mac/smoke.sh resources
