@@ -1,0 +1,35 @@
+name: Attach Edge for Linux to a release
+
+# Copies the .deb and .rpm packages of an "Edge for Linux" run onto a release, without a trip through anyone's computer.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, such as v0.3.2
+        required: true
+      run:
+        description: Id of the "Edge for Linux" run that built the packages
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      RUN: ${{ inputs.run }}
+    steps:
+      - name: Download the packages
+        run: gh run download "$RUN" -p 'edge-linux-*' -D packages
+      - name: Upload them
+        run: |
+          version=${TAG#v}
+          found=$(find packages -type f \( -name "*$version*.deb" -o -name "*$version*.rpm" \))
+          [ "$(echo "$found" | grep -c .)" = 4 ]
+          echo "$found" | while read -r file; do gh release upload "$TAG" "$file" --clobber; done
