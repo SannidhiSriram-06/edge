@@ -67,7 +67,9 @@ jobs:
         run: |
           sh linux/install.test.sh
           (cd packages/release && bunx --bun vitest run --testTimeout=60000 scripts/build src/linux-package.test.ts)
-          (cd packages/daemon-management && bunx --bun vitest run --testTimeout=60000 src/desktop-native)
+          # Named files, as upstream's Linux jobs do: running the whole directory has shut hosted runners down.
+          (cd packages/daemon-management && bunx --bun vitest run --testTimeout=60000 \
+            src/desktop-native/{application-bootstrap,linux-update-handoff,linux-update-maintenance,linux-update-maintenance-grammar,linux-update-package}.test.ts)
       - name: Install the .deb and run the app
         if: ${{ !cancelled() }}
         run: |
