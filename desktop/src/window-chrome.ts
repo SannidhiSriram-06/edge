@@ -11,4 +11,4 @@ export const windowChrome = (platform: NodeJS.Platform, dark: boolean): BrowserW
     ? { titleBarStyle: "hidden", trafficLightPosition: { x: 16, y: 14 } }
     : platform === "win32"
       ? { titleBarStyle: "hidden", titleBarOverlay: { ...windowControlColors(dark), height: 32 }, autoHideMenuBar: true }
-      : {}
+      : { autoHideMenuBar: true }

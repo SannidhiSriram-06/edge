@@ -80,6 +80,9 @@ jobs:
           edge-local > screenshots/app.log 2>&1 &
           sleep 90
           import -window root screenshots/1-first-run.png
+          # Skip the first-run welcome, at the top right of its card, so the pages can be seen.
+          xdotool mousemove 1049 136 click 1
+          sleep 3
           for page in 1 2 3 comma; do
             xdotool search --onlyvisible --name Edge windowactivate --sync key "ctrl+$page"
             sleep 8

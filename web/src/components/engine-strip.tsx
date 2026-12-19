@@ -1,3 +1,4 @@
+import { shortcut } from "../lib/shortcut"
 import { Result } from "@effect-atom/atom-react"
 import { Option } from "effect"
 import {
@@ -39,7 +40,7 @@ export function EngineStrip({ onOpenPalette }: { onOpenPalette: () => void }) {
         </span>
         <span className="tabular-nums">{formatMemoryCapacity(total - free)} of {formatMemoryCapacity(total)} in use</span>
       </>}
-      <button type="button" onClick={onOpenPalette} className="rounded-[9px] border border-slate-200 bg-card px-2 py-0.5 font-mono text-[11.5px] hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-orange-500 dark:border-slate-750 dark:hover:bg-slate-800" aria-label="Open command palette">⌘K</button>
+      <button type="button" onClick={onOpenPalette} className="rounded-[9px] border border-slate-200 bg-card px-2 py-0.5 font-mono text-[11.5px] hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-orange-500 dark:border-slate-750 dark:hover:bg-slate-800" aria-label="Open command palette">{shortcut("K")}</button>
     </span>
   </div>
 }

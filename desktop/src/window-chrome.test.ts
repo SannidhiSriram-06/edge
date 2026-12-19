@@ -10,7 +10,7 @@ it("reserves a Windows caption overlay that follows the theme", () => {
   })
   expect(windowControlColors(true)).not.toEqual(windowControlColors(false))
 })
-it("preserves Linux window-manager decorations", () => {
-  expect(windowChrome("linux", false)).toEqual({})
-  expect(windowChrome("linux", true)).toEqual({})
+it("preserves Linux window-manager decorations, without a menu bar", () => {
+  expect(windowChrome("linux", false)).toEqual({ autoHideMenuBar: true })
+  expect(windowChrome("linux", true)).toEqual({ autoHideMenuBar: true })
 })

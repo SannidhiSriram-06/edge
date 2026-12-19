@@ -1,3 +1,4 @@
+import { shortcut } from "../../lib/shortcut"
 import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { Result, useAtomSet, useAtomValue } from "@effect-atom/atom-react"
@@ -181,7 +182,7 @@ export function ChatList({ navigate, onNavigate }: { navigate: (page: Applicatio
   return <>
     {loaded && <div className="flex shrink-0 items-center justify-between pb-2 pl-3 pr-1 pt-[22px]">
       <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">Recent</span>
-      <button type="button" aria-label="Search chats" aria-expanded={search !== null} title="Search chats (⌘F)" onClick={() => setSearch(current => current === null ? "" : null)}
+      <button type="button" aria-label="Search chats" aria-expanded={search !== null} title={`Search chats (${shortcut("F")})`} onClick={() => setSearch(current => current === null ? "" : null)}
         className="inline-flex size-6 items-center justify-center rounded-xs text-slate-500 hover:bg-slate-150 focus-visible:outline-2 focus-visible:outline-orange-500 dark:hover:bg-slate-800">
         <MagnifyingGlassIcon aria-hidden="true" className="size-4" />
       </button>

@@ -1,3 +1,4 @@
+import { shortcut } from "./lib/shortcut"
 import { ChatPage } from "./components/chat"
 import { ErrorBoundary } from "./components/error-boundary"
 import { ErrorNotice, NoticeAction } from "./components/error-notice"
@@ -848,7 +849,7 @@ function NavTab({ label, name, icon: TabIcon, shortcut, current, onClick, status
 }
 /** The Chat tab, with room at its end for its status; before the window reaches the service it shows none. */
 function ChatTab({ page, onClick }: { page: MainPage; onClick?: (() => void) | undefined }) {
-  return <NavTab label="Chat" icon={ChatCircleIcon} shortcut="⌘3" current={page === "chat"} {...(onClick ? { onClick } : {})}
+  return <NavTab label="Chat" icon={ChatCircleIcon} shortcut={shortcut("3")} current={page === "chat"} {...(onClick ? { onClick } : {})}
     status={onClick ? <ChatTabStatus page={page} /> : null} />
 }
 /** The Models tab, with how many models are on this computer; before the window reaches the service it shows without a count and can't be opened yet. */
@@ -859,7 +860,7 @@ function CountedModelsTab({ current, onClick }: { current: boolean; onClick: () 
   return <ModelsTabView current={current} count={useLocalModelsSelector(modelsOnComputer, Equivalence.number)} onClick={onClick} />
 }
 function ModelsTabView({ current, count, onClick }: { current: boolean; count: Option.Option<number>; onClick?: () => void }) {
-  return <NavTab label="Models" icon={CubeIcon} shortcut="⌘1" name={Option.match(count, { onNone: () => "Models", onSome: value => value > 0 ? `Models, ${value} on this computer` : "Models" })} current={current} onClick={onClick}
+  return <NavTab label="Models" icon={CubeIcon} shortcut={shortcut("1")} name={Option.match(count, { onNone: () => "Models", onSome: value => value > 0 ? `Models, ${value} on this computer` : "Models" })} current={current} onClick={onClick}
     status={Option.isSome(count) && count.value > 0 ? <span aria-hidden="true" className="inline-block h-[20px] min-w-[20px] rounded-[8px] bg-orange-200 px-[7px] text-center text-[11.5px] font-semibold leading-[20px] tabular-nums text-orange-700 dark:bg-blue-800 dark:text-orange-400">{count.value}</span> : undefined} />
 }
 function BarButton({ label, icon: BarIcon, onClick }: { label: string; icon: Icon; onClick?: () => void }) {
@@ -882,7 +883,7 @@ function Navigation({ page, navigate, onNavigate, serviceState }: { page: MainPa
   return <nav id="desktop-navigation" className="flex min-h-0 flex-1 flex-col">
     <div className="flex shrink-0 flex-col gap-[5px] px-3.5">
       <ModelsTab current={page === "models"} onClick={open?.("models")} />
-      <NavTab label="Connections" icon={PlugIcon} shortcut="⌘2" current={page === "connections"} onClick={open?.("connections")} />
+      <NavTab label="Connections" icon={PlugIcon} shortcut={shortcut("2")} current={page === "connections"} onClick={open?.("connections")} />
       <ChatTab page={page} onClick={open?.("chat")} />
     </div>
     <div className="flex min-h-0 flex-1 flex-col">

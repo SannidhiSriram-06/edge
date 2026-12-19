@@ -1,3 +1,4 @@
+import { shortcut } from "../lib/shortcut"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Result } from "@effect-atom/atom-react"
 import { Option } from "effect"
@@ -28,11 +29,11 @@ export function CommandPalette({ open, onOpenChange, navigate }: { open: boolean
     const running = state !== null && Option.isSome(activeLocalModel(state))
     const installed = state === null ? [] : state.models.filter(model => model.acquisitionState._tag === "Installed")
     return [
-      go("models", "Go to Models", "models", "⌘1"),
-      go("connections", "Go to Connections", "connections", "⌘2"),
-      go("chat", "Go to Chat", "chat", "⌘3"),
-      go("settings", "Open Settings", "settings", "⌘,"),
-      ...(running ? [{ id: "stop", label: "Stop the loaded model", hint: "⌘.", run: () => stop() }] : []),
+      go("models", "Go to Models", "models", shortcut("1")),
+      go("connections", "Go to Connections", "connections", shortcut("2")),
+      go("chat", "Go to Chat", "chat", shortcut("3")),
+      go("settings", "Open Settings", "settings", shortcut(",")),
+      ...(running ? [{ id: "stop", label: "Stop the loaded model", hint: shortcut("."), run: () => stop() }] : []),
       ...installed.map(model => ({ id: `load-${String(model.modelId)}`, label: `Load ${formatLocalModelDisplayName(model)}`, run: () => load(model.modelId) })),
     ]
   }, [models, navigate, load, stop])

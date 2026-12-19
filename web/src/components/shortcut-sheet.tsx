@@ -1,12 +1,13 @@
+import { shortcut } from "../lib/shortcut"
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog"
 
 const SHORTCUTS = [
-  ["Command palette", "⌘K"],
-  ["Models", "⌘1"],
-  ["Connections", "⌘2"],
-  ["Chat", "⌘3"],
-  ["Search chats", "⌘F"],
-  ["Stop the loaded model", "⌘."],
+  ["Command palette", shortcut("K")],
+  ["Models", shortcut("1")],
+  ["Connections", shortcut("2")],
+  ["Chat", shortcut("3")],
+  ["Search chats", shortcut("F")],
+  ["Stop the loaded model", shortcut(".")],
   ["Send a message", "Enter"],
   ["New line", "⇧ Enter"],
   ["This list", "?"],
