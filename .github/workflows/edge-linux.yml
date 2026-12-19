@@ -16,9 +16,10 @@ jobs:
       matrix:
         include:
           - arch: x64
-            runner: ubuntu-24.04
+            runner: ubuntu-22.04
           - arch: arm64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-22.04-arm
+    # Built on 22.04 so nothing needs a newer glibc than the packages declare, as upstream builds it.
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     env:
@@ -37,7 +38,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake clang lld rpm fakeroot libarchive-tools \
-            libgtk-3-0 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 \
+            libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libxtst6 \
             xvfb xauth dbus-x11 xfwm4 xdotool imagemagick
       - uses: actions/cache@v4
         with:
