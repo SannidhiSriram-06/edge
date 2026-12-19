@@ -18,7 +18,10 @@ export const buildApplicationMenu = (platform: NodeJS.Platform, actions: {
         ] }] : []),
         { type: "separator" }, quit,
       ] }
-      : { label: "File", submenu: [quit] },
+      : { label: "File", submenu: [
+        { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => actions.open("settings") },
+        quit,
+      ] },
     { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
     { label: "View", submenu: [
       { label: "Models", click: () => actions.open("models") },
