@@ -56,7 +56,7 @@ private func repository(of modelId: String) -> String? {
                         assessment: model.servingState.assessment, supported: true, source: .catalog(model))
             } + versions.filter { if case .repository = $0.source { true } else { false } }
             repositories = Array(Set(family.compactMap { repository(of: $0.modelId) })).sorted()
-        } catch { self.error = error.localizedDescription }
+        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 
     /// Every other quant in the model's repositories, assessed by the service one repository at a time.
@@ -75,7 +75,7 @@ private func repository(of modelId: String) -> String? {
                                    source: .repository(repository: name, commit: commit, files: version.files, label: version.label))
                 }
                 scanned.insert(name)
-            } catch { self.error = "\(name): \(error.localizedDescription)" }
+            } catch { if !Task.isCancelled { self.error = "\(name): \(error.localizedDescription)" } }
         }
         scanning = nil
     }
@@ -209,8 +209,9 @@ struct VersionsView: View {
 
     @ViewBuilder private func action(_ version: Version) -> some View {
         if case .catalog(let model) = version.source, model.acquisitionState._tag != "NotInstalled" {
-            Text(["Installed", "External"].contains(model.acquisitionState._tag) ? "On this Mac" : "Downloading")
-                .font(.sans(12.5)).foregroundStyle(Palette.sageText)
+            Text(model.usable ? "On this Mac" : model.acquisitionState._tag == "InstallFailed" ? "Download failed" : "Downloading")
+                .font(.sans(12.5)).foregroundStyle(model.failureText == nil ? Palette.sageText : Palette.clayText)
+                .help(model.failureText ?? "")
         } else {
             Button("Download") { store.download(version) { await pages.refreshModels(); await store.load(modelId) } }
                 .buttonStyle(EdgeButton(height: 30))

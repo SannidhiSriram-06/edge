@@ -112,7 +112,7 @@ struct Upload: Identifiable {
             models = served.data
             defaults = try await Service.shared.query("ListChatModelDefaults")
             if model == nil, let first = models.first { choose(model: chats.isEmpty ? first.id : (UserDefaults.standard.string(forKey: "model") ?? first.id)) }
-        } catch { self.error = error.localizedDescription }
+        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 
     func more() { limit = 100; Task { await refresh() } }

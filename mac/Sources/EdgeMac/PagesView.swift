@@ -97,14 +97,22 @@ import SwiftUI
     }
 
     private func load(_ work: () async throws -> Void) async {
-        do { try await work() } catch { self.error = error.localizedDescription }
+        do { try await work() } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 
+    private var pollError: String?
+
     func refreshModels() async {
-        await load {
+        do {
             let catalog: Catalog = try await Service.shared.query("GetModelCatalog")
             models = catalog.models?.map(\.product) ?? []
             hardware = try await Service.shared.query("GetLocalInferenceEnvironment")
+            if error == pollError { error = nil }
+            pollError = nil
+        } catch {
+            if Task.isCancelled { return }
+            pollError = error.localizedDescription
+            self.error = pollError
         }
     }
 
@@ -148,6 +156,7 @@ import SwiftUI
     }
 
     func act(_ tag: String, _ payload: [String: Any], then: @escaping () async -> Void) {
+        error = nil
         Task {
             await load { try await Service.shared.call(tag, payload) }
             await then()
@@ -155,14 +164,12 @@ import SwiftUI
     }
 }
 
-private let installedStates = ["Installed", "External"]
-
 struct ModelsPage: View {
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var store: PagesStore
     @ObservedObject var chat: ChatStore
 
-    private var installed: [LocalModel] { store.models.filter { installedStates.contains($0.acquisitionState._tag) } }
+    private var installed: [LocalModel] { store.models.filter(\.usable) }
     private var serving: LocalModel? { installed.first { $0.acquisitionState.residencyState?._tag == "Ready" } }
     private var listed: [LocalModel] {
         let all = store.tab == "Explore"
@@ -269,6 +276,9 @@ struct ModelsPage: View {
                 Text([model.presentation.variantLabel, model.servingState.assessment?.served?.contextLength.map { "\(contextLabel($0)) context" },
                       model.servingState.assessment?.wordsPerSecond.map { "~\($0) words/s" }].compactMap { $0 }.joined(separator: " · "))
                     .font(.mono(12)).foregroundStyle(Palette.faint)
+                if let failure = model.failureText {
+                    Text(failure).font(.sans(12.5)).foregroundStyle(Palette.clayText).fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer()
             Text(formatBytes(model.storageBytes > 0 ? model.storageBytes : model.acquisitionState.progress?.totalBytes ?? 0)).font(.mono(13)).foregroundStyle(Palette.soft).frame(width: 80, alignment: .leading)
@@ -292,7 +302,17 @@ struct ModelsPage: View {
         case "NotInstalled":
             Button("Download") { act("SyncLocalModel", model) }.buttonStyle(EdgeButton(height: 36))
                 .disabled(model.servingState.assessment?._tag == "DoesNotFit")
-        case "Installed", "External":
+        case "InstallFailed":
+            Button("Retry") { retry(model) }.buttonStyle(EdgeButton(height: 36))
+            Button("Dismiss") { act("AcknowledgeLocalModelSyncFailure", model) }.buttonStyle(EdgeButton(kind: .ghost, height: 36))
+        case "Installing":
+            transfer(state.progress, "Downloading")
+            Button("Cancel") { act("CancelLocalModelSync", model) }.buttonStyle(EdgeButton(height: 36))
+        case "Removing":
+            Text("Removing…").font(.sans(13)).foregroundStyle(Palette.faint)
+        case "Unavailable":
+            trash(model)
+        default:
             let residency = state.residencyState
             switch residency?._tag {
             case "Ready":
@@ -304,20 +324,49 @@ struct ModelsPage: View {
             case "Stopping":
                 Text("Stopping…").font(.sans(13)).foregroundStyle(Palette.faint)
             default:
-                if residency?._tag == "Failed" { Text("Failed").font(.sans(13)).foregroundStyle(Palette.clayText) }
-                Button("Load") { act("LoadLocalModel", model) }.buttonStyle(EdgeButton(height: 36))
+                switch state._tag {
+                case "Updating":
+                    transfer(state.progress, "Updating")
+                    Button("Cancel") { act("CancelLocalModelSync", model) }.buttonStyle(EdgeButton(height: 36))
+                case "Optimizing":
+                    Text(state.progress.flatMap { p in p.total.flatMap { $0 > 0 ? "Tuning \(p.completed ?? 0)/\($0)" : nil } } ?? "Tuning…")
+                        .font(.mono(12)).foregroundStyle(Palette.soft).help("A one-time tuning of this model for your Mac")
+                    Button("Load") { act("LoadLocalModel", model) }.buttonStyle(EdgeButton(height: 36))
+                case "UpdateAvailable":
+                    Button("Update") { act("SyncLocalModel", model) }.buttonStyle(EdgeButton(kind: .ghost, height: 36))
+                    Button("Load") { act("LoadLocalModel", model) }.buttonStyle(EdgeButton(height: 36))
+                case "UpdateFailed":
+                    Button("Dismiss") { act("AcknowledgeLocalModelSyncFailure", model) }.buttonStyle(EdgeButton(kind: .ghost, height: 36))
+                    Button("Load") { act("LoadLocalModel", model) }.buttonStyle(EdgeButton(height: 36))
+                default:
+                    Button("Load") { act("LoadLocalModel", model) }.buttonStyle(EdgeButton(height: 36))
+                }
             }
-            if state._tag == "Installed" {
-                Button { store.removing = model } label: { Image(systemName: "trash") }.buttonStyle(EdgeButton(kind: .ghost, height: 34, square: true)).help("Remove")
-            }
-        default:
-            if let done = state.progress?.completedBytes, let total = state.progress?.totalBytes, total > 0 {
-                ProgressView(value: done / total).tint(Palette.clay).frame(width: 80)
-                Text("\(Int(done / total * 100))%").font(.mono(12))
-            } else {
-                Text(state._tag).font(.sans(13)).foregroundStyle(Palette.faint)
-            }
-            Button("Cancel") { act("CancelLocalModelSync", model) }.buttonStyle(EdgeButton(height: 36))
+            if state._tag != "External" { trash(model) }
+        }
+    }
+
+    private func trash(_ model: LocalModel) -> some View {
+        Button { store.removing = model } label: { Image(systemName: "trash") }.buttonStyle(EdgeButton(kind: .ghost, height: 34, square: true)).help("Remove")
+    }
+
+    @ViewBuilder private func transfer(_ progress: LocalModel.Progress?, _ verb: String) -> some View {
+        if let done = progress?.completedBytes, let total = progress?.totalBytes, total > 0 {
+            ProgressView(value: done / total).tint(Palette.clay).frame(width: 80)
+            Text("\(Int(done / total * 100))%").font(.mono(12))
+        } else {
+            Text("\(verb)…").font(.sans(13)).foregroundStyle(Palette.faint)
+        }
+    }
+
+    private func retry(_ model: LocalModel) {
+        store.error = nil
+        Task {
+            do {
+                try await Service.shared.call("AcknowledgeLocalModelSyncFailure", ["modelId": model.modelId])
+                try await Service.shared.call("SyncLocalModel", ["modelId": model.modelId])
+            } catch { store.error = error.localizedDescription }
+            await store.refreshModels()
         }
     }
 }

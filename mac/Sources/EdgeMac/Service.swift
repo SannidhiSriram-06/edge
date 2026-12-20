@@ -35,14 +35,17 @@ actor Service {
     private func connect() async throws -> String {
         if let instance { return instance }
         var found = try? await health()
+        // A service answering that this app did not start belongs to Magnitude.
+        let borrowed = found != nil && !owner.isRunning
+        if borrowed { await MainActor.run { AppModel.shared.otherService = true } }
         if found == nil && !owner.isRunning { try owner.start() }
         for _ in 0..<120 where found?.ready != true {
             try await Task.sleep(for: .milliseconds(500))
             found = try? await health()
         }
-        guard let found, found.ready else { throw ServiceError(message: "The Edge service did not start.") }
+        guard let found, found.ready else { throw ServiceError(message: "The Edge service did not start. Quit Magnitude or anything else using port 10100, then reopen Edge. Details are in ~/.magnitude/logs/service.log.") }
         guard found.rpcVersion == rpcVersion else {
-            throw ServiceError(message: "The service speaks protocol \(found.rpcVersion); this app needs \(rpcVersion). Update both to the same version.")
+            throw ServiceError(message: "The service speaks protocol \(found.rpcVersion); this app needs \(rpcVersion). Update both to the same version, or quit Magnitude and reopen Edge.")
         }
         instance = found.id
         return found.id

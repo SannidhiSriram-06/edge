@@ -158,12 +158,12 @@ struct ServableModels: Decodable {
 struct LocalModel: Decodable, Identifiable {
     struct Developer: Decodable { let name: String; let country: String? }
     struct Presentation: Decodable { let displayName: String; let variantLabel: String?; let description: String?; let developer: Developer? }
-    struct Progress: Decodable { let stage: String?; let completedBytes: Double?; let totalBytes: Double? }
+    struct Progress: Decodable { let stage: String?; let completedBytes: Double?; let totalBytes: Double?; let completed: Int?; let total: Int? }
     struct Failure: Decodable { let message: String? }
     struct Residency: Decodable { let _tag: String; let stage: String?; let fraction: Double?; let failure: Failure? }
     struct Installation: Decodable { let primaryPath: String? }
     struct Acquisition: Decodable { let _tag: String; let progress: Progress?; let residencyState: Residency?; let installation: Installation?; let failure: Tagged? }
-    struct Tagged: Decodable { let _tag: String; let message: String? }
+    struct Tagged: Decodable { let _tag: String; let message: String?; let requiredBytes: Double?; let availableBytes: Double? }
     struct Serving: Decodable { let assessment: Assessment? }
     let modelId: String
     let presentation: Presentation
@@ -171,6 +171,35 @@ struct LocalModel: Decodable, Identifiable {
     let servingState: Serving
     let storageBytes: Double
     var id: String { modelId }
+
+    /// The model's files are on this Mac and it can be loaded, whatever else is happening to it.
+    var usable: Bool {
+        ["Installed", "External", "UpdateAvailable", "Updating", "UpdateFailed", "Optimizing", "OptimizationPending", "RemoveFailed"]
+            .contains(acquisitionState._tag)
+    }
+
+    /// Why the last download, update, removal or load failed, in words for the person.
+    var failureText: String? {
+        if acquisitionState.residencyState?._tag == "Failed" {
+            return acquisitionState.residencyState?.failure?.message ?? "The model couldn't be loaded."
+        }
+        if acquisitionState._tag == "RemoveFailed" { return acquisitionState.failure?.message ?? "The model couldn't be removed." }
+        if acquisitionState._tag == "Unavailable" { return acquisitionState.failure?.message ?? "Edge can't read this model's files." }
+        guard ["InstallFailed", "UpdateFailed"].contains(acquisitionState._tag), let failure = acquisitionState.failure else { return nil }
+        switch failure._tag {
+        case "Interrupted": return "The download was interrupted. Retry to continue."
+        case "InsufficientDiskSpace":
+            let short = max(0, (failure.requiredBytes ?? 0) - (failure.availableBytes ?? 0))
+            return "Not enough disk space. Free at least \(formatBytes(short)) and retry."
+        case "SourceUnavailable": return "This model is not available from its source."
+        case "HuggingFaceAccessRequired": return "Hugging Face restricts this model. Sign in under Settings, request access on its page, then retry."
+        case "NetworkUnavailable": return "Couldn't reach Hugging Face. Check your connection and retry."
+        case "ProxyAuthenticationRequired": return "Your proxy asked for a password. Check the system proxy settings and retry."
+        case "CorruptDownload": return "The downloaded file failed its check. Retry the download."
+        case "LocalStorageFailure": return "Edge couldn't write the model to disk. Check disk access and retry."
+        default: return failure.message ?? "The download failed (\(failure._tag))."
+        }
+    }
 }
 /// The engine's verdict on a model version for this Mac: what it takes and how fast it should run.
 struct Assessment: Decodable {

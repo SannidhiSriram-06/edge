@@ -11,6 +11,7 @@ release="${EDGE_RELEASE_URL:-https://api.github.com/repos/SannidhiSriram-06/edge
 fail() { echo "Edge update: $*" >&2; exit 1; }
 
 [ "$(uname -sm)" = "Darwin arm64" ] || fail "Edge runs on Apple silicon Macs only."
+[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 15 ] || fail "Edge needs macOS 15 or later."
 
 work=$(mktemp -d)
 staged="$app.new"

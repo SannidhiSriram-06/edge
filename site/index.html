@@ -47,14 +47,14 @@
 
   <main id="main">
     <section class="hero">
-      <span class="pill clay">Edge 0.3.2 for Apple silicon</span>
+      <span class="pill clay">Edge 0.3.3 for Apple silicon</span>
       <h1>Open models, <em>on your own Mac.</em></h1>
       <p class="lede">A native app for chatting with AI models that run on your computer. Your chats and models stay with you, and Edge shows what each one costs in memory.</p>
       <div class="actions">
-        <a class="btn primary" href="https://github.com/SannidhiSriram-06/edge/releases/download/v0.3.2/Edge-0.3.2-arm64.dmg">Download for Mac</a>
+        <a class="btn primary" href="https://github.com/SannidhiSriram-06/edge/releases/download/v0.3.3/Edge-0.3.3-arm64.dmg">Download for Mac</a>
         <a class="btn" href="https://github.com/SannidhiSriram-06/edge">View on GitHub</a>
       </div>
-      <p class="meta">macOS 14 or later &middot; M1 or later &middot; .dmg</p>
+      <p class="meta">macOS 15 or later &middot; M1 or later &middot; .dmg</p>
       <figure class="shot">
         <img class="on-light" src="/img/chat-light.jpg" width="1429" height="840" alt="A chat in Edge answered by Mistral 7B running on the Mac, with its speed under the reply">
         <img class="on-dark" src="/img/chat-dark.jpg" width="1429" height="840" alt="A chat in Edge answered by Mistral 7B running on the Mac, with its speed under the reply">
@@ -62,11 +62,11 @@
     </section>
 
     <section id="new" class="block">
-      <h2>New in <em>0.3.1</em></h2>
+      <h2>New in <em>0.3.3</em></h2>
       <ul class="cards">
-        <li class="card"><span class="pill clay">New</span><h3>Mistral 5</h3><p>The engine now supports Mistral 5 (NemoChonk) Nano 95B and Flash 422B. They are very large (the smallest Nano file is about 30 GB) and we have not run one ourselves.</p></li>
-        <li class="card"><span class="pill clay">Fixed</span><h3>More models load</h3><p>Mistral 7B Instruct and other SentencePiece vocabularies with an unknown token load instead of failing. Llama 3.1 and 3.2 files that scale rotary in the payload or tie the head now run.</p></li>
-        <li class="card"><span class="pill clay">New</span><h3>A current engine</h3><p>Magnitude 0.3.38 underneath, with faster Mistral 5 prompt reading and generation, and fixes for memory use on Macs. Explore can now sort and filter Hugging Face results.</p></li>
+        <li class="card"><span class="pill clay">Fixed</span><h3>Downloads say what went wrong</h3><p>A failed download or update now shows the reason, with Retry or Dismiss. A model with an update waiting can still be loaded.</p></li>
+        <li class="card"><span class="pill clay">Fixed</span><h3>No false errors</h3><p>Changing the accent or text size no longer leaves an error on the Models page.</p></li>
+        <li class="card"><span class="pill clay">New</span><h3>Magnitude warning</h3><p>Edge now says so when Magnitude is already running, and names macOS 15 as the minimum it needs.</p></li>
       </ul>
     </section>
 
@@ -104,11 +104,14 @@
     <section id="download" class="block">
       <h2>Get <em>Edge.</em></h2>
       <div class="card download">
-        <div><h3>Edge 0.3.2 for Mac</h3><p>Apple silicon only. Intel Macs, Windows and Linux are not built yet.</p></div>
-        <a class="btn primary" href="https://github.com/SannidhiSriram-06/edge/releases/download/v0.3.2/Edge-0.3.2-arm64.dmg">Download .dmg</a>
+        <div><h3>Edge 0.3.3 for Mac</h3><p>macOS 15 or later, Apple silicon. Intel Macs and Windows are not built.</p></div>
+        <a class="btn primary" href="https://github.com/SannidhiSriram-06/edge/releases/download/v0.3.3/Edge-0.3.3-arm64.dmg">Download .dmg</a>
       </div>
-      <p class="intro">Drag Edge into Applications, then open it from there. It is signed ad hoc and not notarized, so macOS warns the first time: allow it under System Settings &rarr; Privacy &amp; Security, or run this once.</p>
+      <p class="intro">Drag Edge into Applications. It is not notarized by Apple, so macOS blocks a downloaded copy: run this once in Terminal, then open it.</p>
       <pre><code>xattr -dr com.apple.quarantine /Applications/Edge.app</code></pre>
+      <p class="intro"><strong>Do not run Edge and Magnitude at the same time.</strong> They share one folder and one port.</p>
+      <p class="intro">Linux (experimental, x64 and arm64, Ubuntu, Debian or Fedora) installs with the command below. No model has been run on it yet.</p>
+      <pre><code>curl -fsSL https://raw.githubusercontent.com/SannidhiSriram-06/edge/main/linux/install.sh | sh</code></pre>
       <p class="intro">The first time a model loads, Edge tunes its kernels to your Mac, which takes a few minutes. There are no automatic updates.</p>
     </section>
   </main>

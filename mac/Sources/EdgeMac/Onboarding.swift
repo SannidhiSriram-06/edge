@@ -16,8 +16,13 @@ struct Recommendations: Decodable {
 
     func load() async {
         struct State: Decodable { let onboarding: String }
+        var state: State?
+        while state == nil && !Task.isCancelled {
+            state = try? await Service.shared.query("GetOnboarding", as: State.self)
+            if state == nil { try? await Task.sleep(for: .seconds(2)) }
+        }
         do {
-            pending = (try await Service.shared.query("GetOnboarding", as: State.self)).onboarding == "Pending"
+            pending = state?.onboarding == "Pending"
             guard pending else { return }
             let list: Recommendations = try await Service.shared.query("GetRecommendations", timeout: 180)
             recommended = Array(list.models.filter { $0.chosen != nil }.prefix(3))

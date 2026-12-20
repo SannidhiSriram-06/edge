@@ -1,5 +1,7 @@
 # Edge for Mac (SwiftUI)
 
+Runs on macOS 15 or later (the bundled engine needs it), Apple silicon.
+
 A native client for the Edge service, styled after the "warm and squircle" redesign.
 
 Build with `./build.sh`, then `./package.sh` for the disk image (Command Line Tools are enough). The build

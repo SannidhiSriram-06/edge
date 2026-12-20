@@ -8,6 +8,7 @@ import SwiftUI
     let onboarding = OnboardingStore()
     @Published var page = "chat"
     @Published var settings = false
+    @Published var otherService = false
     @Published var palette = false
     @Published var query = ""
     @Published var searching = false
@@ -173,7 +174,7 @@ struct CommandPalette: View {
             ("Keyboard shortcuts", "keyboard", { app.showHelp() }),
         ]
         if chat.loaded { list.append(("Stop the loaded model", "eject", { app.pages.act("StopActiveLocalModel", [:]) {} })) }
-        list += app.pages.models.filter { ["Installed", "External"].contains($0.acquisitionState._tag) }.map { model in
+        list += app.pages.models.filter(\.usable).map { model in
             ("Load \(model.presentation.displayName)", "arrow.up.circle", { app.pages.act("LoadLocalModel", ["modelId": model.modelId]) {} })
         }
         list += chat.models.map { model in ("Chat with \(model.name)", "cpu", { chat.newChat(); chat.choose(model: model.id); app.show("chat") }) }
@@ -224,6 +225,16 @@ struct Root: View {
             HStack(spacing: 0) {
                 Sidebar(app: app, chat: chat)
                 VStack(spacing: 0) {
+                    if app.otherService {
+                        HStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle")
+                            Text("Magnitude is running. Edge and Magnitude share one folder and port, so don't use them at the same time. Quit both, then open only Edge.")
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            Button("Dismiss") { app.otherService = false }.buttonStyle(EdgeButton(kind: .ghost, height: 28))
+                        }
+                        .font(.sans(13)).foregroundStyle(Palette.clayText).padding(.horizontal, 20).padding(.vertical, 10).background(Palette.claySoft)
+                    }
                     Group {
                         switch app.page {
                         case "models": ModelsPage(store: app.pages, chat: chat)
