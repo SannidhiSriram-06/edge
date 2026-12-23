@@ -116,7 +116,7 @@ Still stuck? [Open an issue](https://github.com/SannidhiSriram-06/edge/issues) a
 
 ## What changed from Magnitude
 
-Edge is based on Magnitude 0.3.38.
+Edge is based on Magnitude 0.3.19, with upstream changes merged through 0.3.39 and a few later commits.
 
 - A native SwiftUI Mac app, with its own design, instead of an Electron one.
 - A Models page built around memory, and Hugging Face search with size, speed and fit.

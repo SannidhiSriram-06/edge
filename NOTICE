@@ -2,7 +2,8 @@ Edge
 Copyright 2026 SannidhiSriram-06
 
 Edge is a modified version of Magnitude (https://github.com/magnitudedev/magnitude),
-based on Magnitude 0.3.19.
+based on Magnitude 0.3.19, with upstream changes merged through 0.3.39 and a few
+later commits.
 
 Magnitude
 Copyright 2026 Magnitude AI Inc.
