@@ -19,7 +19,7 @@ const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const admission = yield* MacUpdateAdmission
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-installer-helper-" })
-  const bundle = join(root, "Magnitude.app"), resources = join(bundle, "Contents/Resources"), stateDirectory = join(root, "state")
+  const bundle = join(root, "Edge.app"), resources = join(bundle, "Contents/Resources"), stateDirectory = join(root, "state")
   yield* fs.makeDirectory(resources, { recursive: true })
   yield* fs.makeDirectory(stateDirectory, { mode: 0o700 })
   for (const name of ["magnitude", "desktop-host.node", "magnitude-command", "magnitude-extract"]) yield* fs.writeFileString(join(resources, name), name)

@@ -159,10 +159,10 @@ describe("update alert description", () => {
     const description = updateAlertDescription(snapshot({
       _tag: "InstallationFailed",
       version: "0.3.46",
-      message: "Could not update Magnitude because the installation folder contains unexpected or modified files.",
+      message: "Could not update Edge because the installation folder contains unexpected or modified files.",
     }))
     expect(description).toBe(
-      "Could not update Magnitude because the installation folder contains unexpected or modified files. Retry it, or discard its download.",
+      "Could not update Edge because the installation folder contains unexpected or modified files. Retry it, or discard its download.",
     )
   })
 

@@ -332,7 +332,7 @@ export const failureHeadline = (failure: ModelCallFailure): string => {
     case "auth":
       return "Authentication with the model provider failed."
     case "transport":
-      return "Magnitude couldn’t reach the inference service."
+      return "Edge couldn’t reach the inference service."
     case "invalid_request":
       return failure.message
     case "invalid_response":

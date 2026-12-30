@@ -64,7 +64,7 @@ export const localModelSourceTag = (model: LocalModel): Option.Option<string> =>
   Option.orElse(
     model.presentation.sourceLabel,
     () => installedAcquisition(model.acquisitionState)?.installation.ownership === "Magnitude"
-      ? Option.some("Magnitude")
+      ? Option.some("Edge")
       : Option.none(),
   )
 

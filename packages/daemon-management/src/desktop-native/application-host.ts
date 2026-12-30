@@ -22,7 +22,7 @@ export const makeDesktopApplicationHost = (developmentRepository: Option.Option<
 }) => {
   const development = Option.isSome(developmentRepository)
   const desktopIsolatedProfile = development || process.env.MAGNITUDE_DEV_DATA_DIR !== undefined
-  const desktopDataDirectory = process.env.MAGNITUDE_DEV_DATA_DIR ?? join(homedir(), development ? ".magnitude-desktop-dev" : ".magnitude")
+  const desktopDataDirectory = process.env.MAGNITUDE_DEV_DATA_DIR ?? join(homedir(), development ? ".edge-desktop-dev" : ".edge")
   const desktopServicePort = resolveServicePort({
     dataDirectory: desktopDataDirectory,
     isolated: desktopIsolatedProfile,
@@ -32,7 +32,7 @@ export const makeDesktopApplicationHost = (developmentRepository: Option.Option<
   const desktopServiceOrigin = `http://127.0.0.1:${desktopServicePort}`
   const developmentAddon = Option.map(developmentRepository, repository => join(repository, `packages/daemon-management/dist/native/win32-${process.arch}/desktop-host.node`))
   const hostNative = windowsNative?.host ?? Option.match(developmentAddon, {
-    onNone: () => Layer.effect(NativeHost, Effect.fail(new NativeHostUnavailable({ message: "The CLI installation is missing its native Windows adapter. Reinstall Magnitude CLI." }))),
+    onNone: () => Layer.effect(NativeHost, Effect.fail(new NativeHostUnavailable({ message: "The CLI installation is missing its native Windows adapter. Reinstall Edge CLI." }))),
     onSome: nativeHostLayer,
   })
   const processObserver = windowsNative?.observer ?? Option.match(developmentAddon, {
@@ -43,7 +43,7 @@ export const makeDesktopApplicationHost = (developmentRepository: Option.Option<
   const windowsExecutable = Effect.gen(function* () {
     const resources = dirname(process.execPath)
     if (basename(resources).toLowerCase() === "resources") {
-      const bundledApplication = join(dirname(resources), "Magnitude.exe")
+      const bundledApplication = join(dirname(resources), "Edge.exe")
       const exists = yield* Effect.tryPromise(() => access(bundledApplication)).pipe(
         Effect.as(true), Effect.orElseSucceed(() => false),
       )
@@ -52,7 +52,7 @@ export const makeDesktopApplicationHost = (developmentRepository: Option.Option<
     const directory = yield* localAppDataDirectory.pipe(
       Effect.mapError(error => new ApplicationLaunchFailed({ message: error.message })),
     )
-    return join(directory, "Programs/Magnitude/Magnitude.exe")
+    return join(directory, "Programs/Edge/Edge.exe")
   })
   const applicationDataDirectory = Effect.succeed(desktopDataDirectory)
   const stateDirectory = applicationDataDirectory.pipe(Effect.flatMap(dataDirectory =>
@@ -60,15 +60,15 @@ export const makeDesktopApplicationHost = (developmentRepository: Option.Option<
   const endpoint = process.platform === "win32" ? stateDirectory.pipe(Effect.flatMap(directory => Effect.flatMap(NativeHost, native => native.inspectEndpoint(directory))),
     Effect.provide(hostNative),
     Effect.mapError(error => new ApplicationControlFailed({ message: error.message })),
-    Effect.flatMap(Option.match({ onNone: () => Effect.fail(new ApplicationControlUnavailable({ message: "Magnitude desktop is not running" })), onSome: Effect.succeed })),
+    Effect.flatMap(Option.match({ onNone: () => Effect.fail(new ApplicationControlUnavailable({ message: "Edge desktop is not running" })), onSome: Effect.succeed })),
   ) : stateDirectory.pipe(Effect.map(directory => join(directory, "application.sock")), Effect.mapError(error => new ApplicationControlFailed({ message: error.message })))
-  const exists = (path: string) => Effect.tryPromise({ try: () => access(path), catch: () => new ApplicationLaunchFailed({ message: `Magnitude desktop is not installed at ${path}. Install the Magnitude desktop app before starting inference.` }) })
+  const exists = (path: string) => Effect.tryPromise({ try: () => access(path), catch: () => new ApplicationLaunchFailed({ message: `Edge desktop is not installed at ${path}. Install the Edge desktop app before starting inference.` }) })
 
   const desktopApplication = makeApplicationClient({
     request: intent => endpoint.pipe(Effect.flatMap(path => requestApplication(path, intent))),
     launch: (intent, observe) => Effect.gen(function* () {
       if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
-        return yield* new ApplicationLaunchFailed({ message: "Magnitude requires a graphical user session. Start the desktop app in your desktop session." })
+        return yield* new ApplicationLaunchFailed({ message: "Edge requires a graphical user session. Start the desktop app in your desktop session." })
       }
       const requireLaunchSession = process.platform === "win32" ? Effect.flatMap(NativeHost, native => native.requireInteractiveDesktop).pipe(
         Effect.provide(hostNative), Effect.mapError(error => new ApplicationLaunchFailed({ message: error.message })),
@@ -112,12 +112,12 @@ export const makeDesktopApplicationHost = (developmentRepository: Option.Option<
     if (Option.isNone(snapshot)) return
     if (process.platform === "win32") return yield* Effect.gen(function* () {
       const observer = yield* WindowsProcessObserver
-      const pid = yield* Schema.decodeUnknown(WindowsProcessId)(snapshot.value.pid).pipe(Effect.mapError(() => new ApplicationLaunchFailed({ message: "Magnitude returned an invalid Windows process identity." })))
+      const pid = yield* Schema.decodeUnknown(WindowsProcessId)(snapshot.value.pid).pipe(Effect.mapError(() => new ApplicationLaunchFailed({ message: "Edge returned an invalid Windows process identity." })))
       const initial = yield* observer.observe(pid)
       if (Option.isNone(initial)) return
       if (yield* initial.value.exited) return
       const reply = yield* desktopApplication.quit
-      if (reply.pid !== pid) return yield* new ApplicationLaunchFailed({ message: "The Magnitude application changed while quitting. Check its current status." })
+      if (reply.pid !== pid) return yield* new ApplicationLaunchFailed({ message: "The Edge application changed while quitting. Check its current status." })
       yield* initial.value.awaitExit
     }).pipe(Effect.provide(processObserver), Effect.mapError(error => new ApplicationLaunchFailed({ message: error.message })))
     const initial = yield* ProcessGroupControllerLive.inspect(snapshot.value.pid)
@@ -128,7 +128,7 @@ export const makeDesktopApplicationHost = (developmentRepository: Option.Option<
       if (Option.isNone(current) || current.value.processStartIdentity !== initial.value.processStartIdentity) return
       yield* Effect.sleep("100 millis")
     }
-  })).pipe(Effect.timeoutFail({ duration: "45 seconds", onTimeout: () => new ApplicationLaunchFailed({ message: "Magnitude has not finished quitting. Open the app for cleanup details; the CLI will not kill its service independently." }) }))
+  })).pipe(Effect.timeoutFail({ duration: "45 seconds", onTimeout: () => new ApplicationLaunchFailed({ message: "Edge has not finished quitting. Open the app for cleanup details; the CLI will not kill its service independently." }) }))
 
   const readDesktopLoginStartup = endpoint.pipe(Effect.flatMap(path => requestLoginStartup(path, "read")))
   const setDesktopLoginStartup = (enabled: boolean) => desktopApplication.ensure().pipe(

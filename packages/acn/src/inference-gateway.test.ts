@@ -26,7 +26,7 @@ describe("Anthropic inference gateway", () => {
     const model = "hf:unsloth/Qwen-GGUF/quants/Qwen-Q4.gguf"
     let forwarded: Request | undefined
     await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -50,7 +50,7 @@ describe("Anthropic inference gateway", () => {
   test("rewrites reserved local aliases and replaces caller credentials", async () => {
     let forwarded: Request | undefined
     const result = await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages", {
         method: "POST",
         headers: {
           authorization: "Bearer caller-token",
@@ -90,7 +90,7 @@ describe("Anthropic inference gateway", () => {
 }`
     let forwardedBody = ""
     await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body,
@@ -112,7 +112,7 @@ describe("Anthropic inference gateway", () => {
     const body = '{ "model": "claude-sonnet-4-5", "max_tokens": 4, "messages": [] }'
     let forwarded: Request | undefined
     await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages", {
         method: "POST",
         headers: {
           "x-api-key": "anthropic-key",
@@ -133,10 +133,10 @@ describe("Anthropic inference gateway", () => {
     expect(await forwarded?.text()).toBe(body)
   })
 
-  test("forwards Claude models carrying Magnitude's placeholder credential directly to ICN for resolution", async () => {
+  test("forwards Claude models carrying Edge's placeholder credential directly to ICN for resolution", async () => {
     const requests: Array<Request> = []
     const response = await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages?beta=true", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages?beta=true", {
         method: "POST",
         headers: { authorization: "Bearer magnitude-local", "content-type": "application/json" },
         body: '{"model":"claude-opus-5","max_tokens":4,"messages":[]}',
@@ -161,7 +161,7 @@ describe("Anthropic inference gateway", () => {
   test("forwards placeholder requests with omitted model directly to ICN", async () => {
     const requests: Array<Request> = []
     const response = await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages", {
         method: "POST",
         headers: { "x-api-key": "magnitude-local", "content-type": "application/json" },
         body: '{"max_tokens":4,"messages":[]}',
@@ -185,7 +185,7 @@ describe("Anthropic inference gateway", () => {
     const body = '{"model":"claude-sonnet-5","messages":[]}'
     let forwarded: Request | undefined
     await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages", {
         method: "POST",
         headers: { authorization: "Bearer sk-ant-oat-user" },
         body,
@@ -206,7 +206,7 @@ describe("Anthropic inference gateway", () => {
     const upstreamBody = '{"model":"claude-upstream","future":true}'
     let forwarded: Request | undefined
     const upstream = await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages/count_tokens?beta=1", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages/count_tokens?beta=1", {
         method: "POST",
         body: upstreamBody,
       }),
@@ -225,7 +225,7 @@ describe("Anthropic inference gateway", () => {
 
     let localForwarded: Request | undefined
     const local = await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages/count_tokens", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages/count_tokens", {
         method: "POST",
         body: '{"model":"anthropic-local/local:model"}',
       }),
@@ -245,7 +245,7 @@ describe("Anthropic inference gateway", () => {
 
   test("bounds classification before parsing and rejects ambiguous model keys", async () => {
     const oversized = await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages", {
         method: "POST",
         headers: {
           "content-length": String(MAX_ANTHROPIC_ROUTING_BODY_BYTES + 1),
@@ -265,7 +265,7 @@ describe("Anthropic inference gateway", () => {
       MAX_ANTHROPIC_ROUTING_BODY_BYTES + 1,
     ).buffer
     const actualOversized = await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages", {
         method: "POST",
         body: actualOversizedBody,
       }),
@@ -275,7 +275,7 @@ describe("Anthropic inference gateway", () => {
     expect(actualOversized.status).toBe(413)
 
     const duplicate = await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages", {
         method: "POST",
         body: '{"model":"claude-one","model":"claude-two"}',
       }),
@@ -287,7 +287,7 @@ describe("Anthropic inference gateway", () => {
 
   test("projects ICN models into Claude-compatible local aliases", async () => {
     const response = await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/models", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/models", {
         headers: { "anthropic-version": "2023-06-01" },
       }),
       icn,
@@ -342,7 +342,7 @@ describe("Anthropic inference gateway", () => {
     }
     const fetchCatalog = async () => Response.json(catalog)
     const first = await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/models?limit=2"),
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/models?limit=2"),
       icn,
       fetchCatalog,
     )
@@ -356,7 +356,7 @@ describe("Anthropic inference gateway", () => {
     })
     const second = await proxyAnthropicInferenceRequest(
       new Request(
-        "http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/models?limit=2&after_id=anthropic-local%2Fb",
+        "http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/models?limit=2&after_id=anthropic-local%2Fb",
       ),
       icn,
       fetchCatalog,
@@ -370,7 +370,7 @@ describe("Anthropic inference gateway", () => {
   test("answers the optional warm-up probe without touching either backend", async () => {
     let called = false
     const response = await proxyAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/api/hello", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/api/hello", {
         method: "HEAD",
       }),
       icn,
@@ -390,7 +390,7 @@ describe("Codex inference gateway", () => {
     let forwarded: Request | undefined
     let decompress: boolean | undefined
     const response = await proxyCodexInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses?beta=true", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses?beta=true", {
         method: "POST",
         headers: {
           authorization: "Bearer chatgpt-token",
@@ -417,7 +417,7 @@ describe("Codex inference gateway", () => {
   test("routes API-key requests to the public OpenAI v1 origin", async () => {
     let forwarded = ""
     await proxyCodexInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", {
         method: "POST",
         headers: { authorization: "Bearer sk-test" },
         body: '{"model":"gpt-5.6-sol"}',
@@ -434,7 +434,7 @@ describe("Codex inference gateway", () => {
   test("removes ICN-owned response references before an upstream HTTP turn", async () => {
     let forwarded: Request | undefined
     await proxyCodexInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", {
         method: "POST",
         headers: { authorization: "Bearer sk-test", "content-type": "application/json" },
         body: JSON.stringify({
@@ -467,7 +467,7 @@ describe("Codex inference gateway", () => {
 }`
     let forwarded: Request | undefined
     await proxyCodexInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", {
         method: "POST",
         headers: {
           authorization: "Bearer openai-secret",
@@ -497,7 +497,7 @@ describe("Codex inference gateway", () => {
     const compressed = Bun.zstdCompressSync(decoded)
     let forwarded: Request | undefined
     await proxyCodexInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", {
         method: "POST",
         headers: { "content-encoding": "zstd" },
         body: Uint8Array.from(compressed).buffer,
@@ -518,7 +518,7 @@ describe("Codex inference gateway", () => {
     const compressed = Bun.zstdCompressSync(decoded)
     let forwarded: Request | undefined
     await proxyCodexInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", {
         method: "POST",
         headers: { "content-encoding": "zstd" },
         body: Uint8Array.from(compressed).buffer,
@@ -536,7 +536,7 @@ describe("Codex inference gateway", () => {
 
   test("rejects unsupported encodings and oversized routing bodies", async () => {
     const unsupported = await proxyCodexInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", {
         method: "POST",
         headers: { "content-encoding": "br" },
         body: '{"model":"gpt-5.6-sol"}',
@@ -547,7 +547,7 @@ describe("Codex inference gateway", () => {
     expect(unsupported.status).toBe(415)
 
     const oversized = await proxyCodexInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", {
         method: "POST",
         headers: { "content-length": String(MAX_CODEX_ROUTING_BODY_BYTES + 1) },
         body: '{"model":"gpt-5.6-sol"}',
@@ -563,7 +563,7 @@ describe("Codex inference gateway", () => {
       Array.from({ length: MAX_CODEX_ROUTING_BODY_BYTES / mebibyte + 1 }, () => frame),
     )
     const oversizedDecoded = await proxyCodexInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", {
         method: "POST",
         headers: { "content-encoding": "zstd" },
         body: Uint8Array.from(expanding).buffer,
@@ -584,7 +584,7 @@ describe("Codex inference gateway", () => {
     ]) {
       let forwarded = false
       const response = await proxyCodexInferenceRequest(
-        new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", {
+        new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", {
           method: "POST",
           body,
         }),
@@ -603,7 +603,7 @@ describe("Codex inference gateway", () => {
     const body = new Uint8Array([0, 1, 2, 3])
     let forwarded: Request | undefined
     await proxyCodexInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses/compact?mode=remote", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses/compact?mode=remote", {
         method: "POST",
         headers: { authorization: "Bearer token", "content-type": "application/octet-stream" },
         body,
@@ -622,7 +622,7 @@ describe("Codex inference gateway", () => {
   test("preserves encoded upstream response bytes and headers", async () => {
     const encoded = new Uint8Array([0xce, 0xb2, 0xcf, 0x81])
     const response = await proxyCodexInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", {
         method: "POST",
         body: '{"model":"gpt-5.6-sol"}',
       }),
@@ -718,7 +718,7 @@ describe("generic Anthropic inference proxy", () => {
   test("keeps the ordinary Anthropic endpoint separate from Claude Code discovery", async () => {
     let forwarded: Request | undefined
     const response = await proxyLocalAnthropicInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/anthropic/v1/models?source=generic", {
+      new Request("http://127.0.0.1:10200/inference/anthropic/v1/models?source=generic", {
         headers: { authorization: "Bearer caller" },
       }),
       icn,
@@ -750,7 +750,7 @@ describe("upstream fetch timeout", () => {
 
   test("local OpenAI-compatible requests disable it", async () => {
     expect(await timeoutOf((fetchTarget) => proxyOpenAiInferenceRequest(
-      post("http://127.0.0.1:10100/inference/v1/chat/completions", '{"model":"m","messages":[]}'),
+      post("http://127.0.0.1:10200/inference/v1/chat/completions", '{"model":"m","messages":[]}'),
       icn,
       fetchTarget,
     ))).toBe(false)
@@ -758,12 +758,12 @@ describe("upstream fetch timeout", () => {
 
   test("Codex local models disable it and OpenAI keeps the default", async () => {
     expect(await timeoutOf((fetchTarget) => proxyCodexInferenceRequest(
-      post("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", `{"model":"${LOCAL_CODEX_MODEL_PREFIX}m","input":[]}`),
+      post("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", `{"model":"${LOCAL_CODEX_MODEL_PREFIX}m","input":[]}`),
       icn,
       fetchTarget,
     ))).toBe(false)
     expect(await timeoutOf((fetchTarget) => proxyCodexInferenceRequest(
-      post("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", '{"model":"gpt-5.6-sol"}', { authorization: "Bearer sk-test" }),
+      post("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", '{"model":"gpt-5.6-sol"}', { authorization: "Bearer sk-test" }),
       icn,
       fetchTarget,
     ))).toBeUndefined()
@@ -771,12 +771,12 @@ describe("upstream fetch timeout", () => {
 
   test("Claude Code local models disable it and Anthropic keeps the default", async () => {
     expect(await timeoutOf((fetchTarget) => proxyAnthropicInferenceRequest(
-      post("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages", `{"model":"${LOCAL_ANTHROPIC_MODEL_PREFIX}m","max_tokens":4,"messages":[]}`),
+      post("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages", `{"model":"${LOCAL_ANTHROPIC_MODEL_PREFIX}m","max_tokens":4,"messages":[]}`),
       icn,
       fetchTarget,
     ))).toBe(false)
     expect(await timeoutOf((fetchTarget) => proxyAnthropicInferenceRequest(
-      post("http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages", '{"model":"claude-sonnet-4-5","max_tokens":4,"messages":[]}', { "x-api-key": "k" }),
+      post("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages", '{"model":"claude-sonnet-4-5","max_tokens":4,"messages":[]}', { "x-api-key": "k" }),
       icn,
       fetchTarget,
     ))).toBeUndefined()
@@ -784,7 +784,7 @@ describe("upstream fetch timeout", () => {
 
   test("the generic local Anthropic endpoint disables it", async () => {
     expect(await timeoutOf((fetchTarget) => proxyLocalAnthropicInferenceRequest(
-      post("http://127.0.0.1:10100/inference/anthropic/v1/messages", '{"model":"m","max_tokens":4,"messages":[]}'),
+      post("http://127.0.0.1:10200/inference/anthropic/v1/messages", '{"model":"m","max_tokens":4,"messages":[]}'),
       icn,
       fetchTarget,
     ))).toBe(false)
@@ -833,7 +833,7 @@ describe("forwarded body headers", () => {
     })
   }
   test("opaque passthrough routes keep the source's body headers", async () => {
-    const opaque = () => new Request("http://127.0.0.1:10100/inference/v1/chat/completions", {
+    const opaque = () => new Request("http://127.0.0.1:10200/inference/v1/chat/completions", {
       method: "POST",
       headers: ENCODED,
       body: "opaque-encoded-bytes",
@@ -841,12 +841,12 @@ describe("forwarded body headers", () => {
     for (const sent of [
       await captured((fetchTarget) => proxyOpenAiInferenceRequest(opaque(), icn, fetchTarget)),
       await captured((fetchTarget) => proxyLocalAnthropicInferenceRequest(
-        new Request("http://127.0.0.1:10100/inference/anthropic/v1/messages", opaque()),
+        new Request("http://127.0.0.1:10200/inference/anthropic/v1/messages", opaque()),
         icn,
         fetchTarget,
       )),
       await captured((fetchTarget) => proxyCodexInferenceRequest(
-        new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/files", opaque()),
+        new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/files", opaque()),
         icn,
         fetchTarget,
       )),
@@ -858,7 +858,7 @@ describe("forwarded body headers", () => {
   })
 
   test("Codex HTTP keeps headers for unchanged upstream bytes and drops them for rewrites", async () => {
-    const url = "http://127.0.0.1:10100/inference/v1/proxies/codex/responses"
+    const url = "http://127.0.0.1:10200/inference/v1/proxies/codex/responses"
     const unchanged = await captured((fetchTarget) => proxyCodexInferenceRequest(
       zstdRequest(url, '{"model":"gpt-5.6-sol","input":[]}'),
       icn,
@@ -884,7 +884,7 @@ describe("forwarded body headers", () => {
   })
 
   test("Claude Code keeps headers upstream and drops them for local rewrites and model lookups", async () => {
-    const url = "http://127.0.0.1:10100/inference/anthropic/proxies/claude-code/v1/messages"
+    const url = "http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages"
     const request = (model: string, headers: Record<string, string>) => new Request(url, {
       method: "POST",
       headers: { ...ENCODED, "content-encoding": "identity", "content-type": "application/json", ...headers },
@@ -955,7 +955,7 @@ describe("forwarded body headers", () => {
     const digests = { "content-md5": "stale", digest: "sha-256=stale", "content-digest": "sha-256=:stale:", "repr-digest": "sha-256=:stale:" }
     const sent = await captured((fetchTarget) => proxyCodexInferenceRequest(
       zstdRequest(
-        "http://127.0.0.1:10100/inference/v1/proxies/codex/responses",
+        "http://127.0.0.1:10200/inference/v1/proxies/codex/responses",
         `{"model":"${LOCAL_CODEX_MODEL_PREFIX}canonical:model","input":[]}`,
         digests,
       ),
@@ -969,7 +969,7 @@ describe("forwarded body headers", () => {
   test("Codex portableCodexBody converts local compaction items into inline user summaries for OpenAI upstream", async () => {
     const encoded = `mag_cmp_v1:${Buffer.from("Stage summary: ALPHA_42", "utf8").toString("base64")}`
     const sent = await captured((fetchTarget) => proxyCodexInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/codex/responses", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/codex/responses", {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -1024,7 +1024,7 @@ describe("forwarded body headers", () => {
     }
 
     const modelsResponse = await proxyHermesInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/hermes/models", { method: "GET" }),
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/hermes/models", { method: "GET" }),
       icn,
       fetchTarget,
     )
@@ -1038,7 +1038,7 @@ describe("forwarded body headers", () => {
     })
 
     const chatResponse = await proxyHermesInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/hermes/chat/completions", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/hermes/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json", authorization: "Bearer magnitude-local" },
         body: JSON.stringify({ model: `${LOCAL_HERMES_MODEL_PREFIX}hf:org/model:Q4_K_M`, messages: [] }),
@@ -1053,7 +1053,7 @@ describe("forwarded body headers", () => {
 
     // Unprefixed legacy model IDs continue to pass through.
     const legacyResponse = await proxyHermesInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/hermes/chat/completions", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/hermes/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ model: "hf:org/model:Q4_K_M", messages: [] }),
@@ -1066,7 +1066,7 @@ describe("forwarded body headers", () => {
 
     // Omitted model passes through unchanged so ICN can resolve the active model.
     const omittedResponse = await proxyHermesInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/hermes/chat/completions", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/hermes/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ messages: [{ role: "user", content: "hi" }] }),
@@ -1079,7 +1079,7 @@ describe("forwarded body headers", () => {
 
     // Empty alias is rejected cleanly.
     const emptyAlias = await proxyHermesInferenceRequest(
-      new Request("http://127.0.0.1:10100/inference/v1/proxies/hermes/chat/completions", {
+      new Request("http://127.0.0.1:10200/inference/v1/proxies/hermes/chat/completions", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ model: LOCAL_HERMES_MODEL_PREFIX, messages: [] }),

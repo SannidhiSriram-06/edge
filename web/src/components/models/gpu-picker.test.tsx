@@ -153,11 +153,11 @@ describe("useMachineGpuPicker", () => {
 
   it("surfaces ServerSettingsFailed errors and dispatches changes when idle", () => {
     fake.value = Result.failure(
-      Cause.fail(new ServerSettingsFailed({ message: "Magnitude couldn't update GPU selection." })),
+      Cause.fail(new ServerSettingsFailed({ message: "Edge couldn't update GPU selection." })),
     )
     const picker = capturePicker(dualGpuHardware)
     expect(picker?.pending).toBe(false)
-    expect(picker?.error).toBe("Magnitude couldn't update GPU selection.")
+    expect(picker?.error).toBe("Edge couldn't update GPU selection.")
 
     picker?.onToggleGpu("cuda:1", false)
     expect(fake.setter).toHaveBeenCalledWith({ mode: "custom", deviceIds: ["cuda:0"] })
@@ -165,7 +165,7 @@ describe("useMachineGpuPicker", () => {
 
   it("hides the GPU picker for remote browser sessions where SetGpuDevices is loopback-only", () => {
     const picker = capturePicker(dualGpuHardware, {
-      origin: "http://100.64.1.5:10100",
+      origin: "http://100.64.1.5:10200",
       canSignIn: true,
       remote: true,
     })

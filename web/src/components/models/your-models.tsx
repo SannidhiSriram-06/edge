@@ -354,7 +354,7 @@ function Details({ model, onDrafter, onDisableDrafter, onContext, onQuickContext
   </div>
 }
 
-export function Unrunnable({ files, title = "Doesn’t run in Magnitude yet" }: { files: readonly UnrunnableFile[]; title?: string }) {
+export function Unrunnable({ files, title = "Doesn’t run in Edge yet" }: { files: readonly UnrunnableFile[]; title?: string }) {
   const [open, setOpen] = useState(false)
   if (files.length === 0) return null
   return <div className="mt-3">

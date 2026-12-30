@@ -110,7 +110,7 @@ export function FilesTab({ tab, width, platform, tabs, canDock, closing, cancelC
     cancelClose()
     const failure = Option.getOrUndefined(Cause.failureOption(exit.cause))
     setProblem(failure?._tag === "FileChangedOnDisk" ? { _tag: "changed" }
-      : { _tag: "failed", message: failure?._tag === "FileNotEditable" ? "This file isn’t UTF-8 text, so it can’t be saved from here." : failure?._tag === "FileAccessDenied" ? "Magnitude doesn’t have permission to save this file." : "This file couldn’t be saved." })
+      : { _tag: "failed", message: failure?._tag === "FileNotEditable" ? "This file isn’t UTF-8 text, so it can’t be saved from here." : failure?._tag === "FileAccessDenied" ? "Edge doesn’t have permission to save this file." : "This file couldn’t be saved." })
   }
 
   const onKeyDown = (event: React.KeyboardEvent) => {

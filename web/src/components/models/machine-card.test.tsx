@@ -118,7 +118,7 @@ describe("MachineCard multi-GPU presentation", () => {
         gpuPicker={{
           ...noopPicker,
           defaultExpanded: false,
-          error: "Magnitude couldn't update GPU selection.",
+          error: "Edge couldn't update GPU selection.",
         }}
       />,
     )

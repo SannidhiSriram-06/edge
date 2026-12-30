@@ -19,6 +19,6 @@ export const noRunnableVersionReason = (versions: readonly CandidateVersion[]): 
   const reasons = unsupportedReasonMessages(unsupportedReasons).join(". ")
   if (unsupportedReasons.length === 0) return Option.some("Every version is too large for this machine.")
   return Option.some(tooLarge
-    ? `Some versions are too large for this machine, and Magnitude can't run the others: ${reasons}.`
-    : `Magnitude can't run any version: ${reasons}.`)
+    ? `Some versions are too large for this machine, and Edge can't run the others: ${reasons}.`
+    : `Edge can't run any version: ${reasons}.`)
 }

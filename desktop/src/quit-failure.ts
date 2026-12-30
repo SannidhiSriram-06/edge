@@ -6,10 +6,10 @@ import type { QuitFailureDecision } from "@magnitudedev/client-common/applicatio
 export const nativeQuitFailureDecision = (showDialog: (options: MessageBoxOptions) => Promise<MessageBoxReturnValue>) =>
   Effect.tryPromise(() => showDialog({
     type: "warning",
-    title: "Magnitude could not finish quitting",
+    title: "Edge could not finish quitting",
     message: "Background processes could not be confirmed stopped.",
-    detail: "Retry Quit tries to stop background work again. Force Quit closes Magnitude even though some background processes may still be running.",
-    buttons: ["Keep Magnitude Open", "Retry Quit", "Force Quit"],
+    detail: "Retry Quit tries to stop background work again. Force Quit closes Edge even though some background processes may still be running.",
+    buttons: ["Keep Edge Open", "Retry Quit", "Force Quit"],
     defaultId: 1,
     cancelId: 0,
     noLink: true,

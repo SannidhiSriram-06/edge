@@ -22,7 +22,7 @@ export const publishGithubAcceptance = (artifacts: readonly { file: string; mani
   }
   const http = (yield* HttpClient.HttpClient).pipe(HttpClient.withTracerDisabledWhen(() => true))
   const inspect = http.execute(HttpClientRequest.get(`https://api.github.com/repos/magnitudedev/magnitude/releases/tags/${encodeURIComponent(first.tag)}`, {
-    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "Magnitude-acceptance" },
+    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "Edge-acceptance" },
   }))
   const run = (...args: [string, ...string[]]) => Command.make("gh", ...args).pipe(Command.env({ GH_TOKEN: token }), Command.exitCode)
   const before = yield* inspect

@@ -227,7 +227,7 @@ const failureOf = (model: LocalModel, commandStatus?: LocalModelCommandStatus): 
 const unsupportedOf = (assessment: LocalModelAssessment | null): string | null => {
   if (assessment?._tag !== "Unsupported") return null
   const reasons = unsupportedReasonMessages(assessment.reasons).join(". ")
-  return reasons || assessment.detail.trim() || "Magnitude can’t run this model"
+  return reasons || assessment.detail.trim() || "Edge can’t run this model"
 }
 
 /**
@@ -345,7 +345,7 @@ export const discoveredModel = (model: LocalModel): DiscoveredModel | null => {
     source: origin.source._tag === "Folder" ? directoryOf(origin.source.path).split(/[\\/]/).pop() ?? "Folder" : foundSourceName[origin.source._tag],
     fromHuggingFaceCache: origin.source._tag === "HuggingFaceCache",
     warning: model.modelId.startsWith("local:")
-      ? Option.isSome(model.presentation.variantOf) ? "Source unknown: Magnitude knows which model this is but not which Hugging Face repo it came from." : "Unknown model: Magnitude can’t tell which model this file is."
+      ? Option.isSome(model.presentation.variantOf) ? "Source unknown: Edge knows which model this is but not which Hugging Face repo it came from." : "Unknown model: Edge can’t tell which model this file is."
       : null,
   }
 }

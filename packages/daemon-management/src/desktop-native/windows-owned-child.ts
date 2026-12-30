@@ -41,8 +41,8 @@ export const makeWindowsOwnedChildSpawner = Effect.gen(function* () {
     yield* diagnostics.record(`${name} started (pid ${observed.pid})`)
     yield* job.exit.pipe(Effect.flatMap(code => diagnostics.record(`${name} exited with code ${code}`)), Effect.ignore, Effect.forkScoped)
     const peer = yield* Effect.raceFirst(control.accept.pipe(Effect.mapError(error => spawnFailure(error.message))), job.exit.pipe(
-      Effect.mapError(error => spawnFailure(error.message)), Effect.flatMap(code => Effect.fail(spawnFailure(`Magnitude service exited before connecting its control channel (exit code ${code}).`))),
-    )).pipe(Effect.timeoutFail({ duration: "30 seconds", onTimeout: () => spawnFailure("Magnitude service did not connect its owned control channel.") }))
+      Effect.mapError(error => spawnFailure(error.message)), Effect.flatMap(code => Effect.fail(spawnFailure(`Edge service exited before connecting its control channel (exit code ${code}).`))),
+    )).pipe(Effect.timeoutFail({ duration: "30 seconds", onTimeout: () => spawnFailure("Edge service did not connect its owned control channel.") }))
     if (peer !== observed.pid) return yield* spawnFailure("The Windows control connection does not belong to the owned service process.")
     const channel = yield* windowsPipeDuplex(control)
     return {

@@ -219,7 +219,7 @@ const failureStage = (state: LifecycleModel): ServiceFailureStage => {
 
 const nonEmptyFailureMessage = (error: ConnectionError): string => {
   const message = formatConnectionError(error).trim();
-  return message.length > 0 ? message : "Magnitude is unavailable";
+  return message.length > 0 ? message : "Edge is unavailable";
 };
 
 /** Pure projection: timestamps come from the presenter, never from the reducer. */

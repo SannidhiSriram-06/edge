@@ -29,9 +29,9 @@ export const applicationOwnershipHeld = (directory: string) => Effect.scoped(Eff
 const applicationAlreadyRunning = (directory: string) => Effect.gen(function* () {
   const owner = yield* observeApplicationOwner(directory)
   return yield* new ApplicationOwnershipFailed({ message: Option.match(owner, {
-    onNone: () => "Magnitude is already running. Stop the existing application or server before retrying.",
+    onNone: () => "Edge is already running. Stop the existing application or server before retrying.",
     onSome: owner => owner === "Desktop"
-      ? "Magnitude Desktop is still running. Fully quit the desktop app before retrying."
+      ? "Edge Desktop is still running. Fully quit the desktop app before retrying."
       : "Another `magnitude serve` command is already running. Stop it before starting another.",
   }) })
 })
@@ -53,8 +53,8 @@ const prepareOwnershipDirectory = (directory: string) => Effect.tryPromise({ try
       await chmod(directory, 0o700)
     }
   }, catch: error => new DataFolderUnusable({
-    reason: `Magnitude couldn’t prepare its data folder ${directory}. ${USABLE_FOLDER}`,
-    message: `Magnitude couldn’t prepare its data folder ${directory}: ${error instanceof Error ? error.message : String(error)}`,
+    reason: `Edge couldn’t prepare its data folder ${directory}. ${USABLE_FOLDER}`,
+    message: `Edge couldn’t prepare its data folder ${directory}: ${error instanceof Error ? error.message : String(error)}`,
   }) })
 
 /**
@@ -63,8 +63,8 @@ const prepareOwnershipDirectory = (directory: string) => Effect.tryPromise({ try
  */
 const ownershipLock = (native: NativeHost, directory: string) => native.acquireOwnership(join(directory, "application.lock")).pipe(
   Effect.mapError(error => new DataFolderUnusable({
-    reason: `Magnitude couldn’t take ownership of its data folder ${directory}. ${USABLE_FOLDER}`,
-    message: `Magnitude couldn’t take ownership of its data folder ${directory}: ${error.message.replace(/^Error: /, "")}`,
+    reason: `Edge couldn’t take ownership of its data folder ${directory}. ${USABLE_FOLDER}`,
+    message: `Edge couldn’t take ownership of its data folder ${directory}: ${error.message.replace(/^Error: /, "")}`,
   })),
 )
 
@@ -97,12 +97,12 @@ export const acquireApplicationOwner = (directory: string, request: ApplicationO
     yield* Effect.sleep("100 millis")
   }
 }).pipe(Effect.timeoutFail({ duration: "60 seconds", onTimeout: () => new ApplicationOwnershipFailed({
-  message: "The existing Magnitude owner has not finished stopping; it has not been replaced.",
+  message: "The existing Edge owner has not finished stopping; it has not been replaced.",
 }) }))
 
 const refuseDuringUpdateInstallation = (directory: string) => Effect.gen(function* () {
   if (yield* isUpdateInstallationActive(directory)) return yield* new ApplicationOwnershipFailed({
-    message: "A Magnitude update is being installed. Retry the command when it finishes.",
+    message: "A Edge update is being installed. Retry the command when it finishes.",
   })
 })
 

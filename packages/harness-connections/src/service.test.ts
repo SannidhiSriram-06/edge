@@ -323,11 +323,11 @@ describe("HarnessConnector contract and registry", () => {
   })
 
   it("keeps protocol assignments explicit", () => {
-    expect(OPENAI_BASE_URL).toBe("http://127.0.0.1:10100/inference/v1")
-    expect(CODEX_PROXY_BASE_URL).toBe("http://127.0.0.1:10100/inference/v1/proxies/codex")
-    expect(HERMES_PROXY_BASE_URL).toBe("http://127.0.0.1:10100/inference/v1/proxies/hermes")
+    expect(OPENAI_BASE_URL).toBe("http://127.0.0.1:10200/inference/v1")
+    expect(CODEX_PROXY_BASE_URL).toBe("http://127.0.0.1:10200/inference/v1/proxies/codex")
+    expect(HERMES_PROXY_BASE_URL).toBe("http://127.0.0.1:10200/inference/v1/proxies/hermes")
     expect(ANTHROPIC_BASE_URL).toBe(
-      "http://127.0.0.1:10100/inference/anthropic/proxies/claude-code",
+      "http://127.0.0.1:10200/inference/anthropic/proxies/claude-code",
     )
     expect(piProviderConfig(models).api).toBe("openai-completions")
     expect(openCodeProviderConfig(models).npm).toBe("@ai-sdk/openai-compatible")
@@ -2674,7 +2674,7 @@ describe("configuration observation", () => {
           openclaw: paths.openclaw, codex: paths.codexUser, "claude-code": paths.claude,
           "oh-my-pi": paths.ompModels, cline: paths.clineProviders })[id]
         const original = yield* fs.readFileString(file)
-        expect(original).toContain(serviceEndpoint ?? "http://127.0.0.1:10100")
+        expect(original).toContain(serviceEndpoint ?? "http://127.0.0.1:10200")
         yield* fs.writeFileString(file, id === "codex" ? 'theme = "light"\n' : '{}\n')
         expect((yield* service.list).find((row) => row.id === id)?.connected).toBe(false)
         expect(yield* fs.readFileString(file)).toBe(id === "codex" ? 'theme = "light"\n' : '{}\n')

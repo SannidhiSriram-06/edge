@@ -91,7 +91,7 @@ describe("MachineCard memory limits progressive disclosure", () => {
     expect(html).toContain("Memory limits")
     expect(html).toContain("Automatic")
     expect(html).toContain('aria-expanded="false"')
-    expect(html).not.toContain("Max memory Magnitude can use for models")
+    expect(html).not.toContain("Max memory Edge can use for models")
     expect(html).not.toContain("Apply")
   })
 
@@ -117,7 +117,7 @@ describe("MachineCard memory limits progressive disclosure", () => {
       />,
     )
     expect(html).toContain('aria-expanded="true"')
-    expect(html).toContain("Max memory Magnitude can use for models")
+    expect(html).toContain("Max memory Edge can use for models")
     expect(html).toContain("44 GB")
     expect(html).toContain("of 64 GB")
     expect(html).toContain("20 GB left for macOS &amp; other apps")

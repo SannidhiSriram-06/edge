@@ -102,7 +102,7 @@ export const scanFolder = (folder: string) => Effect.gen(function* () {
   const own = yield* readSkill(folder)
   if (Option.isSome(own)) return { path: folder, holds: "Skill", skills: [own.value], problem: Option.none() } satisfies ScannedFolder
   const names = yield* fs.readDirectory(folder).pipe(Effect.either)
-  if (names._tag === "Left") return { path: folder, holds: "Skills", skills: [], problem: Option.some("Magnitude can't read this folder.") } satisfies ScannedFolder
+  if (names._tag === "Left") return { path: folder, holds: "Skills", skills: [], problem: Option.some("Edge can't read this folder.") } satisfies ScannedFolder
   const seen = new Set<string>()
   const skills: Array<FoundSkill> = []
   for (const name of [...names.right].filter((entry) => !entry.startsWith(".")).sort((a, b) => a.localeCompare(b))) {

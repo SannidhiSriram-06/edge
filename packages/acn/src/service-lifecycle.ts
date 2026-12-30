@@ -82,7 +82,7 @@ export class AcnServiceLifecycle extends Context.Tag("AcnServiceLifecycle")<
 
 const unavailable = (state: AcnHealthState) =>
   HttpServerResponse.text(
-    state._tag === "Stopping" ? "Magnitude is stopping" : "Magnitude is starting",
+    state._tag === "Stopping" ? "Edge is stopping" : "Edge is starting",
     {
       status: 503,
       headers: { "retry-after": "1" },
@@ -90,7 +90,7 @@ const unavailable = (state: AcnHealthState) =>
   )
 
 const remoteForbidden = HttpServerResponse.text(
-  "Magnitude application control is disabled for remote devices. Enable Remote web interface in Settings → Network, or use an SSH tunnel.",
+  "Edge application control is disabled for remote devices. Enable Remote web interface in Settings → Network, or use an SSH tunnel.",
   { status: 403 },
 )
 

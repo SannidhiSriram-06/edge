@@ -51,7 +51,7 @@ describe("ACN startup failure presentation", () => {
   it("bounds multiline messages and keeps defects in diagnostics", () => {
     expect(acnStartupFailureDetail(Cause.fail(new Error("Engine unavailable\nprivate diagnostic stack")))).toBe("Engine unavailable")
     expect(acnStartupFailureDetail(Cause.fail(new Error("x".repeat(2000))))).toHaveLength(500)
-    expect(acnStartupFailureDetail(Cause.die(new Error("private defect")))).toBe("Magnitude service could not start. See diagnostics for details.")
+    expect(acnStartupFailureDetail(Cause.die(new Error("private defect")))).toBe("Edge service could not start. See diagnostics for details.")
   })
 })
 
@@ -89,7 +89,7 @@ describe("ACN public HTTP listener", () => {
       const remote = yield* makeRemoteAccess(LOOPBACK_ONLY)
       yield* installAcnRoutes(publicRouter, lifecycle, remote)
       const origin = loopbackOrigin(yield* listen(publicRouter, 0))
-      expect(ACN_PUBLIC_PORT).toBe(10100)
+      expect(ACN_PUBLIC_PORT).toBe(10200)
       expect(yield* (yield* http.get(`${origin}/inference`)).text).toContain("/inference/v1")
 
       const rpc = (base: string, id: string | undefined, tag = "Ping") => http.execute(
@@ -532,7 +532,7 @@ describe("ACN network access", () => {
       expect((yield* send("GET", `${remote}/`)).status).not.toBe(403)
       // Tailscale MagicDNS host is accepted, while Docker-only arbitrary-host-with-key relaxation stays OFF.
       expect((yield* send("GET", `${remote}/health`, { host: "box.tail1234.ts.net" })).status).toBe(200)
-      expect((yield* send("GET", `${remote}/health`, { host: "magnitude:10100", authorization: "Bearer mag-test-key" })).status).toBe(421)
+      expect((yield* send("GET", `${remote}/health`, { host: "magnitude:10200", authorization: "Bearer mag-test-key" })).status).toBe(421)
       // Inference allows keyless when requireApiKey: false, while remote web UI still requires sign-in.
       expect((yield* send("GET", `${remote}/inference/v1/models`)).status).toBe(200)
       expect(yield* (yield* send("GET", `${remote}/auth/session`)).json).toEqual({ _tag: "SignInRequired", keyConfigured: true })
@@ -572,10 +572,10 @@ describe("ACN network access", () => {
     yield* installAcnRoutes(publicRouter, lifecycle, yield* makeRemoteAccess(network), container)
     const origin = loopbackOrigin(yield* listen(publicRouter, 0))
     const get = (headers: Record<string, string>) => http.execute(HttpClientRequest.get(`${origin}/health`, { headers }))
-    expect((yield* get({ host: "magnitude:10100", authorization: "Bearer mag-test-key" })).status).toBe(container ? 503 : 421)
-    expect((yield* get({ host: "magnitude:10100", "x-api-key": "mag-test-key" })).status).toBe(container ? 503 : 421)
-    expect((yield* get({ host: "magnitude:10100", authorization: "Bearer mag-wrong" })).status).toBe(421)
-    expect((yield* get({ host: "magnitude:10100" })).status).toBe(421)
+    expect((yield* get({ host: "magnitude:10200", authorization: "Bearer mag-test-key" })).status).toBe(container ? 503 : 421)
+    expect((yield* get({ host: "magnitude:10200", "x-api-key": "mag-test-key" })).status).toBe(container ? 503 : 421)
+    expect((yield* get({ host: "magnitude:10200", authorization: "Bearer mag-wrong" })).status).toBe(421)
+    expect((yield* get({ host: "magnitude:10200" })).status).toBe(421)
   })).pipe(Effect.provide(Layer.merge(FetchHttpClient.layer, BunContext.layer)))))
 })
 
@@ -868,22 +868,22 @@ describe("HTTP bind error classification and stale bind fallback", () => {
   })
 
   it("formats Windows WSAEACCES without an active listener as reserved-range access denied, not port-in-use", () => {
-    const reserved = formatBindError("0.0.0.0", 10100, Option.some("EACCES"), new Error("raw"), {
+    const reserved = formatBindError("0.0.0.0", 10200, Option.some("EACCES"), new Error("raw"), {
       platform: "win32",
       accepts: false,
     })
-    expect(reserved).toContain("0.0.0.0:10100")
+    expect(reserved).toContain("0.0.0.0:10200")
     expect(reserved).toContain("WSAEACCES 10013")
     expect(reserved).toContain("netsh int ipv4 show excludedportrange protocol=tcp")
     expect(reserved).toContain("MAGNITUDE_PORT")
     expect(reserved).toContain("network.port")
     expect(reserved.toLowerCase()).not.toContain("in use")
 
-    const exclusive = formatBindError("127.0.0.1", 10100, Option.some("EACCES"), new Error("raw"), {
+    const exclusive = formatBindError("127.0.0.1", 10200, Option.some("EACCES"), new Error("raw"), {
       platform: "win32",
       accepts: true,
     })
-    expect(exclusive).toContain("port 10100 is already in use")
+    expect(exclusive).toContain("port 10200 is already in use")
     expect(exclusive).toContain("MAGNITUDE_PORT")
 
     const unix = formatBindError("127.0.0.1", 80, Option.some("EACCES"), new Error("raw"), {

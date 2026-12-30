@@ -14,7 +14,7 @@ const fixture = <A>(test: (link: ReturnType<typeof makeFixture>, fs: FileSystem.
   })).pipe(Effect.provide(NodeContext.layer)))
 
 const makeFixture = (root: string) => ({
-  root, link: join(root, "bin/magnitude"), target: join(root, "Magnitude's App.app/Contents/Resources/magnitude"),
+  root, link: join(root, "bin/magnitude"), target: join(root, "Edge's App.app/Contents/Resources/magnitude"),
 })
 
 describe("Mac desktop command link", () => {

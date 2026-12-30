@@ -20,6 +20,7 @@
     "dev:client:local": "MAGNITUDE_USE_LOCAL=1 bun run cli/src/index.ts",
     "dev:pi": "bun run scripts/dev-pi.ts",
     "build": "bun run packages/version/scripts/generate-version.ts && turbo build",
+    "build:edge": "bun run packages/version/scripts/generate-version.ts && bun run icn:catalog:build-bundle && bun run packages/release/scripts/build-edge.ts",
     "build:release": "bun run icn:catalog:build-bundle && bun run packages/release/scripts/build/host.ts",
     "test:release-bootstrap": "bun run packages/release/scripts/test-bootstrap.ts",
     "typecheck": "bunx tsc --noEmit -p scripts/tsconfig.release.json && bunx tsc --noEmit -p scripts/tsconfig.dev-pi.json && turbo typecheck",

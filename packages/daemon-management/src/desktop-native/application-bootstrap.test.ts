@@ -6,14 +6,14 @@ import { NodeContext } from "@effect/platform-node"
 import { Effect } from "effect"
 import { applicationNativeHostPath, applicationServiceCommand, resolveApplicationProfile, resolveInstalledApplicationRuntime, type ApplicationRuntime } from "./application-bootstrap"
 
-const installed: ApplicationRuntime = { _tag: "Installed", resourcesDirectory: "/Applications/Magnitude.app/Contents/Resources", layout: "Desktop" }
-const development: ApplicationRuntime = { _tag: "Development", repository: "/work/Magnitude Source" }
+const installed: ApplicationRuntime = { _tag: "Installed", resourcesDirectory: "/Applications/Edge.app/Contents/Resources", layout: "Desktop" }
+const development: ApplicationRuntime = { _tag: "Development", repository: "/work/Edge Source" }
 
 describe("application bootstrap selection", () => {
   it.skipIf(process.platform === "win32")("resolves a symlink chain to its own installed resources", async () => {
     const root = await mkdtemp(join(tmpdir(), "magnitude-runtime-"))
     try {
-      const resourcesDirectory = join(root, "Magnitude Test.app", "Contents", "Resources")
+      const resourcesDirectory = join(root, "Edge Test.app", "Contents", "Resources")
       await mkdir(resourcesDirectory, { recursive: true })
       await writeFile(join(resourcesDirectory, "magnitude"), "fixture")
       await symlink(join(resourcesDirectory, "magnitude"), join(root, "first"))
@@ -21,7 +21,7 @@ describe("application bootstrap selection", () => {
       const runtime = await Effect.runPromise(resolveInstalledApplicationRuntime(join(root, "magnitude"), "darwin").pipe(Effect.provide(NodeContext.layer)))
       expect(runtime._tag).toBe("Installed")
       // macOS canonicalizes /var to /private/var when resolving the fixture.
-      expect(runtime.resourcesDirectory.endsWith("Magnitude Test.app/Contents/Resources")).toBe(true)
+      expect(runtime.resourcesDirectory.endsWith("Edge Test.app/Contents/Resources")).toBe(true)
       await writeFile(join(root, "standalone"), "fixture")
       const invalid = await Effect.runPromise(resolveInstalledApplicationRuntime(join(root, "standalone"), "darwin").pipe(Effect.either, Effect.provide(NodeContext.layer)))
       expect(invalid._tag === "Left" && invalid.left._tag).toBe("ApplicationRuntimeUnavailable")
@@ -49,20 +49,20 @@ describe("application bootstrap selection", () => {
   it("preserves production, development and acceptance profile isolation", () => {
     const select = (runtime: ApplicationRuntime, acceptance = false, environment: Record<string, string> = {}) =>
       resolveApplicationProfile({ runtime, acceptance, environment, home: "/home/user", platform: "linux" })
-    expect(select(installed)).toEqual({ dataDirectory: "/home/user/.magnitude", isolated: false, port: 10100, endpoint: "http://127.0.0.1:10100" })
-    expect(select(development)).toMatchObject({ dataDirectory: "/home/user/.magnitude-desktop-dev", isolated: true, port: 11101 })
-    expect(select(installed, true)).toMatchObject({ dataDirectory: "/home/user/.magnitude-update-acceptance", isolated: true, port: 11143 })
+    expect(select(installed)).toEqual({ dataDirectory: "/home/user/.edge", isolated: false, port: 10200, endpoint: "http://127.0.0.1:10200" })
+    expect(select(development)).toMatchObject({ dataDirectory: "/home/user/.edge-desktop-dev", isolated: true, port: 11101 })
+    expect(select(installed, true)).toMatchObject({ dataDirectory: "/home/user/.edge-update-acceptance", isolated: true, port: 11143 })
     expect(select(installed, false, { MAGNITUDE_DEV_DATA_DIR: "/isolated", MAGNITUDE_DEV_PORT: "12345" }))
       .toEqual({ dataDirectory: "/isolated", isolated: true, port: 12345, endpoint: "http://127.0.0.1:12345" })
-    expect(select(installed, false, { MAGNITUDE_DEV_PORT: "12345" }).port).toBe(10100)
+    expect(select(installed, false, { MAGNITUDE_DEV_PORT: "12345" }).port).toBe(10200)
     expect(select(installed, false, { MAGNITUDE_PORT: "10250" }))
-      .toEqual({ dataDirectory: "/home/user/.magnitude", isolated: false, port: 10250, endpoint: "http://127.0.0.1:10250" })
+      .toEqual({ dataDirectory: "/home/user/.edge", isolated: false, port: 10250, endpoint: "http://127.0.0.1:10250" })
   })
 
   it("reads network.port from config.json and lets MAGNITUDE_PORT override it", async () => {
     const root = await mkdtemp(join(tmpdir(), "magnitude-profile-port-"))
     try {
-      const dataDirectory = join(root, ".magnitude")
+      const dataDirectory = join(root, ".edge")
       await mkdir(dataDirectory, { recursive: true })
       await writeFile(join(dataDirectory, "config.json"), JSON.stringify({ network: { port: 10200 } }))
 
@@ -91,16 +91,16 @@ describe("application bootstrap selection", () => {
   })
 
   it.each([
-    ["darwin", "/Applications/Magnitude.app/Contents/Resources", "/Applications/Magnitude.app/Contents/Resources/magnitude-service"],
+    ["darwin", "/Applications/Edge.app/Contents/Resources", "/Applications/Edge.app/Contents/Resources/magnitude-service"],
     ["linux", "/usr/lib/magnitude-desktop/resources", "/usr/lib/magnitude-desktop/resources/magnitude-service"],
-    ["win32", "C:\\Users\\Test User\\Magnitude\\resources", "C:\\Users\\Test User\\Magnitude\\resources\\magnitude-service.exe"],
+    ["win32", "C:\\Users\\Test User\\Edge\\resources", "C:\\Users\\Test User\\Edge\\resources\\magnitude-service.exe"],
   ])("uses matched installed resources on %s", (platform, resourcesDirectory, executable) => {
     const runtime: ApplicationRuntime = { _tag: "Installed", resourcesDirectory, layout: "Desktop" }
     const environment = Object.freeze({ KEEP: "unchanged", MAGNITUDE_ICN_PATH: "/explicit/engine" })
     const profile = resolveApplicationProfile({ runtime, platform, home: platform === "win32" ? "C:\\Users\\Test User" : "/home/user", acceptance: false, environment })
     const command = applicationServiceCommand({ output: "DiagnosticTail", runtime, profile, platform, architecture: "x64", environment })
     expect(command.executable).toBe(executable)
-    expect(command.arguments).toEqual(["serve", "--data-dir", profile.dataDirectory, "--port", "10100"])
+    expect(command.arguments).toEqual(["serve", "--data-dir", profile.dataDirectory, "--port", "10200"])
     expect(command.environment).toEqual({ ...environment, MAGNITUDE_NATIVE_HOST: applicationNativeHostPath(runtime, platform, "x64") })
     expect(environment).not.toHaveProperty("MAGNITUDE_NATIVE_HOST")
   })
@@ -110,9 +110,9 @@ describe("application bootstrap selection", () => {
     const options = { output: "DiagnosticTail" as const, runtime: development, profile, platform: "darwin", architecture: "arm64" }
     const command = applicationServiceCommand({ ...options, environment: { MAGNITUDE_BUN_PATH: "/tools/bun" } })
     expect(command.executable).toBe("/tools/bun")
-    expect(command.arguments.slice(0, 2)).toEqual(["--use-system-ca", "/work/Magnitude Source/packages/acn/src/binary.ts"])
-    expect(command.environment.MAGNITUDE_ICN_PATH).toBe("/work/Magnitude Source/inference/target/development/installation.json")
-    expect(command.environment.MAGNITUDE_NATIVE_HOST).toBe("/work/Magnitude Source/packages/daemon-management/dist/native/darwin-arm64/desktop-host.node")
+    expect(command.arguments.slice(0, 2)).toEqual(["--use-system-ca", "/work/Edge Source/packages/acn/src/binary.ts"])
+    expect(command.environment.MAGNITUDE_ICN_PATH).toBe("/work/Edge Source/inference/target/development/installation.json")
+    expect(command.environment.MAGNITUDE_NATIVE_HOST).toBe("/work/Edge Source/packages/daemon-management/dist/native/darwin-arm64/desktop-host.node")
     expect(applicationServiceCommand({ ...options, environment: { MAGNITUDE_ICN_PATH: "/external/engine" } }).environment.MAGNITUDE_ICN_PATH).toBe("/external/engine")
   })
 
@@ -131,7 +131,7 @@ describe("application bootstrap selection", () => {
   })
 
   it("emits no case-duplicate environment keys on Windows with proxy variables and case-colliding overrides", () => {
-    const winInstalled: ApplicationRuntime = { _tag: "Installed", resourcesDirectory: "C:\\Magnitude\\resources", layout: "Desktop" }
+    const winInstalled: ApplicationRuntime = { _tag: "Installed", resourcesDirectory: "C:\\Edge\\resources", layout: "Desktop" }
     const profile = resolveApplicationProfile({ runtime: winInstalled, home: "C:\\Users\\Alice", platform: "win32", acceptance: false, environment: {} })
     const command = applicationServiceCommand({
       output: "DiagnosticTail",
@@ -149,6 +149,6 @@ describe("application bootstrap selection", () => {
     const keysUpper = Object.keys(command.environment).map(k => k.toUpperCase())
     expect(new Set(keysUpper).size).toBe(keysUpper.length)
     expect(command.environment.NO_PROXY).toBe(".corp,127.0.0.1,localhost,::1")
-    expect(command.environment.MAGNITUDE_NATIVE_HOST).toBe("C:\\Magnitude\\resources\\desktop-host.node")
+    expect(command.environment.MAGNITUDE_NATIVE_HOST).toBe("C:\\Edge\\resources\\desktop-host.node")
   })
 })

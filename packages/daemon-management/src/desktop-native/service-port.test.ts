@@ -46,7 +46,7 @@ it("leaves an occupied port untouched and releases its probe before retrying chi
   })))
 })
 
-it("names another Magnitude server that holds the port", async () => {
+it("names another Edge server that holds the port", async () => {
   await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
     const incumbent = yield* Effect.acquireRelease(
       Effect.async<ReturnType<typeof createServer>>(resume => {
@@ -61,7 +61,7 @@ it("names another Magnitude server that holds the port", async () => {
       spawn: () => Effect.die("An occupied port must not reach child creation"),
     }))
     const result = yield* Effect.either(spawner.spawn(command))
-    expect(Either.isLeft(result) && result.left.message).toContain("Another Magnitude server is already running")
+    expect(Either.isLeft(result) && result.left.message).toContain("Another Edge server is already running")
   })))
 })
 
@@ -75,13 +75,13 @@ it("reports invalid port admission without starting a child", async () => {
   })))
 })
 
-it("words another Magnitude server's advice for the platform", () => {
-  expect(occupiedMessage(10100, true, "win32")).toContain("nssm stop Magnitude")
-  expect(occupiedMessage(10100, true, "linux")).toContain("sudo systemctl stop magnitude")
-  expect(occupiedMessage(10100, true, "linux")).not.toContain("NSSM")
-  expect(occupiedMessage(10100, true, "darwin")).toContain("stop its service")
-  expect(occupiedMessage(10100, true, "darwin")).not.toContain("server remove")
-  expect(occupiedMessage(10100, true, "darwin")).not.toContain("NSSM")
+it("words another Edge server's advice for the platform", () => {
+  expect(occupiedMessage(10200, true, "win32")).toContain("nssm stop Edge")
+  expect(occupiedMessage(10200, true, "linux")).toContain("sudo systemctl stop magnitude")
+  expect(occupiedMessage(10200, true, "linux")).not.toContain("NSSM")
+  expect(occupiedMessage(10200, true, "darwin")).toContain("stop its service")
+  expect(occupiedMessage(10200, true, "darwin")).not.toContain("server remove")
+  expect(occupiedMessage(10200, true, "darwin")).not.toContain("NSSM")
 })
 
 it("does not take a free port or a listening one for a port that is still being released", async () => {
@@ -102,7 +102,7 @@ it("classifies Windows EACCES with no listener as access denied / reserved range
     servedByMagnitude: Effect.succeed(false),
   }))
   expect(status).toEqual({ _tag: "AccessDenied" })
-  const message = formatServicePortFailure(10100, status, "win32")
+  const message = formatServicePortFailure(10200, status, "win32")
   expect(message).toContain("WSAEACCES 10013")
   expect(message).toContain("netsh int ipv4 show excludedportrange protocol=tcp")
   expect(message).toContain("MAGNITUDE_PORT")
@@ -110,27 +110,27 @@ it("classifies Windows EACCES with no listener as access denied / reserved range
   expect(message.toLowerCase()).not.toContain("in use")
 })
 
-it("still detects another Magnitude server on Windows EACCES when the port accepts connections", async () => {
+it("still detects another Edge server on Windows EACCES when the port accepts connections", async () => {
   const status = await Effect.runPromise(classifyServicePortFailure(Option.some("EACCES"), {
     platform: "win32",
     accepts: Effect.succeed(true),
     servedByMagnitude: Effect.succeed(true),
   }))
   expect(status).toEqual({ _tag: "Occupied", magnitude: true })
-  const message = formatServicePortFailure(10100, status, "win32")
-  expect(message).toContain("Another Magnitude server is already running")
-  expect(message).toContain("nssm stop Magnitude")
+  const message = formatServicePortFailure(10200, status, "win32")
+  expect(message).toContain("Another Edge server is already running")
+  expect(message).toContain("nssm stop Edge")
 })
 
-it("classifies Windows EACCES with an active non-Magnitude listener as occupied by another program", async () => {
+it("classifies Windows EACCES with an active non-Edge listener as occupied by another program", async () => {
   const status = await Effect.runPromise(classifyServicePortFailure(Option.some("EACCES"), {
     platform: "win32",
     accepts: Effect.succeed(true),
     servedByMagnitude: Effect.succeed(false),
   }))
   expect(status).toEqual({ _tag: "Occupied", magnitude: false })
-  const message = formatServicePortFailure(10100, status, "win32")
-  expect(message).toContain("Port 10100 is already in use by another program")
+  const message = formatServicePortFailure(10200, status, "win32")
+  expect(message).toContain("Port 10200 is already in use by another program")
   expect(message).toContain("MAGNITUDE_PORT")
 })
 
@@ -141,7 +141,7 @@ it("classifies EADDRINUSE as occupied and non-Windows EACCES as access denied", 
     servedByMagnitude: Effect.succeed(false),
   }))
   expect(inUse).toEqual({ _tag: "Occupied", magnitude: false })
-  expect(formatServicePortFailure(10100, inUse, "linux")).toContain("Port 10100 is already in use")
+  expect(formatServicePortFailure(10200, inUse, "linux")).toContain("Port 10200 is already in use")
 
   const unixDenied = await Effect.runPromise(classifyServicePortFailure(Option.some("EACCES"), {
     platform: "linux",

@@ -14,8 +14,8 @@ describe("desktop host profile selection", () => {
     vi.stubEnv("MAGNITUDE_PORT", undefined)
     const host = makeDesktopApplicationHost(Option.none())
     expect(host.desktopIsolatedProfile).toBe(false)
-    expect(host.desktopDataDirectory).toBe(join(homedir(), ".magnitude"))
-    expect(host.desktopServiceOrigin).toBe("http://127.0.0.1:10100")
+    expect(host.desktopDataDirectory).toBe(join(homedir(), ".edge"))
+    expect(host.desktopServiceOrigin).toBe("http://127.0.0.1:10200")
   })
 
   it("applies MAGNITUDE_PORT to ordinary packaged commands", () => {
@@ -65,7 +65,7 @@ describe("desktop host profile selection", () => {
     vi.stubEnv("MAGNITUDE_PORT", undefined)
     const host = makeDesktopApplicationHost(Option.some(join(homedir(), "checkout")))
     expect(host.desktopIsolatedProfile).toBe(true)
-    expect(host.desktopDataDirectory).toBe(join(homedir(), ".magnitude-desktop-dev"))
+    expect(host.desktopDataDirectory).toBe(join(homedir(), ".edge-desktop-dev"))
     expect(host.desktopServiceOrigin).toBe("http://127.0.0.1:11101")
   })
 })

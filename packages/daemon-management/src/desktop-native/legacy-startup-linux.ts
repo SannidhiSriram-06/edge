@@ -20,7 +20,7 @@ const UnitState = Schema.Struct({
 const missing = (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT"
 const failed = (message: string) => new LegacyStartupFailed({ message })
 
-const GENERATED_DESCRIPTION = "Magnitude local inference service"
+const GENERATED_DESCRIPTION = "Edge local inference service"
 const SYSTEMCTL_CANDIDATES = ["systemctl", "/usr/bin/systemctl", "/bin/systemctl"] as const
 
 /**
@@ -50,7 +50,7 @@ const verifySource = (source: string) => Effect.gen(function* () {
   ])
   if (fields.size !== fixed.size + 1 || [...fixed].some(([key, value]) => fields.get(key) !== value) ||
       !/^"(?:\\.|[^"\\])*\/magnitude-service" "serve"(?: "(?:\\.|[^"\\])*")*$/.test(fields.get("Service.ExecStart") ?? "")) {
-    return yield* failed("Legacy user service no longer matches the generated Magnitude service")
+    return yield* failed("Legacy user service no longer matches the generated Edge service")
   }
 })
 

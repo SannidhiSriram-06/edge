@@ -17,7 +17,7 @@ export { OwnedServiceState } from "@magnitudedev/sdk/desktop-host"
 
 export class ServiceChildExited extends Schema.TaggedError<ServiceChildExited>()("ServiceChildExited", {
   code: Schema.Number, diagnostic: Schema.String,
-}) { override get message() { return `Magnitude service exited unexpectedly (exit code ${this.code}).` } }
+}) { override get message() { return `Edge service exited unexpectedly (exit code ${this.code}).` } }
 export class ServiceChildProtocolFailed extends Schema.TaggedError<ServiceChildProtocolFailed>()("ServiceChildProtocolFailed", {
   message: Schema.String,
 }) {}
@@ -147,9 +147,9 @@ export const makeOwnedService = (
       } else if (health.state._tag === "Stopping") {
         const stopping = health.state
         const message = Option.getOrElse(stopping.safeDetail, () =>
-          stopping.reason === "startup-failed" ? "Magnitude service could not start."
+          stopping.reason === "startup-failed" ? "Edge service could not start."
             : stopping.reason === "icn-exited" ? "The inference engine stopped unexpectedly."
-            : "Magnitude service stopped unexpectedly.")
+            : "Edge service stopped unexpectedly.")
         // Retain the observed result before acknowledgement permits child exit.
         yield* Ref.set(stoppingDetail, Option.some(message))
         yield* child.send({ _tag: "StoppingObserved" }).pipe(Effect.ignore)
@@ -189,7 +189,7 @@ export const makeOwnedService = (
     )).pipe(Effect.tapErrorCause(cause => Cause.isInterruptedOnly(cause) || command.output === "Foreground" ? Effect.void :
       SubscriptionRef.get(status).pipe(Effect.flatMap(current => current._tag === "Stopping" ? Effect.void :
         child.diagnosticTail.pipe(Effect.flatMap(diagnostic => diagnostic
-          ? Effect.logError("Magnitude service diagnostics", diagnostic) : Effect.void))))))
+          ? Effect.logError("Edge service diagnostics", diagnostic) : Effect.void))))))
   }))
 
   const worker = yield* Effect.gen(function* () {
@@ -213,7 +213,7 @@ export const makeOwnedService = (
         // An expected failure's message is the Failed state's; only a defect needs its cause logged.
         if (Exit.isFailure(result) && Option.isNone(failure)) yield* Effect.logError(result.cause)
         const message = Option.isSome(failure) && failure.value.message
-          ? failure.value.message : "Magnitude service stopped unexpectedly."
+          ? failure.value.message : "Edge service stopped unexpectedly."
         yield* change(state => terminal(state) ? state : machine.transition(state, "Failed", { message }))
         yield* Queue.take(retry)
         failures = 0

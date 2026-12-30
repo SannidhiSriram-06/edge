@@ -34,12 +34,12 @@ export function ModelPickerSkeleton() {
  * non-interactive placeholders so nothing jumps or becomes prematurely clickable.
  */
 export function ChatSkeleton({ startingService = false, stoppingService = false, existing = false }: { startingService?: boolean; stoppingService?: boolean; existing?: boolean }) {
-  const label = stoppingService ? "Stopping Magnitude…" : startingService ? "Starting Magnitude…" : "Loading chat…"
+  const label = stoppingService ? "Stopping Edge…" : startingService ? "Starting Edge…" : "Loading chat…"
   const composer = (
     <div className="chat-column mx-auto w-full shrink-0 pb-4 pt-3">
       <div className="chat-composer rounded-xl border border-slate-300 bg-white p-3 dark:border-slate-700 dark:bg-slate-850">
         <div className="min-h-14 select-none px-1 py-1 text-sm leading-6 text-slate-500 dark:text-slate-600">
-          Ask Magnitude to do something…
+          Ask Edge to do something…
         </div>
         <div className="mt-3 flex items-end justify-end gap-2">
           <ModelPickerSkeleton />

@@ -244,7 +244,7 @@ export const noticeText = (entry: NoticeEntry): string => {
     case "stopped":
       return "Stopped"
     case "closed":
-      return "Stopped when Magnitude closed. Send a message to continue."
+      return "Stopped when Edge closed. Send a message to continue."
     case "tool_limit": {
       const limit = Option.getOrElse(entry.toolCallLimit, () => DEFAULT_MAX_TOOL_CALLS_PER_TURN)
       return `Paused after ${limit} tool ${limit === 1 ? "call" : "calls"}. Send a message to continue.`

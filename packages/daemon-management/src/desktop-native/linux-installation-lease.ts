@@ -9,7 +9,7 @@ export const adoptLinuxInstallationLease = (addonPath: string) => Effect.try({
     const bindings = createRequire(import.meta.url)(addonPath) as { readonly adoptInstallationLease: () => void }
     bindings.adoptInstallationLease()
   },
-  catch: () => new NativeHostUnavailable({ message: "Start Magnitude through its installed desktop launcher." }),
+  catch: () => new NativeHostUnavailable({ message: "Start Edge through its installed desktop launcher." }),
 })
 
 /** Retain admission in the foreground owner; the native descriptor is close-on-exec. */
@@ -19,7 +19,7 @@ export const acquireLinuxInstallationLease = (addonPath: string) => Effect.gen(f
       readonly acquireInstallationLease: () => object
       readonly releaseInstallationLease: (lease: object) => void
     },
-    catch: () => new NativeHostUnavailable({ message: "The Magnitude native installation adapter could not be loaded." }),
+    catch: () => new NativeHostUnavailable({ message: "The Edge native installation adapter could not be loaded." }),
   })
   yield* Effect.acquireRelease(
     Effect.try({ try: () => bindings.acquireInstallationLease(), catch: error => new NativeHostUnavailable({ message: String(error) }) }),

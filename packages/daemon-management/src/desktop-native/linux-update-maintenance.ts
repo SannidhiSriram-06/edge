@@ -46,7 +46,7 @@ export const linuxUpdateCallerUid = (environment: Readonly<Record<string, string
 export const installLinuxApplicationUpdate = (requestPath: string, currentVersion: string) => Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   if (process.platform !== "linux" || process.getuid?.() !== 0 || (yield* fs.realPath(process.execPath)) !== installedCli) {
-    return yield* new LinuxPackageUpdateFailed({ reason: "install", message: "Run application updates through the installed Magnitude desktop." })
+    return yield* new LinuxPackageUpdateFailed({ reason: "install", message: "Run application updates through the installed Edge desktop." })
   }
   const callerUid = yield* linuxUpdateCallerUid(process.env)
   const trustPath = join(dirname(installedCli), "update-trust.json")

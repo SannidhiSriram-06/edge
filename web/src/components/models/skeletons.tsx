@@ -82,8 +82,8 @@ export function OfferedModelsSkeleton({ count = 3, firstOpened = false, footer =
 export function ModelsSkeleton({ startingService = false, stoppingService = false }: { startingService?: boolean; stoppingService?: boolean }) {
   return <div>
     {stoppingService
-      ? <span role="status" className="sr-only">Stopping Magnitude…</span>
-      : startingService && <span role="status" className="sr-only">Starting Magnitude…</span>}
+      ? <span role="status" className="sr-only">Stopping Edge…</span>
+      : startingService && <span role="status" className="sr-only">Starting Edge…</span>}
     <LoadingRegion label="Loading your models">
       <SkeletonLine className="h-5 text-sm" width="22rem" />
     </LoadingRegion>
@@ -99,11 +99,11 @@ export function PicksLoading({
   overlay?: ReactNode
 } = {}) {
   return (
-      <section aria-label="Magnitude Picks" className="picks-skeleton">
+      <section aria-label="Edge Picks" className="picks-skeleton">
         <div>
           <span className="font-heading">
             <StarIcon weight="fill" aria-hidden="true" />
-            Magnitude Picks
+            Edge Picks
           </span>
         </div>
         <div className="relative">

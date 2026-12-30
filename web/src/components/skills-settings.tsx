@@ -43,7 +43,7 @@ export function SkillsSettings({ onOpenChat }: { onOpenChat: () => void }) {
   const [query, setQuery] = useState("")
   const choose = choosePath(native, { title: "Add a skill folder", defaultPath: Option.none() }, path => addFolder({ path }), () => setBrowsing(true))
   const addError = failureMessage(added)
-  if (Result.isFailure(snapshot)) return <ErrorNotice title="Couldn’t read your skills" description="Magnitude can’t read its skill settings right now. Try again in a moment." />
+  if (Result.isFailure(snapshot)) return <ErrorNotice title="Couldn’t read your skills" description="Edge can’t read its skill settings right now. Try again in a moment." />
   if (!Result.isSuccess(snapshot)) return <p className="px-1 text-sm text-slate-500">Loading skills…</p>
   const { folders, skills } = snapshot.value
   const home = homeOf(folders)
@@ -69,7 +69,7 @@ export function SkillsSettings({ onOpenChat }: { onOpenChat: () => void }) {
         <div className="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center dark:border-slate-700">
           <LightningIcon aria-hidden="true" className="mx-auto mb-2 size-6 text-slate-400" />
           <p className="text-sm font-medium">No skills yet</p>
-          <p className="mx-auto mt-1 max-w-sm text-xs text-slate-500">Magnitude looks for skills in the folders above: each skill is a folder with a SKILL.md inside. Add a folder that holds yours.</p>
+          <p className="mx-auto mt-1 max-w-sm text-xs text-slate-500">Edge looks for skills in the folders above: each skill is a folder with a SKILL.md inside. Add a folder that holds yours.</p>
           <Button size="sm" variant="outline" className="mt-3" onClick={choose}><FolderPlusIcon />Add folder…</Button>
         </div>
       ) : (

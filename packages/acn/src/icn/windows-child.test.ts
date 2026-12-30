@@ -5,7 +5,7 @@ import { Duration } from "effect"
 import { WindowsPrivatePipes, WindowsPipeFailed, WindowsProcessId, windowsJobOwnerLayer } from "@magnitudedev/utils/windows-native"
 import { WindowsIcnChildSpawner } from "./windows-child"
 
-const launch = new IcnChildLaunch({ executable: "C:\\Magnitude\\inference.exe", arguments: ["serve", "--exit-on-stdin-eof"], environment: { MAGNITUDE_ICN_AUTH_TOKEN: "fixture-token" }, gracefulShutdownTimeout: Duration.seconds(1), forceShutdownTimeout: Duration.seconds(1) })
+const launch = new IcnChildLaunch({ executable: "C:\\Edge\\inference.exe", arguments: ["serve", "--exit-on-stdin-eof"], environment: { MAGNITUDE_ICN_AUTH_TOKEN: "fixture-token" }, gracefulShutdownTimeout: Duration.seconds(1), forceShutdownTimeout: Duration.seconds(1) })
 const fixture = (failAccept = false, cooperative = true, unprovenRetirement = false) => {
   const observed = { spawned: 0, terminated: 0, closed: 0, pipesClosed: 0, environment: "", streams: [] as string[], exited: false, exitCode: 0, shutdownFrames: [] as string[] }
   const jobs = windowsJobOwnerLayer({
@@ -46,9 +46,9 @@ describe("Windows ICN child (simulated native boundaries)", () => {
     try {
       await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
         const children = yield* IcnChildSpawner
-        yield* children.spawn(new IcnChildLaunch({ ...launch, environment: { ...launch.environment, PATH: "C:\\Magnitude\\runtime;C:\\Windows\\System32" } }))
+        yield* children.spawn(new IcnChildLaunch({ ...launch, environment: { ...launch.environment, PATH: "C:\\Edge\\runtime;C:\\Windows\\System32" } }))
         const paths = test.observed.environment.split("\0").filter(entry => /^path=/i.test(entry))
-        expect(paths).toEqual(["PATH=C:\\Magnitude\\runtime;C:\\Windows\\System32"])
+        expect(paths).toEqual(["PATH=C:\\Edge\\runtime;C:\\Windows\\System32"])
       })).pipe(Effect.provide(test.layer)))
     } finally { vi.unstubAllEnvs() }
   })

@@ -118,7 +118,7 @@ const exchange = <Q, QI, A, AI>(path: string, requestSchema: Schema.Schema<Q, QI
     Effect.async<Socket, ApplicationControlFailed | ApplicationControlUnavailable>(resume => {
       const client = new Socket()
       client.on("error", error => resume(Effect.fail("code" in error && (error.code === "ENOENT" || error.code === "ECONNREFUSED")
-        ? new ApplicationControlUnavailable({ message: "Magnitude desktop is not running" })
+        ? new ApplicationControlUnavailable({ message: "Edge desktop is not running" })
         : failure(error))))
       client.once("connect", () => resume(Effect.succeed(client)))
       client.connect(path)

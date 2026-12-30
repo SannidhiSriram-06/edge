@@ -9,7 +9,7 @@ import { isWindows } from './platform'
 // upstream version: a re-signed rg with the same version must never reuse a
 // previously extracted unsigned copy. Each release therefore owns an immutable
 // file, and an old release still running keeps its own.
-const RIPGREP_DIR = join(homedir(), '.magnitude', 'bin', 'ripgrep')
+const RIPGREP_DIR = join(homedir(), '.edge', 'bin', 'ripgrep')
 
 let cachedPath: string | null = null
 let resolvePromise: Promise<string> | null = null

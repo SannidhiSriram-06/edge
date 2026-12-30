@@ -3,7 +3,7 @@ import { Context, Effect, Layer, Schema } from "effect"
 import { createRequire } from "node:module"
 
 export class PrivateFilePermissionsFailed extends Schema.TaggedError<PrivateFilePermissionsFailed>()("PrivateFilePermissionsFailed", {}) {
-  override get message() { return "Magnitude couldn't secure its private update files." }
+  override get message() { return "Edge couldn't secure its private update files." }
 }
 export interface PrivateFilePermissions {
   readonly prepareDirectory: (path: string) => Effect.Effect<void, PrivateFilePermissionsFailed>

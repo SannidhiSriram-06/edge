@@ -5,8 +5,8 @@ import { verifyGithubRelease } from "./github-release"
 import { UpdateManifest } from "./manifest"
 
 const manifest = Schema.decodeUnknownSync(UpdateManifest)({ protocol: 1, version: "2.0.0", tag: "@magnitudedev/cli@2.0.0", commit: "a".repeat(40),
-  artifact: { id: "mac", target: { os: "darwin", arch: "arm64", package: "dmg" }, filename: "Magnitude.dmg", bytes: 100, sha256: "b".repeat(64) } })
-const asset = { name: "Magnitude.dmg", size: 100, digest: `sha256:${"b".repeat(64)}`, state: "uploaded" }
+  artifact: { id: "mac", target: { os: "darwin", arch: "arm64", package: "dmg" }, filename: "Edge.dmg", bytes: 100, sha256: "b".repeat(64) } })
+const asset = { name: "Edge.dmg", size: 100, digest: `sha256:${"b".repeat(64)}`, state: "uploaded" }
 const release = { tag_name: manifest.tag, draft: false, assets: [asset] }
 const run = (value: unknown = release, commit = manifest.commit, status = 200) => {
   const calls: string[] = []

@@ -68,7 +68,7 @@ const validateLayout = (
     if (artifact.kind === "acn" && Option.exists(artifact.host, (host) => host.startsWith("darwin-"))) {
       if (MACOS_REQUIRED_FILES.some((file) => !paths.has(`${MACOS_APP_NAME}/${file}`)) ||
           [...paths].some((file) => !file.startsWith(`${MACOS_APP_NAME}/Contents/`))) {
-        return archiveError(`${artifact.id} has an invalid Magnitude.app layout`)
+        return archiveError(`${artifact.id} has an invalid Edge.app layout`)
       }
       return Effect.void
     }

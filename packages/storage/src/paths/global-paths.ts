@@ -53,7 +53,7 @@ export interface GlobalStoragePaths {
 }
 
 export function defaultGlobalStorageRoot(): string {
-  return join(homedir(), '.magnitude')
+  return join(homedir(), '.edge')
 }
 
 export function makeGlobalStoragePaths(root: string): GlobalStoragePaths {

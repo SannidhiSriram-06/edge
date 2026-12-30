@@ -202,7 +202,7 @@ describe("visibleLadderRungs", () => {
     expect(html.indexOf("unsloth")).toBeLessThan(html.indexOf("25 quants"))
   })
 
-  it("renders featured Magnitude Pick cards with an accent border, badge, quant count, drafter, and Best bit-width label", () => {
+  it("renders featured Edge Pick cards with an accent border, badge, quant count, drafter, and Best bit-width label", () => {
     const q4: QuantView = {
       key: "qwen3.8-27b:gguf:q4",
       bits: 4,
@@ -240,7 +240,7 @@ describe("visibleLadderRungs", () => {
     const html = renderToStaticMarkup(
       <ExpandingModel model={offered} note="Smartest that runs well here" featured expanded={false} onToggle={() => {}} quantChoice={null} onQuantChoice={() => {}} owned={new Set()} />,
     )
-    expect(html).toContain("Magnitude Pick")
+    expect(html).toContain("Edge Pick")
     expect(html).toContain("border-blue-300")
     expect(html).toContain("Smartest that runs well here")
     expect(html).toContain("2 quants")
@@ -291,7 +291,7 @@ describe("visibleLadderRungs", () => {
   it("marks an inspected quant with onThisComputer as Downloaded even when owned uses a catalog or local ID", () => {
     const inspectedAlreadyHere: QuantView = {
       ...quant,
-      key: "hf:magnitudedev/Qwen4-35B-A3B-Magnitude/EQ2/Qwen4-35B-A3B-EQ2-00001-of-00002.gguf",
+      key: "hf:magnitudedev/Qwen4-35B-A3B-Edge/EQ2/Qwen4-35B-A3B-EQ2-00001-of-00002.gguf",
       name: "EQ2",
       bits: 2,
       downloadBytes: 0,

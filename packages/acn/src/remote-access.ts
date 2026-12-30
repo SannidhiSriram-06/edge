@@ -210,7 +210,7 @@ const encodeFailure = Schema.encodeSync(SignInFailure)
 const decodeSignIn = Schema.decodeUnknown(SignInRequest)
 
 const REMOTE_APP_LOCAL_ONLY_MESSAGE =
-  "The Magnitude web interface is disabled for remote devices. Enable Remote web interface in Settings → Network (or set network.remoteApp: true in config.json), or use an SSH tunnel."
+  "The Edge web interface is disabled for remote devices. Enable Remote web interface in Settings → Network (or set network.remoteApp: true in config.json), or use an SSH tunnel."
 
 /** `GET` reports how this caller is admitted, `POST` signs in with the key, and `/end` signs out. */
 export const installRemoteAccessRoutes = (router: HttpLayerRouter.HttpRouter, remote: RemoteAccessApi) => Effect.gen(function* () {

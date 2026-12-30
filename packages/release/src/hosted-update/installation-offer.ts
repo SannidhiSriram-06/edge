@@ -87,14 +87,14 @@ export const fetchInstallationOffer = (options: {
   })).pipe(Effect.mapError(error => new InstallationOfferFetchFailed({
     reason: "network",
     message: `${options.selector._tag === "Version"
-      ? `Could not reach the release server to find Magnitude ${options.selector.version}`
+      ? `Could not reach the release server to find Edge ${options.selector.version}`
       : "Could not reach the release server"} ${explainNetworkError(error, origin.href)}`,
   })))
   if (response.status === 404 || response.status === 410) {
     return yield* new InstallationOfferFetchFailed({
       reason: "not_found",
       message: options.selector._tag === "Version"
-        ? `Magnitude ${options.selector.version} is not available for this platform.`
+        ? `Edge ${options.selector.version} is not available for this platform.`
         : "No release is available for this platform.",
     })
   }

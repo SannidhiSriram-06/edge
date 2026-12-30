@@ -106,7 +106,7 @@ describe("host actions", () => {
     expect(registry.get(session.page)).toBe("chat")
   }), { current: "Pending" }))
 
-  it("shows onboarding even when a Magnitude-downloaded model already exists, and persists completion on display", () => {
+  it("shows onboarding even when a Edge-downloaded model already exists, and persists completion on display", () => {
     const onboarding = { current: "Pending" as "Pending" | "Completed" }
     const models = Atom.make<Result.Result<LocalModelsState>>(Result.success(ready))
     return withSession([], (session, registry) => Effect.gen(function* () {

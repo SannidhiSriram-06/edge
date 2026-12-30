@@ -14,7 +14,7 @@ describe("classifyMagnitudeProcess", () => {
     [`inference/target/debug/${ICN_EXECUTABLE_NAME} serve --installation installation.json`, "ICN"],
     ["cargo run -p magnitude-service-server -- serve --installation installation.json", "ICN"],
     ["bun run icn:serve", "ICN"],
-    [`/Users/me/.magnitude/bin/${ACN_EXECUTABLE_NAME} serve --parent-bound`, "ACN"],
+    [`/Users/me/.edge/bin/${ACN_EXECUTABLE_NAME} serve --parent-bound`, "ACN"],
     ["bun run packages/acn/src/binary.ts serve --debug", "ACN"],
     ["/tmp/bin/magnitude-cli --debug", "CLI"],
     ["bun run cli/src/index.ts --debug", "CLI"],

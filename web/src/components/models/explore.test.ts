@@ -480,7 +480,7 @@ describe("matchingRecommendations", () => {
   })
 
   it("does not falsely match parameter-count 4B models when searching qwen4", () => {
-    const qwen4 = makeOffered("qwen4-35b-a3b", "Qwen4 35B-A3B", "Alibaba", "magnitudedev/Qwen4-35B-A3B-Magnitude")
+    const qwen4 = makeOffered("qwen4-35b-a3b", "Qwen4 35B-A3B", "Alibaba", "magnitudedev/Qwen4-35B-A3B-Edge")
     const withQwen4 = [qwen4, ...offered]
     expect(matchingRecommendations("qwen4", withQwen4, new Set()).map(entry => entry.model.key)).toEqual(["qwen4-35b-a3b"])
     expect(matchingRecommendations("qwen 4b", withQwen4, new Set()).map(entry => entry.model.key)).toEqual(["qwen3.5-4b"])
@@ -506,7 +506,7 @@ describe("matchingRecommendations", () => {
           key: "qwen4-35b-a3b:gguf:eq1",
           bits: 1,
           name: "EQ1",
-          repository: "magnitudedev/Qwen4-35B-A3B-Magnitude",
+          repository: "magnitudedev/Qwen4-35B-A3B-Edge",
           fits: true,
           missingDiskBytes: 3_600_000_000,
         }],
@@ -515,7 +515,7 @@ describe("matchingRecommendations", () => {
     const byName = matchingRecommendations("qwen4", [lowDiskQwen4, ...offered], new Set())
     expect(byName.map(entry => entry.model.key)).toEqual(["qwen4-35b-a3b"])
     expect(byName[0]!.note).toContain("more free disk")
-    const byUrl = matchingRecommendations("https://huggingface.co/magnitudedev/Qwen4-35B-A3B-Magnitude", [lowDiskQwen4, ...offered], new Set())
+    const byUrl = matchingRecommendations("https://huggingface.co/magnitudedev/Qwen4-35B-A3B-Edge", [lowDiskQwen4, ...offered], new Set())
     expect(byUrl.map(entry => entry.model.key)).toEqual(["qwen4-35b-a3b"])
   })
 

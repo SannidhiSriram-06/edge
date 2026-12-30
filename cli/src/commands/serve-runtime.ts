@@ -100,7 +100,7 @@ export const runServe = () => Effect.runPromise(Effect.scoped(Effect.gen(functio
    * `magnitude` command in place, which absorption pointed at the desktop's CLI; Windows exits for its launcher,
    * which re-resolves to the desktop. The native module is loaded now, before absorption deletes its folder.
    */
-  const commandLink = join(homedir(), ".magnitude", "bin", "magnitude")
+  const commandLink = join(homedir(), ".edge", "bin", "magnitude")
   const continuation = runtime._tag === "Installed" && runtime.layout === "Standalone" && process.platform !== "win32"
     ? yield* makeUnixProcessContinuation(addon).pipe(Effect.option)
     : Option.none()

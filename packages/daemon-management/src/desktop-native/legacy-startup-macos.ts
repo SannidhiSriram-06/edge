@@ -61,7 +61,7 @@ export const makeMacLegacyStartup = (home: string, label = "dev.magnitude.acn") 
     const plist = yield* Schema.decodeUnknown(Schema.parseJson(Plist))(result).pipe(
       Effect.mapError(() => new LegacyStartupFailed({ message: "Legacy launch agent is malformed" })))
     if (plist.Label !== label || basename(plist.ProgramArguments[0]) !== "magnitude-service" || plist.ProgramArguments[1] !== "serve") {
-      return yield* new LegacyStartupFailed({ message: "Legacy launch agent does not describe the Magnitude service" })
+      return yield* new LegacyStartupFailed({ message: "Legacy launch agent does not describe the Edge service" })
     }
     const disabled = yield* run(["print-disabled", domain]).pipe(Effect.flatMap(requireSuccess))
     const override = disabled.split("\n").map(line => line.trim()).find(line => line.startsWith(`${JSON.stringify(label)} => `))?.split(" => ")[1]

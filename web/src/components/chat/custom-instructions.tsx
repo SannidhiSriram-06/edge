@@ -142,7 +142,7 @@ export function CustomInstructionsRowView({
           )}
         </span>
       }
-      hint="Added to Magnitude's instructions in every chat. Applies on your next message."
+      hint="Added to Edge's instructions in every chat. Applies on your next message."
       alert={alert}
       control={
         current && hasText ? (

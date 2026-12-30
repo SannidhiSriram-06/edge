@@ -83,7 +83,7 @@ export const makeLinuxPackageInstaller = (options: {
     const target = { os: "linux" as const, arch: process.arch, package: options.package }
     const release = yield* verifyUpdateRelease(request.release, target, options.trustedPublishers)
     if (!acceptsUpdateRelease(release, options.currentVersion)) {
-      return yield* new LinuxPackageUpdateFailed({ reason: "verify", message: "This package is not a newer Magnitude release for this machine." })
+      return yield* new LinuxPackageUpdateFailed({ reason: "verify", message: "This package is not a newer Edge release for this machine." })
     }
     const source = yield* fs.stat(request.packagePath)
     if (source.type !== "File" || Number(source.size) !== release.bytes || Option.getOrUndefined(source.uid) !== options.callerUid) {
@@ -110,7 +110,7 @@ export const makeLinuxPackageInstaller = (options: {
     const validIdentity = yield* verifyLinuxPackageIdentity(archive, target, release.version).pipe(
       Effect.provideService(CommandExecutor.CommandExecutor, executor))
     if (!validIdentity) {
-      return yield* new LinuxPackageUpdateFailed({ reason: "verify", message: "The package identity does not match the signed Magnitude release." })
+      return yield* new LinuxPackageUpdateFailed({ reason: "verify", message: "The package identity does not match the signed Edge release." })
     }
     const environment = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined))
     const result = yield* (target.package === "deb"
@@ -119,7 +119,7 @@ export const makeLinuxPackageInstaller = (options: {
       : waitForPacmanLock.pipe(Effect.provideService(CommandExecutor.CommandExecutor, executor),
         Effect.zipRight(guarded.run("/usr/bin/pacman", ["--upgrade", "--noconfirm", "--", archive], environment))))
     yield* Effect.sync(() => { process.stdout.write(result.stdout); process.stderr.write(result.stderr) })
-    if (result.code !== 0) return yield* new LinuxPackageUpdateFailed({ reason: "install", message: "The system package manager could not install Magnitude. Check its installation details before retrying." })
+    if (result.code !== 0) return yield* new LinuxPackageUpdateFailed({ reason: "install", message: "The system package manager could not install Edge. Check its installation details before retrying." })
   })).pipe(Effect.mapError(error => error instanceof LinuxPackageUpdateFailed ? error
     : new LinuxPackageUpdateFailed({ reason: "verify", message: "The signed application package could not be verified or installed." }))) })
 })

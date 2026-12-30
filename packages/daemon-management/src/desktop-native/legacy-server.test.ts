@@ -14,8 +14,8 @@ describe.skipIf(process.platform === "win32")("converted server unit", () => {
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), "magnitude-converted-"))
-    mkdirSync(join(root, ".magnitude/bin"), { recursive: true })
-    writeFileSync(join(root, ".magnitude/bin/magnitude"), "#!/bin/sh\necho \"ran $*\"\nexit 1\n", { mode: 0o755 })
+    mkdirSync(join(root, ".edge/bin"), { recursive: true })
+    writeFileSync(join(root, ".edge/bin/magnitude"), "#!/bin/sh\necho \"ran $*\"\nexit 1\n", { mode: 0o755 })
   })
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 

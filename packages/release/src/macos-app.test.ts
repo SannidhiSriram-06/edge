@@ -28,9 +28,9 @@ const makeArchive = async (entries: readonly { name: string; type?: "file" | "sy
   }).pipe(Effect.provide(NodeArchiveExtractor)))
 }
 
-describe("Magnitude app distribution", () => {
+describe("Edge app distribution", () => {
   it("does not treat a desktop installer as a runtime archive", async () => {
-    const desktop = Schema.decodeUnknownSync(ReleaseArtifactSchema)({ id: "desktop-darwin-arm64", kind: "desktop", host: "darwin-arm64", filename: "Magnitude.dmg", bytes: 1, sha256: "a".repeat(64) })
+    const desktop = Schema.decodeUnknownSync(ReleaseArtifactSchema)({ id: "desktop-darwin-arm64", kind: "desktop", host: "darwin-arm64", filename: "Edge.dmg", bytes: 1, sha256: "a".repeat(64) })
     const result = await Effect.runPromise(Effect.gen(function* () {
       const extractor = yield* ArchiveExtractor
       return yield* extractor.extract(join(root, "not-opened.dmg"), join(root, "not-created"), desktop, Option.none()).pipe(Effect.either)
@@ -40,16 +40,16 @@ describe("Magnitude app distribution", () => {
     expect(await stat(join(root, "not-created")).then(() => true, () => false)).toBe(false)
   })
   it("preserves every sealed resource, ticket file, and executable mode through the production extractor", async () => {
-    const names = [...MACOS_REQUIRED_FILES.map((name) => `Magnitude.app/${name}`), "Magnitude.app/Contents/CodeResources"]
+    const names = [...MACOS_REQUIRED_FILES.map((name) => `Edge.app/${name}`), "Edge.app/Contents/CodeResources"]
     await makeArchive(names.map((name) => ({ name })))
     for (const name of names) expect(await readFile(join(root, "extracted", name), "utf8")).toBe(name)
-    expect((await stat(join(root, "extracted/Magnitude.app/Contents/MacOS/magnitude-service"))).mode & 0o777).toBe(0o755)
+    expect((await stat(join(root, "extracted/Edge.app/Contents/MacOS/magnitude-service"))).mode & 0o777).toBe(0o755)
   })
   it.each([
     [[{ name: "../escape" }]],
-    [[{ name: "Magnitude.app/Contents/link", type: "symlink" as const }]],
-    [[{ name: "Magnitude.app/Contents/A" }, { name: "Magnitude.app/Contents/a" }]],
-    [[{ name: "Magnitude.app/Contents/é" }, { name: "Magnitude.app/Contents/é" }]],
+    [[{ name: "Edge.app/Contents/link", type: "symlink" as const }]],
+    [[{ name: "Edge.app/Contents/A" }, { name: "Edge.app/Contents/a" }]],
+    [[{ name: "Edge.app/Contents/é" }, { name: "Edge.app/Contents/é" }]],
     [[{ name: "bin/magnitude-service" }]],
   ])("rejects unsafe or obsolete app archives: %j", async (entries) => {
     await expect(makeArchive(entries)).rejects.toThrow()

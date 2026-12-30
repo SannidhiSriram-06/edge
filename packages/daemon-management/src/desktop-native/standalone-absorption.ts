@@ -17,10 +17,10 @@ const paths = (platform: string) => platform === "win32" ? win32 : posix
 export const absorbStandaloneInstallation = (options: { readonly home: string; readonly platform: NodeJS.Platform }) => Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = paths(options.platform)
-  const root = path.join(options.home, ".magnitude", "cli")
+  const root = path.join(options.home, ".edge", "cli")
   if (!(yield* fs.exists(root).pipe(Effect.orElseSucceed(() => false)))) return
   if (options.platform === "linux") {
-    const link = path.join(options.home, ".magnitude", "bin", "magnitude")
+    const link = path.join(options.home, ".edge", "bin", "magnitude")
     const current = yield* Effect.tryPromise(() => readlink(link)).pipe(Effect.option)
     const present = yield* Effect.tryPromise(() => lstat(link)).pipe(Effect.as(true), Effect.orElseSucceed(() => false))
     if (present && !(current._tag === "Some" && current.value === LINUX_DESKTOP_COMMAND)) {

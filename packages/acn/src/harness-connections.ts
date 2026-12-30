@@ -79,7 +79,7 @@ const staleKey = (state: LocalModelsState): string => {
 export const isolatedHarnessHome = (dataDir: string, home: string, platform: NodeJS.Platform): boolean => {
   const pathApi = platform === "win32" ? win32 : posix
   const normalized = (path: string) => platform === "win32" ? pathApi.resolve(path).toLowerCase() : pathApi.resolve(path)
-  return normalized(dataDir) !== normalized(pathApi.join(home, ".magnitude"))
+  return normalized(dataDir) !== normalized(pathApi.join(home, ".edge"))
 }
 
 /**

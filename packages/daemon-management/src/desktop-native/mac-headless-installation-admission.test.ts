@@ -17,7 +17,7 @@ describe.skipIf(process.platform !== "darwin")("Installed macOS headless admissi
       const fs = yield* FileSystem.FileSystem
       const admission = yield* MacUpdateAdmission
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-headless-admission-" })
-      const bundle = join(root, "Magnitude.app")
+      const bundle = join(root, "Edge.app")
       const resourcesDirectory = join(bundle, "Contents/Resources")
       yield* fs.makeDirectory(resourcesDirectory, { recursive: true })
       yield* fs.copyFile(addon, join(resourcesDirectory, "desktop-host.node"))
@@ -50,7 +50,7 @@ describe.skipIf(process.platform !== "darwin")("Installed macOS headless admissi
       const fs = yield* FileSystem.FileSystem
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "mag-ro-" })
       const parent = join(root, "Applications")
-      const bundle = join(parent, "Magnitude.app")
+      const bundle = join(parent, "Edge.app")
       const resourcesDirectory = join(bundle, "Contents/Resources")
       yield* fs.makeDirectory(resourcesDirectory, { recursive: true })
       yield* fs.copyFile(addon, join(resourcesDirectory, "desktop-host.node"))

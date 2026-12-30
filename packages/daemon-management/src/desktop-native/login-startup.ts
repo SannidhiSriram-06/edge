@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto"
 import { Effect, Option } from "effect"
 import { LoginStartupFailed, type LoginStartupState } from "@magnitudedev/sdk/desktop-host"
 
-const fileName = "dev.magnitude.desktop"
+const fileName = "dev.edge.desktop"
 const failed = (error: unknown) => new LoginStartupFailed({ message: `Could not access desktop login startup: ${String(error)}` })
 const absent = (error: unknown) => typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
 export const renderXdgLoginStartup = (executable: string, enabled: boolean) => {
@@ -17,7 +17,7 @@ export const renderXdgLoginStartup = (executable: string, enabled: boolean) => {
   // path would therefore fail admission. env execs the absolute path after expansion,
   // preserving the environment and PID without introducing shell interpretation.
   // TryExec makes sessions skip the entry once the application is uninstalled.
-  return `[Desktop Entry]\nType=Application\nName=Magnitude\nExec=/usr/bin/env "${argument}" --background\nTryExec=${executable.replaceAll("\\", "\\\\")}\nTerminal=false\nHidden=${!enabled}\n`
+  return `[Desktop Entry]\nType=Application\nName=Edge\nExec=/usr/bin/env "${argument}" --background\nTryExec=${executable.replaceAll("\\", "\\\\")}\nTerminal=false\nHidden=${!enabled}\n`
 }
 
 export const makeXdgLoginStartup = (options: {

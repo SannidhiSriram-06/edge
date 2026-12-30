@@ -37,7 +37,7 @@ export interface PreparationStep {
 
 /** What the service does before it can recommend, in order. */
 export const preparationLabels = [
-  "Starting Magnitude",
+  "Starting Edge",
   "Reading your hardware",
   "Looking for models already on this computer",
   HARDWARE_BENCHMARK_TITLE,

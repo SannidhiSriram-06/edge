@@ -33,7 +33,7 @@ describe.skipIf(process.platform === "win32")("native application owner arbitrat
     const startup = yield* acquireApplicationOwner(root, { _tag: "Headless" }).pipe(Effect.flip)
     const maintenance = yield* acquireApplicationMaintenance(root).pipe(Effect.flip)
     expect(startup.message).toBe(owner === "Desktop"
-      ? "Magnitude Desktop is still running. Fully quit the desktop app before retrying."
+      ? "Edge Desktop is still running. Fully quit the desktop app before retrying."
       : "Another `magnitude serve` command is already running. Stop it before starting another.")
     expect(maintenance.message).toBe(startup.message)
     expect(yield* Ref.get(intents)).toEqual(["Observe", "Observe"])
@@ -155,7 +155,7 @@ describe.skipIf(process.platform === "win32")("native application owner arbitrat
       yield* serveApplicationControl(desktop.socketPath, { snapshot: Effect.succeed({ ...snapshot, owner: { _tag: "Desktop", tray: { _tag: "Registered" } } }),
         login: noLogin, update: noUpdate, dispatch: () => Effect.void })
       const refused = yield* Effect.scoped(acquireDesktopInstallation(root)).pipe(Effect.flip)
-      expect(refused.message).toBe("Magnitude Desktop is still running. Fully quit the desktop app before retrying.")
+      expect(refused.message).toBe("Edge Desktop is still running. Fully quit the desktop app before retrying.")
     })).pipe(Effect.provide(nativeHostLayer(addon))))
   })
 

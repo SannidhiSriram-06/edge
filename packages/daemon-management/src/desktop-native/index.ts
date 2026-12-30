@@ -60,7 +60,7 @@ export const nativeHostLayerFromLoader = (load: () => unknown): Layer.Layer<Nati
         Effect.flatMap(Schema.decodeUnknown(Schema.Boolean)),
         Effect.mapError(() => new NativeHostUnavailable({ message: "Cannot inspect the Windows desktop session." })),
         Effect.flatMap(available => available ? Effect.void : Effect.fail(new NativeHostUnavailable({
-          message: "Magnitude requires a graphical Windows session. Start the desktop app in your desktop session; headless commands can then control it.",
+          message: "Edge requires a graphical Windows session. Start the desktop app in your desktop session; headless commands can then control it.",
         }))),
       ),
       isServiceSession: process.platform !== "win32" ? Effect.succeed(false) : Effect.try({

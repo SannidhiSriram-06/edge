@@ -26,7 +26,7 @@ it("checks a signed hosted offer and verifies the selected release asset before 
   const metadata = Schema.decodeUnknownSync(UpdateClientMetadata)({ version: "1.0.0", os: "darwin", os_version: "26.0", arch: "arm64", package: "mac-zip" })
   const connection = { origin: "https://magnitude.dev", metadata,
     sign: (url: URL) => signUpdateRequest(installation.privateKey, url),
-    trustedPublishers: new Map([["fixture", publisher.publicKey]]), userAgent: "Magnitude/1.0.0" }
+    trustedPublishers: new Map([["fixture", publisher.publicKey]]), userAgent: "Edge/1.0.0" }
   const artifactUrl = githubArtifactUrl(manifest)
   const directory = await mkdtemp(join(tmpdir(), "hosted-update-flow-"))
   const requests: string[] = []

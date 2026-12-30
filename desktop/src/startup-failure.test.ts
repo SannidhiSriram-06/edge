@@ -10,9 +10,9 @@ describe("the startup error dialog", () => {
   })
 
   it("tells an app opened from its disk image to move to Applications", () => {
-    expect(runsFromDiskImage("/Volumes/Magnitude/Magnitude.app/Contents/MacOS/Magnitude")).toBe(true)
-    expect(runsFromDiskImage("/private/var/folders/x/T/AppTranslocation/1234/d/Magnitude.app/Contents/MacOS/Magnitude")).toBe(true)
-    expect(runsFromDiskImage("/Applications/Magnitude.app/Contents/MacOS/Magnitude")).toBe(false)
+    expect(runsFromDiskImage("/Volumes/Edge/Edge.app/Contents/MacOS/Edge")).toBe(true)
+    expect(runsFromDiskImage("/private/var/folders/x/T/AppTranslocation/1234/d/Edge.app/Contents/MacOS/Edge")).toBe(true)
+    expect(runsFromDiskImage("/Applications/Edge.app/Contents/MacOS/Edge")).toBe(false)
     expect(startupFailureDetail(Cause.fail(new ApplicationOwnershipFailed({ message: "lease" })), true)).toBe(RUNNING_FROM_DISK_IMAGE)
     expect(startupFailureDetail(Cause.fail(new RunningFromDiskImage()), false)).toBe(RUNNING_FROM_DISK_IMAGE)
     expect(startupFailureDetail(Cause.fail(new RunningFromDiskImage()), true)).toBe(RUNNING_FROM_DISK_IMAGE)

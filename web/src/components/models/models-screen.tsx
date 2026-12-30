@@ -239,7 +239,7 @@ export function ModelsScreen({ onExplore, onOpenFolders, empty }: {
       </span>
       <div className="space-y-1">
         <p className="text-sm font-medium text-slate-900 dark:text-slate-100">No models on this computer yet</p>
-        <p className="text-xs text-slate-500">Download a Magnitude Pick, search Hugging Face, or point to an existing GGUF folder</p>
+        <p className="text-xs text-slate-500">Download a Edge Pick, search Hugging Face, or point to an existing GGUF folder</p>
       </div>
       <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
         <Button size="sm" onClick={() => onExplore({ query: "", first: null })}>

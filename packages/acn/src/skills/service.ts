@@ -29,7 +29,7 @@ export class SkillCatalog extends Context.Tag("SkillCatalog")<SkillCatalog, Skil
 
 const EMPTY: SkillsConfig = { addedFolders: [], disabledBuiltInFolders: [], uses: {} }
 
-const unsaved = new SkillsFailed({ message: "Your skill settings could not be saved. Check access to the Magnitude configuration and try again." })
+const unsaved = new SkillsFailed({ message: "Your skill settings could not be saved. Check access to the Edge configuration and try again." })
 
 /** The skill catalog for the Magnitude data folder `dataDir`, whose configuration keeps the user's skill settings. */
 export const skillCatalogLayer = (dataDir: string) => Layer.effect(SkillCatalog, Effect.gen(function* () {
@@ -65,7 +65,7 @@ export const skillCatalogLayer = (dataDir: string) => Layer.effect(SkillCatalog,
       const folder = normalize(trimmed).replace(/[\\/]+$/, "")
       const scan = yield* provide(scanFolder(folder))
       if (Option.isSome(scan.problem)) return yield* new SkillsFailed({ message: `${folder} can't be added: ${scan.problem.value}` })
-      if (builtInFolders(home, path).includes(folder)) return yield* new SkillsFailed({ message: "Magnitude already reads skills from this folder." })
+      if (builtInFolders(home, path).includes(folder)) return yield* new SkillsFailed({ message: "Edge already reads skills from this folder." })
       yield* update((current) => current.addedFolders.some((existing) => existing.path === folder)
         ? current
         : { ...current, addedFolders: [...current.addedFolders, { path: folder, enabled: true }] })
