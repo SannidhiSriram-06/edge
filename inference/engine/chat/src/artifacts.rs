@@ -280,6 +280,9 @@ impl Profile {
     }
 }
 
+/// Where SentencePiece's space prefix goes: `first`, or every run when absent.
+const PREPEND_SCHEME: &str = "tokenizer.ggml.metaspace.prepend_scheme";
+
 /// Tokenizer metadata the adaptation interprets (in addition to
 /// [`SPECIAL_TOKEN_KEYS`]). Any other key could change encoding semantics, so
 /// it is rejected.
@@ -301,6 +304,7 @@ const INTERPRETED_KEYS: &[&str] = &[
     // sequence.
     "tokenizer.ggml.add_sep_token",
     "tokenizer.ggml.add_space_prefix",
+    PREPEND_SCHEME,
     // Decoding emits every piece's bytes as they are: it never cleans up the
     // spaces before punctuation.
     "tokenizer.ggml.clean_spaces",
@@ -429,6 +433,14 @@ fn tokenizer_header(payload: &TokenizerPayload) -> Result<(Profile, usize), Toke
         if !implemented && flag(payload, key)? == Some(true) {
             unsupported.push(UnsupportedReason::UnrecognizedMetadata { key: key.into() });
         }
+    }
+    if payload
+        .value(PREPEND_SCHEME)
+        .is_some_and(|value| !matches!(value.string(), Some("first" | "always")))
+    {
+        unsupported.push(UnsupportedReason::UnrecognizedMetadata {
+            key: PREPEND_SCHEME.into(),
+        });
     }
     let declared_nfc = flag(payload, "tokenizer.ggml.normalizer.nfc")?;
     if let (Ok(profile), Some(nfc)) = (&profile, declared_nfc) {
@@ -683,14 +695,20 @@ pub fn gguf_byte_bpe(
             .collect::<Result<_, _>>()?,
         Some(_) => return Err("tokenizer.ggml.suppress_tokens requires an array".into()),
     };
+    let prefixes = profile.default_space_prefix
+        && flag(payload, "tokenizer.ggml.add_space_prefix")? != Some(false);
+    let prepend_scheme = match payload.value(PREPEND_SCHEME) {
+        None => None,
+        Some(value) => Some(value.string().ok_or("the prepend scheme must be a string")?),
+    };
     Ok(BpeConfig {
         artifact_identity,
         pieces,
         kinds,
         merges,
         normalization: profile.normalization,
-        space_prefix: profile.default_space_prefix
-            && flag(payload, "tokenizer.ggml.add_space_prefix")? != Some(false),
+        space_prefix: prefixes && prepend_scheme != Some("first"),
+        leading_space_prefix: prefixes && prepend_scheme == Some("first"),
         splits: profile
             .splits
             .iter()
@@ -1075,8 +1093,8 @@ mod normalization_tests {
             metadata: vec![
                 Metadata { name: "tokenizer.ggml.model".into(), value: text("llama") },
                 Metadata { name: "tokenizer.ggml.tokens".into(), value: strings(&token_refs) },
-                Metadata { name: "tokenizer.ggml.scores".into(), value: GgufValue::Array(Array::from(scores)) },
-                Metadata { name: "tokenizer.ggml.token_type".into(), value: GgufValue::Array(Array::from(spm_types)) },
+                Metadata { name: "tokenizer.ggml.scores".into(), value: GgufValue::Array(Array::from(scores.clone())) },
+                Metadata { name: "tokenizer.ggml.token_type".into(), value: GgufValue::Array(Array::from(spm_types.clone())) },
                 Metadata { name: "tokenizer.ggml.add_bos_token".into(), value: GgufValue::Scalar(Scalar::Bool(false)) },
                 Metadata { name: "tokenizer.ggml.eos_token_id".into(), value: GgufValue::Scalar(Scalar::Unsigned(4)) },
             ],
@@ -1088,5 +1106,24 @@ mod normalization_tests {
             prefixed.encode("hi!", SpecialTokens::Recognize).unwrap(),
             spm_tok.encode(" hi!", SpecialTokens::Recognize).unwrap(),
         );
+
+        // Under the `first` scheme only a sequence that begins with text is prefixed.
+        let first = TokenizerPayload {
+            metadata: vec![
+                Metadata { name: "tokenizer.ggml.model".into(), value: text("llama") },
+                Metadata { name: "tokenizer.ggml.tokens".into(), value: strings(&token_refs) },
+                Metadata { name: "tokenizer.ggml.scores".into(), value: GgufValue::Array(Array::from(scores)) },
+                Metadata { name: "tokenizer.ggml.token_type".into(), value: GgufValue::Array(Array::from(spm_types)) },
+                Metadata { name: "tokenizer.ggml.add_bos_token".into(), value: GgufValue::Scalar(Scalar::Bool(false)) },
+                Metadata { name: "tokenizer.ggml.eos_token_id".into(), value: GgufValue::Scalar(Scalar::Unsigned(4)) },
+                Metadata { name: PREPEND_SCHEME.into(), value: text("first") },
+            ],
+        };
+        let first = gguf_byte_bpe(&first, "spm-first".into()).unwrap();
+        assert!(first.leading_space_prefix && !first.space_prefix);
+        let first = ByteBpeTokenizer::new(first).unwrap();
+        let ids = |sample| first.encode_sequence(sample).unwrap().tokens;
+        assert_eq!(ids("hi!"), spm_tok.encode(" hi!", SpecialTokens::Recognize).unwrap());
+        assert_eq!(ids("<unk>hi!"), spm_tok.encode("<unk>hi!", SpecialTokens::Recognize).unwrap());
     }
 }

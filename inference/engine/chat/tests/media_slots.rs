@@ -49,6 +49,7 @@ fn synthetic_tokenizer(implicit_bos: bool) -> ByteBpeTokenizer {
         merges: Vec::new(),
         normalization: Normalization::None,
         space_prefix: false,
+        leading_space_prefix: false,
         splits: Vec::new(),
         encoding: PieceEncoding::ByteLevel,
         ignore_merges: false,
