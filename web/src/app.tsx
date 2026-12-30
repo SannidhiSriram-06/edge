@@ -1,4 +1,5 @@
 import { ChatPage } from "./components/chat"
+import { CommandPalette } from "./components/command-palette"
 import { SidePanel } from "./components/panel/side-panel"
 import { SkillsSettings } from "./components/skills-settings"
 import { ErrorBoundary } from "./components/error-boundary"
@@ -780,7 +781,7 @@ export function App() {
     : (service === null && !Result.isFailure(observation.service)) || service?._tag === "Starting" ? "starting"
     : "unavailable"
   const platform = Option.getOrUndefined(Option.map(session.clientWindow, window => window.platform))
-  return <><HostNotices /><QuitFailureDialog />{service?._tag === "Ready" && (onboarding || main !== "models") && <PopularModelsPreloader />}{onboarding && <OnboardingScreen />}<SidebarUpdateProvider><AppShell page={main} chatFontSize={chatFontSize} covered={onboarding || page !== main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<RestartRequiredBar />}>
+  return <><HostNotices /><QuitFailureDialog />{service?._tag === "Ready" && (onboarding || main !== "models") && <PopularModelsPreloader />}{onboarding && <OnboardingScreen />}{service?._tag === "Ready" && !onboarding && <CommandPalette navigate={navigate} />}<SidebarUpdateProvider><AppShell page={main} chatFontSize={chatFontSize} covered={onboarding || page !== main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<RestartRequiredBar />}>
       {service?._tag === "Unreachable" ? <CannotReachMagnitude />
       : service?._tag === "Reconnecting" ? <ReconnectingToMagnitude />
       : service?._tag === "Failed" || service?._tag === "CleanupFailed" ? <MagnitudeCouldNotStart service={service} canRetry={observation.canRetry} onOpenStatus={() => navigate("settings")} />
