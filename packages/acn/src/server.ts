@@ -152,7 +152,7 @@ export class AcnNetworkTlsError extends Data.TaggedError("AcnNetworkTlsError")<{
 }> {}
 
 const CORS_ALLOWED_HEADERS =
-  "Accept, Authorization, Content-Type, Content-Length, Magnitude-Include-Progress, anthropic-version, anthropic-beta, x-api-key, x-magnitude-acn-id, traceparent, tracestate, baggage, b3, x-b3-traceid, x-b3-spanid, x-b3-parentspanid, x-b3-sampled, x-b3-flags"
+  "Accept, Authorization, Content-Type, Content-Length, Edge-Include-Progress, anthropic-version, anthropic-beta, x-api-key, x-magnitude-acn-id, traceparent, tracestate, baggage, b3, x-b3-traceid, x-b3-spanid, x-b3-parentspanid, x-b3-sampled, x-b3-flags"
 const LOCAL_HTTP_ORIGIN =
   /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/
 
@@ -183,7 +183,7 @@ export const acnStartupFailureDetail = (cause: Cause.Cause<unknown>): string => 
     const message = failure.value.message.split(/\r?\n/, 1)[0]?.trim()
     if (message) return message.slice(0, 500)
   }
-  return "Magnitude service could not start. See diagnostics for details."
+  return "Edge service could not start. See diagnostics for details."
 }
 
 /** A failed engine download says everything in its message; its stack frames would only bury it. */
@@ -253,7 +253,7 @@ const AcnProcessHandlersLive = Layer.scopedDiscard(
           )
           yield* lifecycle.beginStopping({
             reason: "fatal",
-            detail: "Magnitude service encountered an unexpected error. See diagnostics for details.",
+            detail: "Edge service encountered an unexpected error. See diagnostics for details.",
           })
         })
       ).catch(() => undefined)
@@ -272,7 +272,7 @@ const AcnProcessHandlersLive = Layer.scopedDiscard(
           ).pipe(Effect.annotateLogs({ reason: message }))
           yield* lifecycle.beginStopping({
             reason: "fatal",
-            detail: "Magnitude service encountered an unexpected error. See diagnostics for details.",
+            detail: "Edge service encountered an unexpected error. See diagnostics for details.",
           })
         })
       ).catch(() => undefined)
@@ -392,7 +392,7 @@ const ensureNetworkKey = (dataDir: string, network: NetworkAccess, container: Op
         "Send it as a bearer token from other containers and devices, or sign in with it in the browser app.",
         `It is saved as network.apiKey in ${storage.paths.configFile}; read it again with \`docker exec <container> cat ${storage.paths.configFile}\`,`,
         "or set your own with the MAGNITUDE_NETWORK_KEY environment variable."].join("\n"))
-      : Effect.logWarning(`Network access was on without a key, so Magnitude made one and saved it as network.apiKey in ${storage.paths.configFile}. `
+      : Effect.logWarning(`Network access was on without a key, so Edge made one and saved it as network.apiKey in ${storage.paths.configFile}. `
       + "Other computers need it: find it in Settings → Network access in the app on this computer, or as network.apiKey in that file.")),
     Effect.catchAll(error => Effect.logWarning("Network access is on without a key, and a key could not be saved, so other computers can't connect. "
       + "Turn network access on in Settings → Network access, or add a network.apiKey to config.json.").pipe(
@@ -578,7 +578,7 @@ const makeInferenceProxy = (
     "x-api-key": request.headers["x-api-key"],
   }, network)) {
     return HttpServerResponse.unsafeJson({ error: {
-      message: "A Magnitude API key is required from other devices. Copy it from Settings → Network access and send it as a Bearer token.",
+      message: "A Edge API key is required from other devices. Copy it from Settings → Network access and send it as a Bearer token.",
       type: "authentication_error",
     } }, { status: 401, headers: { "www-authenticate": "Bearer realm=\"magnitude\"" } })
   }
@@ -650,7 +650,7 @@ const makeInferenceProxy = (
 })
 
 const ROOT_BODY = [
-  "Magnitude local service.",
+  "Edge local service.",
   "",
   "OpenAI-compatible API:     /inference/v1",
   "Anthropic-compatible API:  /inference/anthropic",
@@ -661,20 +661,20 @@ const ROOT_BODY = [
 ].join("\n")
 
 const REMOTE_WEB_APP_FORBIDDEN_BODY = [
-  "Magnitude inference service.",
+  "Edge inference service.",
   "",
   "OpenAI-compatible API:     /inference/v1",
   "Anthropic-compatible API:  /inference/anthropic",
   "",
-  "The Magnitude web interface is disabled for remote devices.",
+  "The Edge web interface is disabled for remote devices.",
   "Enable Remote web interface in Settings → Network (or set network.remoteApp: true in config.json), or use an SSH tunnel.",
   "Documentation: https://docs.magnitude.dev/api/network-access",
   "",
 ].join("\n")
 
 const invalidHostMessage = (network: NetworkAccess, container: boolean) => network.enabled
-  ? `Invalid Host header. Magnitude accepts local names, IP addresses, host.docker.internal, *.ts.net, and names listed under network.allowedHosts in config.json${container ? ", and any name from a request that sends the network access key" : ""}.`
-  : "Invalid Host header. Network access is off; turn it on in Magnitude Settings to reach this service from other devices."
+  ? `Invalid Host header. Edge accepts local names, IP addresses, host.docker.internal, *.ts.net, and names listed under network.allowedHosts in config.json${container ? ", and any name from a request that sends the network access key" : ""}.`
+  : "Invalid Host header. Network access is off; turn it on in Edge Settings to reach this service from other devices."
 
 /**
  * Registers the complete ACN HTTP route table once before serving.
@@ -736,15 +736,15 @@ export const installAcnRoutes = (
     }
     if (!remote.allowRemoteApp) {
       return HttpServerResponse.text(
-        "Magnitude application control is disabled for remote devices. Enable Remote web interface in Settings → Network, or use an SSH tunnel.",
+        "Edge application control is disabled for remote devices. Enable Remote web interface in Settings → Network, or use an SSH tunnel.",
         { status: 403 },
       )
     }
     if (access === "Anonymous") {
-      return HttpServerResponse.text("Sign in to Magnitude with the Network access key to control it from another device.", { status: 401 })
+      return HttpServerResponse.text("Sign in to Edge with the Network access key to control it from another device.", { status: 401 })
     }
     if (!isSameOrigin(request)) {
-      return HttpServerResponse.text("Magnitude application control accepts requests only from its own pages.", { status: 403 })
+      return HttpServerResponse.text("Edge application control accepts requests only from its own pages.", { status: 403 })
     }
     return request.headers["x-magnitude-acn-id"] === ACN_INSTANCE_ID
       ? yield* lifecycle.dispatchRpc("Remote")

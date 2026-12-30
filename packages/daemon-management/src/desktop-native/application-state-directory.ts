@@ -11,7 +11,7 @@ export const applicationStateDirectory = (options: {
   const path = options.platform === "win32" ? win32 : { join }
   const directory = Option.getOrElse(options.override, () => path.join(options.dataDirectory, "state"))
   if (options.platform === "win32" && (!/^(?:\\\\\?\\)?[a-zA-Z]:[\\/]/.test(directory) || directory.includes("\0"))) {
-    return yield* new NativeHostUnavailable({ message: "Magnitude requires a local Windows user-data directory. Network and relative paths cannot hold application ownership." })
+    return yield* new NativeHostUnavailable({ message: "Edge requires a local Windows user-data directory. Network and relative paths cannot hold application ownership." })
   }
   return directory
 })

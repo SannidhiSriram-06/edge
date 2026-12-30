@@ -436,7 +436,7 @@ export function Composer({
             rows={2}
             maxLength={MESSAGE_CHARS}
             aria-label="Message"
-            placeholder={running ? "Add to the conversation…" : "Ask Magnitude to do something…"}
+            placeholder={running ? "Add to the conversation…" : "Ask Edge to do something…"}
             value={draft.text}
             onChange={(event) => {
               const text = event.target.value
@@ -625,6 +625,6 @@ function AddMenu({ cwd, onSkill, onFiles, onFolder, onUpload, input }: { cwd: st
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
-    <FolderPicker open={browsing} onOpenChange={setBrowsing} initialPath={Option.some(cwd)} title="Add a folder" description="Choose a folder on the computer running Magnitude to mention in your message." confirmLabel="Add folder" onChoose={onFolder} />
+    <FolderPicker open={browsing} onOpenChange={setBrowsing} initialPath={Option.some(cwd)} title="Add a folder" description="Choose a folder on the computer running Edge to mention in your message." confirmLabel="Add folder" onChoose={onFolder} />
   </>
 }

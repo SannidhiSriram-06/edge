@@ -3,9 +3,9 @@ import { Effect, Either } from "effect"
 import { dirname, join } from "node:path"
 import { CliLinkFailed } from "./mac-cli-link"
 
-const begin = "# >>> Magnitude CLI PATH >>>"
-const end = "# <<< Magnitude CLI PATH <<<"
-export const MAC_CLI_DIRECTORY = ".magnitude/bin"
+const begin = "# >>> Edge CLI PATH >>>"
+const end = "# <<< Edge CLI PATH <<<"
+export const MAC_CLI_DIRECTORY = ".edge/bin"
 const posixBlock = `\n${begin}
 case "$PATH" in
   "$HOME/${MAC_CLI_DIRECTORY}"|"$HOME/${MAC_CLI_DIRECTORY}":*) ;;
@@ -50,7 +50,7 @@ export const makeMacCliPath = (home: string, environment: Readonly<Record<string
       const current = yield* read(path)
       // Edited or incomplete blocks belong to the user; never guess what to delete.
       if (current.includes(begin) && !current.includes(block)) {
-        return yield* new CliLinkFailed({ message: `Magnitude's PATH entry in ${path} was edited; it was left unchanged.` })
+        return yield* new CliLinkFailed({ message: `Edge's PATH entry in ${path} was edited; it was left unchanged.` })
       }
       const next = remove ? current.replace(block, "") : current.includes(block) ? current : current + block
       if (next === current) return

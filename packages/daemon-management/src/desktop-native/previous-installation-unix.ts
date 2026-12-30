@@ -31,17 +31,17 @@ export const makeUnixPreviousInstallation = (options: { readonly dataDirectory: 
       }))
     const executable = observed.executable
     const canonical = yield* Effect.tryPromise({ try: async () => ({ executable: await realpath(executable), data: await realpath(options.dataDirectory), home: await realpath(options.home) }), catch: error => new PreviousInstallationFailed({ message: `Cannot verify previous executable: ${String(error)}` }) })
-    const legacyBundle = join(canonical.home, "Applications/Magnitude.app/Contents/MacOS/magnitude-service")
+    const legacyBundle = join(canonical.home, "Applications/Edge.app/Contents/MacOS/magnitude-service")
     if (observed.uid !== process.getuid!() || basename(executable) !== "magnitude-service" ||
       !(inside(join(canonical.data, "releases/acn"), canonical.executable) || canonical.executable === legacyBundle)) {
-      return yield* new PreviousInstallationFailed({ message: "The previous service does not match a Magnitude installation owned by this user." })
+      return yield* new PreviousInstallationFailed({ message: "The previous service does not match a Edge installation owned by this user." })
     }
   })
   return PreviousInstallation.of({
     inspect: Effect.gen(function* () {
       const registration = yield* startup.inspect
       // Broken obsolete records are not a startup gate. A live conflict remains protected by bind preflight.
-      const record = yield* read.pipe(Effect.catchAll(error => Effect.logWarning("Cannot read old Magnitude ownership", error.message).pipe(Effect.as(Option.none<LegacyOwner>()))))
+      const record = yield* read.pipe(Effect.catchAll(error => Effect.logWarning("Cannot read old Edge ownership", error.message).pipe(Effect.as(Option.none<LegacyOwner>()))))
       const owner = record
       const identity = Option.isSome(owner) ? yield* processes.inspect(owner.value.pid) : Option.none()
       const live = Option.isSome(owner) && Option.exists(identity, value => value.processStartIdentity === owner.value.processStartIdentity)
@@ -63,7 +63,7 @@ export const makeUnixPreviousInstallation = (options: { readonly dataDirectory: 
         const expected = plan.tree.value
         const root = yield* processes.inspect(expected.owner.pid)
         if (Option.isSome(root)) {
-          if (root.value.processStartIdentity !== expected.owner.processStartIdentity) return yield* new PreviousInstallationFailed({ message: "Previous Magnitude process identity changed; no process was stopped." })
+          if (root.value.processStartIdentity !== expected.owner.processStartIdentity) return yield* new PreviousInstallationFailed({ message: "Previous Edge process identity changed; no process was stopped." })
           yield* verifyExecutable(expected.owner)
           const current = yield* capture(expected.owner)
           if (!Schema.equivalence(Schema.Array(ProcessGroupSchema))(current.groups, expected.groups)) {
@@ -90,7 +90,7 @@ export const makeUnixPreviousInstallation = (options: { readonly dataDirectory: 
             if (result._tag !== "ProcessGroupStopped") return yield* new PreviousInstallationFailed({ message: "An old process identity changed during shutdown." })
           }
           for (const group of groups) if ((yield* processes.observe(group))._tag !== "ProcessGroupAbsent") {
-            return yield* new PreviousInstallationFailed({ message: "Previous Magnitude inference processes have not exited." })
+            return yield* new PreviousInstallationFailed({ message: "Previous Edge inference processes have not exited." })
           }
         }
       }).pipe(Effect.mapError(error => new LegacyStartupFailed({ message: error.message })))

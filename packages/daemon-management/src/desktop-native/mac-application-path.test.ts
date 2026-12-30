@@ -8,7 +8,7 @@ import { resolveMacApplicationPath } from "./mac-application-path"
 it("resolves a symlinked CLI to its own application rather than another installed app", async () => {
   const root = await mkdtemp(join(tmpdir(), "magnitude-bundled-cli-"))
   try {
-    const bundle = join(root, "Applications/Magnitude.app")
+    const bundle = join(root, "Applications/Edge.app")
     const resources = join(bundle, "Contents/Resources")
     await mkdir(resources, { recursive: true })
     const cli = join(resources, "magnitude")
@@ -17,6 +17,6 @@ it("resolves a symlinked CLI to its own application rather than another installe
     await symlink(cli, link)
     expect(await Effect.runPromise(resolveMacApplicationPath(link, root))).toBe(await realpath(bundle))
     expect(await Effect.runPromise(resolveMacApplicationPath(cli, root))).toBe(await realpath(bundle))
-    expect(await Effect.runPromise(resolveMacApplicationPath(link, root, "/explicit/Magnitude.app"))).toBe("/explicit/Magnitude.app")
+    expect(await Effect.runPromise(resolveMacApplicationPath(link, root, "/explicit/Edge.app"))).toBe("/explicit/Edge.app")
   } finally { await rm(root, { recursive: true, force: true }) }
 })

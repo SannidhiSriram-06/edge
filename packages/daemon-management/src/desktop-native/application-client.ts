@@ -22,7 +22,7 @@ export const launchApplicationProcess = <A, E, R>(command: ApplicationLaunchComm
       env: command.environment, detached: true, stdio: "ignore",
     })
     const onError = (error: Error) => {
-      const failure = Effect.fail(new ApplicationLaunchFailed({ message: `Could not start Magnitude: ${error.message}` }))
+      const failure = Effect.fail(new ApplicationLaunchFailed({ message: `Could not start Edge: ${error.message}` }))
       Deferred.unsafeDone(spawned, failure)
       Deferred.unsafeDone(failed, failure)
     }
@@ -31,8 +31,8 @@ export const launchApplicationProcess = <A, E, R>(command: ApplicationLaunchComm
       // A successful platform dispatcher (macOS open) exits before the app responds.
       if (code === 0) return
       Deferred.unsafeDone(failed, Effect.fail(new ApplicationLaunchFailed({ message: command.installationGuarded && code === 75
-        ? "Magnitude installation is in progress or needs package-manager repair. Retry after installation finishes."
-        : `Magnitude launcher exited ${signal ? `after signal ${signal}` : `with code ${code}`}. Open the desktop app to inspect startup.` })))
+        ? "Edge installation is in progress or needs package-manager repair. Retry after installation finishes."
+        : `Edge launcher exited ${signal ? `after signal ${signal}` : `with code ${code}`}. Open the desktop app to inspect startup.` })))
     }
     child.once("error", onError)
     child.once("spawn", onSpawn)
@@ -68,27 +68,27 @@ export const makeApplicationClient = (options: ApplicationClientOptions) => {
       }
     }).pipe(
       Effect.retry({ while: error => (error._tag === "ApplicationControlUnavailable" || error._tag === "ApplicationControlClosed"), schedule: Schedule.spaced("100 millis") }),
-      Effect.timeoutFail({ duration: "60 seconds", onTimeout: () => new ApplicationLaunchFailed({ message: "Magnitude did not respond after launch. Open the desktop app to inspect startup." }) }),
+      Effect.timeoutFail({ duration: "60 seconds", onTimeout: () => new ApplicationLaunchFailed({ message: "Edge did not respond after launch. Open the desktop app to inspect startup." }) }),
     )
     return yield* options.launch(intent, observe)
   }).pipe(Effect.flatMap(snapshot => snapshot.service._tag === "Stopping" || snapshot.service._tag === "Stopped"
-    ? Effect.fail(new ApplicationLaunchFailed({ message: "Magnitude is quitting. This request will not restart it." }))
+    ? Effect.fail(new ApplicationLaunchFailed({ message: "Edge is quitting. This request will not restart it." }))
     : Effect.succeed(snapshot)))
   const awaitReady = (owner: ApplicationSnapshot, rpcVersion: number) => Effect.gen(function* () {
     let snapshot = owner
     for (;;) {
-      if (snapshot.pid !== owner.pid) return yield* new ApplicationLaunchFailed({ message: "The Magnitude application changed while starting. Retry the command." })
+      if (snapshot.pid !== owner.pid) return yield* new ApplicationLaunchFailed({ message: "The Edge application changed while starting. Retry the command." })
       switch (snapshot.service._tag) {
         case "Ready":
-          if (snapshot.service.health.rpcVersion !== rpcVersion) return yield* new ApplicationLaunchFailed({ message: "The Magnitude desktop app and CLI use different protocol versions. Update them together." })
+          if (snapshot.service.health.rpcVersion !== rpcVersion) return yield* new ApplicationLaunchFailed({ message: "The Edge desktop app and CLI use different protocol versions. Update them together." })
           return snapshot
         case "Failed": case "CleanupFailed": return yield* new ApplicationLaunchFailed({ message: snapshot.service.message })
-        case "Stopping": case "Stopped": return yield* new ApplicationLaunchFailed({ message: "Magnitude is quitting. This request will not restart it." })
+        case "Stopping": case "Stopped": return yield* new ApplicationLaunchFailed({ message: "Edge is quitting. This request will not restart it." })
         case "Starting": break
       }
       yield* Effect.sleep("100 millis")
       snapshot = yield* request("Observe")
     }
-  }).pipe(Effect.timeoutFail({ duration: "5 minutes", onTimeout: () => new ApplicationLaunchFailed({ message: "Magnitude service startup timed out. Check `magnitude status`, or Settings → General → Status in the app." }) }))
+  }).pipe(Effect.timeoutFail({ duration: "5 minutes", onTimeout: () => new ApplicationLaunchFailed({ message: "Edge service startup timed out. Check `magnitude status`, or Settings → General → Status in the app." }) }))
   return { ensure, awaitReady, observe: request("Observe"), quit: request("Quit") }
 }

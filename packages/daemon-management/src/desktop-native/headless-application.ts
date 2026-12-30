@@ -30,8 +30,8 @@ import { ProcessGroupControllerLive } from "@magnitudedev/utils/process-groups/n
 
 export class HeadlessApplicationFailed extends Schema.TaggedError<HeadlessApplicationFailed>()("HeadlessApplicationFailed", { message: Schema.String }) {}
 
-const windowsUncontainedServe = "On Windows, start `magnitude serve` with the Magnitude command, "
-  + "%LOCALAPPDATA%\\Programs\\Magnitude CLI\\magnitude.exe, which contains the server's processes, "
+const windowsUncontainedServe = "On Windows, start `magnitude serve` with the Edge command, "
+  + "%LOCALAPPDATA%\\Programs\\Edge CLI\\magnitude.exe, which contains the server's processes, "
   + "not a magnitude.exe inside the app's resources or a CLI-only version folder. Scheduled tasks and service wrappers such as NSSM must start that command too."
 
 /**
@@ -83,8 +83,8 @@ export const runHeadlessApplication = (options: {
   if (process.platform === "win32") yield* native.guardParent(0).pipe(Effect.mapError(() => new HeadlessApplicationFailed({ message: windowsUncontainedServe })))
   const serviceStarted = yield* native.isServiceSession.pipe(Effect.mapError(error => new HeadlessApplicationFailed({ message: error.message })))
   const owner = yield* acquireApplicationOwner(options.stateDirectory, { _tag: "Headless" })
-  if (owner._tag !== "Owner") return yield* new HeadlessApplicationFailed({ message: "Magnitude is already running." })
-  if (yield* isUpdateInstallationActive(options.stateDirectory)) return yield* new HeadlessApplicationFailed({ message: "A Magnitude update is being installed. Run `magnitude serve` when it finishes." })
+  if (owner._tag !== "Owner") return yield* new HeadlessApplicationFailed({ message: "Edge is already running." })
+  if (yield* isUpdateInstallationActive(options.stateDirectory)) return yield* new HeadlessApplicationFailed({ message: "A Edge update is being installed. Run `magnitude serve` when it finishes." })
   if (yield* Deferred.isDone(stop)) return yield* Deferred.await(stop)
   if (options.prepareStartup) yield* Effect.raceFirst(options.prepareStartup, Deferred.await(stop))
   if (yield* Deferred.isDone(stop)) return yield* Deferred.await(stop)
@@ -94,13 +94,13 @@ export const runHeadlessApplication = (options: {
     if (process.platform === "darwin") {
       const bundle = dirname(dirname(options.runtime.resourcesDirectory))
       const active = yield* Effect.flatMap(MacApplicationInstallation, installation => installation.isInstalling(bundle)).pipe(Effect.provide(NativeMacApplicationInstallation))
-      if (active) return yield* new HeadlessApplicationFailed({ message: "A Magnitude update is being installed. Run `magnitude serve` when it finishes." })
+      if (active) return yield* new HeadlessApplicationFailed({ message: "A Edge update is being installed. Run `magnitude serve` when it finishes." })
       macInstallationLease = yield* acquireMacApplicationInstallationLease(bundle).pipe(
         Effect.provide(nativeMacUpdateAdmission(addon)),
         Effect.catchTag("MacUpdateAdmissionFailed", () =>
           Effect.succeed<MacInstallationLeaseStatus>({ _tag: "ReadOnly", reason: "AdmissionUnavailable" }),
         ),
-        Effect.mapError(() => new HeadlessApplicationFailed({ message: "A Magnitude update is being installed. Run `magnitude serve` when it finishes." })),
+        Effect.mapError(() => new HeadlessApplicationFailed({ message: "A Edge update is being installed. Run `magnitude serve` when it finishes." })),
       )
       if (macInstallationLease._tag === "ReadOnly") {
         yield* Effect.logWarning(macReadOnlyLogMessage(macInstallationLease.reason))
@@ -111,7 +111,7 @@ export const runHeadlessApplication = (options: {
   const serviceState = yield* Ref.make<Option.Option<OwnedServiceState>>(Option.none())
   const updates = yield* (macInstallationLease._tag === "ReadOnly"
     ? Effect.succeed(unavailableApplicationUpdate("NotInThisBuild", macReadOnlyUpdateMessage(macInstallationLease.reason)))
-    : (options.initializeUpdates ?? Effect.succeed(unavailableApplicationUpdate("NotInThisBuild", "Application updates require an installed Magnitude application.")))).pipe(
+    : (options.initializeUpdates ?? Effect.succeed(unavailableApplicationUpdate("NotInThisBuild", "Application updates require an installed Edge application.")))).pipe(
     Effect.provideService(UpdateHardwareSource, { current: Ref.get(serviceState).pipe(Effect.map(Option.flatMap(updateHardwareFromService))) }))
   if (yield* Deferred.isDone(stop)) return yield* Deferred.await(stop)
   // Update checks start once the service is ready, so a new version reports `applied` only after it starts.
@@ -152,7 +152,7 @@ export const runHeadlessApplication = (options: {
   const control: ApplicationControlOptions = {
     snapshot: service.state.pipe(Effect.map(state => ({ version: 1 as const, pid: process.pid, endpoint: options.profile.endpoint, owner: { _tag: "Headless" as const, service: serviceStarted }, service: state }))),
     dispatch: intent => intent === "Yield" || intent === "Quit" ? Deferred.succeed(stop, intent === "Yield" ? "DesktopTakeover" : "Requested").pipe(Effect.asVoid) : Effect.void,
-    login: () => new LoginStartupFailed({ message: "Login startup belongs to the desktop app. Open Magnitude to change it." }),
+    login: () => new LoginStartupFailed({ message: "Login startup belongs to the desktop app. Open Edge to change it." }),
     update,
   }
   if (process.platform === "win32") {

@@ -80,7 +80,7 @@ export interface ResolveServicePortOptions {
  * - On isolated profiles only: `MAGNITUDE_DEV_PORT` (valid 1-65535)
  * - `MAGNITUDE_PORT` environment variable (valid 1-65535)
  * - `network.port` from `<dataDirectory>/config.json` (valid 1-65535)
- * - Profile default (`10100` for production, `11101` for dev/isolated, `11143` for update acceptance)
+ * - Profile default (`10200` for production, `11101` for dev/isolated, `11143` for update acceptance)
  */
 export const resolveServicePort = (options: ResolveServicePortOptions): number => {
   if (options.explicitPort !== undefined) return options.explicitPort

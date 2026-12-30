@@ -15,7 +15,7 @@ const manifest = Schema.decodeUnknownSync(UpdateManifest)({ protocol: 1, tag: "@
   id: "desktop-arm64", target: { os: "darwin", arch: "arm64", package: "mac-zip" }, filename: "app.zip", bytes: 123, sha256: "b".repeat(64),
 } })
 const check = (fetch: (...args: Parameters<typeof globalThis.fetch>) => Promise<Response>, request: UpdateCheck = { reason: "manual", outcome: Option.none(), hardware: Option.none() }) => checkHostedUpdate({ origin: "https://magnitude.dev", metadata,
-  sign: url => signUpdateRequest(installation.privateKey, url), trustedPublishers: new Map([[keyId, publisher.publicKey]]), userAgent: "Magnitude/1.0.0",
+  sign: url => signUpdateRequest(installation.privateKey, url), trustedPublishers: new Map([[keyId, publisher.publicKey]]), userAgent: "Edge/1.0.0",
 }, request).pipe(Effect.provide(FetchHttpClient.layer), Effect.provideService(FetchHttpClient.Fetch, Object.assign(fetch, { preconnect: () => {} })))
 
 describe("hosted update client", () => {
@@ -25,7 +25,7 @@ describe("hosted update client", () => {
     for (const location of [expected, "https://untrusted.example/file.zip", `${expected}?changed=1`]) {
       let calls = 0
       const result = await Effect.runPromise(resolveHostedDownload({ origin: "https://magnitude.dev", metadata,
-        sign: url => signUpdateRequest(installation.privateKey, url), userAgent: "Magnitude/1.0.0", release,
+        sign: url => signUpdateRequest(installation.privateKey, url), userAgent: "Edge/1.0.0", release,
       }).pipe(Effect.provide(FetchHttpClient.layer), Effect.provideService(FetchHttpClient.Fetch, Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
         calls++
         const request = new Request(input, init), url = new URL(request.url)
@@ -69,7 +69,7 @@ describe("hosted update client", () => {
       calls++
       const request = new Request(input, init)
       expect(init?.redirect).toBe("manual")
-      expect(request.headers.get("user-agent")).toBe("Magnitude/1.0.0")
+      expect(request.headers.get("user-agent")).toBe("Edge/1.0.0")
       expect(await Effect.runPromise(verifyUpdateRequest(request.headers.get("authorization")!, new URL(request.url))))
         .toBe(await Effect.runPromise(installationId(installation.publicKey)))
       return new Response(null, { status: 204 })
@@ -92,7 +92,7 @@ describe("hosted update client", () => {
     const offer = (target: typeof manifest.artifact.target) => Effect.runPromise(signUpdateManifest({ ...manifest, artifact: { ...manifest.artifact, target, filename: "magnitude-cli-only-linux-x64-gnu.tar.gz" } }, publisher.privateKey))
     const seen: URL[] = []
     const checkDocker = (release: unknown) => checkHostedUpdate({ origin: "https://magnitude.dev", metadata: docker,
-      sign: url => signUpdateRequest(installation.privateKey, url), trustedPublishers: new Map([[keyId, publisher.publicKey]]), userAgent: "Magnitude/1.0.0",
+      sign: url => signUpdateRequest(installation.privateKey, url), trustedPublishers: new Map([[keyId, publisher.publicKey]]), userAgent: "Edge/1.0.0",
     }, { reason: "scheduled", outcome: Option.none(), hardware: Option.none() }).pipe(Effect.provide(FetchHttpClient.layer),
       Effect.provideService(FetchHttpClient.Fetch, Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
         seen.push(new URL(new Request(input, init).url))

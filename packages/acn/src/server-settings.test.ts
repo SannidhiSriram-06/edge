@@ -20,7 +20,7 @@ import type { ContainerInstallation } from "./container"
 
 const layerFor = (dataDir: string, activeNetwork = LOOPBACK_ONLY, container: Option.Option<ContainerInstallation> = Option.none()) => ServerSettingsLive.pipe(
   Layer.provideMerge(AcnChangesLive),
-  Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10100, activeNetwork, container })),
+  Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10200, activeNetwork, container })),
   Layer.provide(BunContext.layer),
 )
 const run = <A, E>(dataDir: string, effect: Effect.Effect<A, E, ServerSettings | AcnChanges>, activeNetwork = LOOPBACK_ONLY, container: Option.Option<ContainerInstallation> = Option.none()) =>
@@ -58,14 +58,14 @@ describe("model storage", () => {
     expect(Option.isSome(settings.warning)).toBe(true)
   })
 
-  it("rejects a folder inside the Magnitude installation directory and warns if config.json already points inside it", async () => {
+  it("rejects a folder inside the Edge installation directory and warns if config.json already points inside it", async () => {
     const dataDir = fresh()
     const installDir = join(dataDir, "MagnitudeApp")
     const nested = join(installDir, "models")
     mkdirSync(installDir, { recursive: true })
     const layer = ServerSettingsLive.pipe(
       Layer.provideMerge(AcnChangesLive),
-      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10100, activeNetwork: LOOPBACK_ONLY, container: Option.none(), installationDir: Option.some(installDir) })),
+      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10200, activeNetwork: LOOPBACK_ONLY, container: Option.none(), installationDir: Option.some(installDir) })),
       Layer.provide(BunContext.layer),
     )
     const [sameResult, nestedResult] = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
@@ -126,7 +126,7 @@ describe("model storage", () => {
     const layer = ServerSettingsLive.pipe(
       Layer.provideMerge(AcnChangesLive),
       Layer.provide(Layer.succeed(IcnClient, stubIcn)),
-      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10100, activeNetwork: LOOPBACK_ONLY, container: Option.none() })),
+      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10200, activeNetwork: LOOPBACK_ONLY, container: Option.none() })),
       Layer.provide(BunContext.layer),
     )
     const settings = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
@@ -152,7 +152,7 @@ describe("model storage", () => {
     const layer = ServerSettingsLive.pipe(
       Layer.provideMerge(AcnChangesLive),
       Layer.provide(Layer.succeed(IcnClient, stubIcn)),
-      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10100, activeNetwork: LOOPBACK_ONLY, container: Option.none() })),
+      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10200, activeNetwork: LOOPBACK_ONLY, container: Option.none() })),
       Layer.provide(BunContext.layer),
     )
     const [result, settings] = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
@@ -403,7 +403,7 @@ describe("gpu devices", () => {
       Layer.provideMerge(AcnChangesLive),
       Layer.provide(Layer.succeed(IcnClient, stubIcn)),
       Layer.provide(Layer.succeed(LocalInferenceHardware, stubHardware)),
-      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10100, activeNetwork: LOOPBACK_ONLY, container: Option.none() })),
+      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10200, activeNetwork: LOOPBACK_ONLY, container: Option.none() })),
       Layer.provide(BunContext.layer),
     )
 
@@ -470,7 +470,7 @@ describe("model idle timeout", () => {
     const layer = ServerSettingsLive.pipe(
       Layer.provideMerge(AcnChangesLive),
       Layer.provide(Layer.succeed(IcnClient, stubIcn)),
-      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10100, activeNetwork: LOOPBACK_ONLY, container: Option.none() })),
+      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10200, activeNetwork: LOOPBACK_ONLY, container: Option.none() })),
       Layer.provide(BunContext.layer),
     )
     const [updated, readBack] = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
@@ -493,7 +493,7 @@ describe("model idle timeout", () => {
     const failingLayer = ServerSettingsLive.pipe(
       Layer.provideMerge(AcnChangesLive),
       Layer.provide(Layer.succeed(IcnClient, failingIcn)),
-      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10100, activeNetwork: LOOPBACK_ONLY, container: Option.none() })),
+      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10200, activeNetwork: LOOPBACK_ONLY, container: Option.none() })),
       Layer.provide(BunContext.layer),
     )
     const [failed, stillSaved] = await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
@@ -541,7 +541,7 @@ describe("memory limits", () => {
       Layer.provideMerge(AcnChangesLive),
       Layer.provide(Layer.succeed(IcnClient, stubIcn)),
       Layer.provide(Layer.succeed(LocalInferenceHardware, stubHardware)),
-      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10100, activeNetwork: LOOPBACK_ONLY, container: Option.none() })),
+      Layer.provide(Layer.succeed(AcnHost, { dataDir, port: 10200, activeNetwork: LOOPBACK_ONLY, container: Option.none() })),
       Layer.provide(BunContext.layer),
     )
 

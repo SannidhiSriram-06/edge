@@ -14,7 +14,7 @@ import { makeUnixPreviousInstallation } from "./previous-installation-unix"
 
 let home: string
 let dataDirectory: string
-beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "magnitude-upgrade-inspection-")); dataDirectory = join(home, ".magnitude"); await mkdir(join(dataDirectory, "acn"), { recursive: true }) })
+beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "magnitude-upgrade-inspection-")); dataDirectory = join(home, ".edge"); await mkdir(join(dataDirectory, "acn"), { recursive: true }) })
 afterEach(() => rm(home, { recursive: true, force: true }))
 const forbidden = Effect.dieMessage("Unverified processes must not be changed")
 const make = (registration = Option.none<LegacyStartupRegistration>()) => Effect.runPromise(makeUnixPreviousInstallation({ home, dataDirectory }).pipe(
@@ -66,7 +66,7 @@ describe.skipIf(process.platform === "win32")("Unix upgrade admission", () => {
   it("rejects an unrelated executable even with an exact PID and start identity", async () => {
     const identity = Option.getOrThrow(await Effect.runPromise(ProcessGroupControllerLive.inspect(process.pid)))
     record(identity.pid, identity.processStartIdentity)
-    await expect(Effect.runPromise((await make()).inspect)).rejects.toThrow("does not match a Magnitude installation")
+    await expect(Effect.runPromise((await make()).inspect)).rejects.toThrow("does not match a Edge installation")
   })
   it("retires dormant registrations even without ownership metadata", async () => {
     const registration = Schema.decodeUnknownSync(LegacyStartupRegistration)({ _tag: "MacLaunchAgent", label: "dev.magnitude.acn", path: join(home, "Library/LaunchAgents/dev.magnitude.acn.plist"), digest: "a".repeat(64), enabled: false })

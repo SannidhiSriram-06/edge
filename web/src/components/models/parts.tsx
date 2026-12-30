@@ -637,7 +637,7 @@ function MemoryLimitSliderRow({
             </div>
             <input
               type="range"
-              aria-label={`Maximum ${domain.shortLabel} for Magnitude`}
+              aria-label={`Maximum ${domain.shortLabel} for Edge`}
               min={domain.minGb}
               max={domain.maxGb}
               step={domain.stepGb}
@@ -852,7 +852,7 @@ export function MachineCard({
 
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                Max memory Magnitude can use for models
+                Max memory Edge can use for models
               </span>
               {memoryLimits.customized ? (
                 <button

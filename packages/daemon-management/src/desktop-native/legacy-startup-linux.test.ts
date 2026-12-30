@@ -7,7 +7,7 @@ import { LegacyStartupCommands, LegacyStartupFailed } from "./legacy-startup-com
 import { makeLinuxLegacyStartup } from "./legacy-startup-linux"
 
 const source = `[Unit]
-Description=Magnitude local inference service
+Description=Edge local inference service
 After=network.target
 
 [Service]
@@ -114,7 +114,7 @@ describe.skipIf(process.platform === "win32")("legacy Linux user service", () =>
   })
   it("leaves the person's own magnitude.service alone, whatever its overrides", async () => {
     const f = await fixture()
-    await writeFile(path, "[Unit]\nDescription=Magnitude (magnitude serve)\n\n[Service]\nExecStart=%h/.magnitude/bin/magnitude serve\nRestart=always\n\n[Install]\nWantedBy=default.target\n")
+    await writeFile(path, "[Unit]\nDescription=Edge (magnitude serve)\n\n[Service]\nExecStart=%h/.edge/bin/magnitude serve\nRestart=always\n\n[Install]\nWantedBy=default.target\n")
     f.state.DropInPaths = "/home/someone/.config/systemd/user/magnitude.service.d/engine.conf"
     expect(Option.isNone(await run(f.adapter.inspect))).toBe(true)
     expect(mutations(f.calls)).toEqual([])
@@ -123,7 +123,7 @@ describe.skipIf(process.platform === "win32")("legacy Linux user service", () =>
     const f = await fixture()
     const snapshot = Option.getOrThrow(await run(f.adapter.inspect))
     await writeFile(path, source.replace("Type=simple", "Type=simple\nExecStop=/custom/hook"))
-    await expect(run(f.adapter.inspect)).rejects.toThrow("generated Magnitude service")
+    await expect(run(f.adapter.inspect)).rejects.toThrow("generated Edge service")
     await expect(run(f.adapter.unregister(snapshot))).rejects.toThrow("changed after")
     expect(mutations(f.calls)).toEqual([])
   })

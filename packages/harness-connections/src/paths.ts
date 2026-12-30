@@ -126,7 +126,7 @@ export const harnessConnectionPaths = (
     skillFile: path.join(root, "magnitude", "SKILL.md"),
   })
   return {
-    manifest: path.join(home, ".magnitude", "harness-connections.json"),
+    manifest: path.join(home, ".edge", "harness-connections.json"),
     piExecutables: piRoots.flatMap(root => piBinaries.map(name => path.join(root, "bin", name))),
     piModels: path.join(piRoot, "models.json"),
     piSettings: path.join(piRoot, "settings.json"),

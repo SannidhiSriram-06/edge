@@ -243,27 +243,27 @@ describe("ChatPage startup loading state", () => {
   it("shows a non-interactive starting skeleton before the service is ready", () => {
     for (const service of [Result.initial(), Result.success({ _tag: "Starting" as const })]) {
       const html = renderChat({ observation: { service, tray: Option.none(), canRetry: true } })
-      expect(html).toContain("Starting Magnitude…")
+      expect(html).toContain("Starting Edge…")
       expect(html).toContain('aria-busy="true"')
       expect(html).toContain('data-slot="skeleton"')
       expect(html).not.toMatch(/<(button|input|textarea|form)\b/)
     }
   })
 
-  it("shows Stopping Magnitude instead of Starting Magnitude while the service is stopping", () => {
+  it("shows Stopping Edge instead of Starting Edge while the service is stopping", () => {
     for (const chatId of [null, SessionId.make("existing-chat")]) {
       const html = renderChat({
         observation: { service: Result.success({ _tag: "Stopping" as const }), tray: Option.none(), canRetry: false },
         chatId,
       })
-      expect(html).toContain("Stopping Magnitude…")
-      expect(html).not.toContain("Starting Magnitude")
+      expect(html).toContain("Stopping Edge…")
+      expect(html).not.toContain("Starting Edge")
     }
   })
 
   it("shows an error instead of a skeleton when service observation fails", () => {
     const html = renderChat({ observation: { service: Result.fail("boom"), tray: Option.none(), canRetry: true } })
-    expect(html).toContain("Magnitude needs your attention")
+    expect(html).toContain("Edge needs your attention")
     expect(html).not.toContain('data-slot="skeleton"')
   })
 

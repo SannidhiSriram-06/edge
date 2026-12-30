@@ -23,5 +23,5 @@ export const showDesktopNotification = (driver: DesktopNotificationDriver) =>
         notification.show()
         return {}
       },
-      catch: () => new HostError({ message: "Magnitude could not display a desktop notification." }),
+      catch: () => new HostError({ message: "Edge could not display a desktop notification." }),
     })

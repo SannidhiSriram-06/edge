@@ -2,6 +2,8 @@ import { decodeApplicationUpdateConfiguration } from "@magnitudedev/daemon-manag
 
 declare const __MAGNITUDE_UPDATE_CONFIGURATION__: unknown
 declare const __MAGNITUDE_UPDATE_ACCEPTANCE__: boolean
+/** Off: this build never asks a server about updates. */
+export const UPDATE_CHECKS_ENABLED: boolean = false
 export const isUpdateAcceptanceBuild = __MAGNITUDE_UPDATE_ACCEPTANCE__
 
 /** Acceptance trust is an explicit build input, never a runtime environment override. */

@@ -37,9 +37,9 @@ export const makePreviousInstallationUpgrade = Effect.gen(function* () {
     yield* journal.write(plan.value)
     yield* finish(plan.value)
     if (Option.isSome(yield* installation.inspect)) {
-      return yield* new PreviousInstallationFailed({ message: "The previous Magnitude service restarted during upgrade." })
+      return yield* new PreviousInstallationFailed({ message: "The previous Edge service restarted during upgrade." })
     }
   }).pipe(Effect.timeoutFail({ duration: "60 seconds", onTimeout: () => new PreviousInstallationFailed({
-    message: "Magnitude could not finish stopping its previous installation within the startup deadline.",
+    message: "Edge could not finish stopping its previous installation within the startup deadline.",
   }) })))
 })

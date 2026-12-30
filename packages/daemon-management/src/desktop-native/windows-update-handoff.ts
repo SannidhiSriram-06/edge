@@ -66,15 +66,15 @@ export const windowsInstallerFailureMessage = (code: number, fallback: string, d
     case WINDOWS_INSTALLER_EXIT_DISK_FULL:
       return withDetail("Not enough free disk space to install the application update. Free up disk space and try again.", detail)
     case WINDOWS_INSTALLER_EXIT_FILES_IN_USE:
-      return withDetail("Could not replace the existing Magnitude files because another program is using them. Close Magnitude and try again.", detail)
+      return withDetail("Could not replace the existing Edge files because another program is using them. Close Edge and try again.", detail)
     case WINDOWS_INSTALLER_EXIT_INVALID_INSTALLATION:
-      return withDetail("Could not update Magnitude because the installation folder contains unexpected or modified files. Move any personal files or models out of the installation folder, or reinstall Magnitude.", detail)
+      return withDetail("Could not update Edge because the installation folder contains unexpected or modified files. Move any personal files or models out of the installation folder, or reinstall Edge.", detail)
     case WINDOWS_INSTALLER_EXIT_ACCESS_DENIED:
-      return withDetail("Could not update Magnitude because access to the installation folder or registration was denied. Check folder permissions or reinstall Magnitude.", detail)
+      return withDetail("Could not update Edge because access to the installation folder or registration was denied. Check folder permissions or reinstall Edge.", detail)
     case WINDOWS_INSTALLER_EXIT_UNSUPPORTED_ARCH:
       return withDetail("This update installer does not match your Windows device architecture. Download the matching installer from magnitude.dev/download.", detail)
     case WINDOWS_INSTALLER_EXIT_PATH_CONFLICT:
-      return withDetail("Could not install Magnitude because the destination folder or shortcut conflicts with an existing installation. Uninstall the previous copy or reinstall Magnitude.", detail)
+      return withDetail("Could not install Edge because the destination folder or shortcut conflicts with an existing installation. Uninstall the previous copy or reinstall Edge.", detail)
     default:
       return withDetail(fallback, detail)
   }
@@ -92,7 +92,7 @@ export const WindowsUpdateHandoffRequest = Schema.Struct({
   continuation: UpdateContinuation,
 }).pipe(Schema.filter(request => win32.dirname(request.helperDirectory) === win32.join(request.stateDirectory, "update-helpers")
   && /^helper-[a-f0-9-]{36}$/.test(win32.basename(request.helperDirectory))
-  && win32.basename(request.applicationPath) === "Magnitude.exe"))
+  && win32.basename(request.applicationPath) === "Edge.exe"))
 export type WindowsUpdateHandoffRequest = typeof WindowsUpdateHandoffRequest.Type
 export class WindowsUpdateHandoffFailed extends Schema.TaggedError<WindowsUpdateHandoffFailed>()("WindowsUpdateHandoffFailed", {
   message: Schema.String,

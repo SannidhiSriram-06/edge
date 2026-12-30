@@ -20,9 +20,9 @@ describe("graphical-session login startup", () => {
     const configHome = join(root, "config")
     const startup = yield* makeXdgLoginStartup({ executable, configHome, configDirectories: [] })
     expect((yield* startup.read)._tag).toBe("Disabled")
-    expect(yield* Effect.promise(() => readFile(join(configHome, "autostart/dev.magnitude.desktop"), "utf8").catch(() => null))).toBeNull()
+    expect(yield* Effect.promise(() => readFile(join(configHome, "autostart/dev.edge.desktop"), "utf8").catch(() => null))).toBeNull()
     expect((yield* startup.set(true))._tag).toBe("Enabled")
-    const entry = yield* Effect.promise(() => readFile(join(configHome, "autostart/dev.magnitude.desktop"), "utf8"))
+    const entry = yield* Effect.promise(() => readFile(join(configHome, "autostart/dev.edge.desktop"), "utf8"))
     expect(entry).toContain(`Exec=/usr/bin/env "${executable}" --background`)
     expect(entry).toContain(`TryExec=${executable}`)
     expect(entry).not.toContain("magnitude-service")
@@ -32,11 +32,11 @@ describe("graphical-session login startup", () => {
     const root = yield* setup
     const system = join(root, "system")
     yield* Effect.promise(() => mkdir(join(system, "autostart"), { recursive: true }))
-    yield* Effect.promise(() => writeFile(join(system, "autostart/dev.magnitude.desktop"), renderXdgLoginStartup(executable, true)))
+    yield* Effect.promise(() => writeFile(join(system, "autostart/dev.edge.desktop"), renderXdgLoginStartup(executable, true)))
     const startup = yield* makeXdgLoginStartup({ executable, configHome: join(root, "user"), configDirectories: [system] })
     expect((yield* startup.read)._tag).toBe("Enabled")
     expect((yield* startup.set(false))._tag).toBe("Disabled")
-    expect(yield* Effect.promise(() => readFile(join(system, "autostart/dev.magnitude.desktop"), "utf8"))).toContain("Hidden=false")
+    expect(yield* Effect.promise(() => readFile(join(system, "autostart/dev.edge.desktop"), "utf8"))).toContain("Hidden=false")
   })))
   it.each([
     ["Hidden=true", "Disabled"],
@@ -51,7 +51,7 @@ describe("graphical-session login startup", () => {
     const root = yield* setup
     const startup = yield* makeXdgLoginStartup({ executable, configHome: root, configDirectories: [], currentDesktops: ["GNOME"] })
     yield* startup.set(true)
-    const path = join(root, "autostart/dev.magnitude.desktop")
+    const path = join(root, "autostart/dev.edge.desktop")
     yield* Effect.promise(() => writeFile(path, renderXdgLoginStartup(executable, true) + condition + "\n"))
     expect((yield* startup.read)._tag).toBe(expected)
     expect(yield* Effect.promise(() => readFile(path, "utf8"))).toContain(condition)
@@ -62,7 +62,7 @@ describe("graphical-session login startup", () => {
     writeFileSync(application, "#!/bin/sh\n", { mode: 0o755 })
     const startup = yield* makeXdgLoginStartup({ executable: application, configHome: root, configDirectories: [] })
     expect((yield* startup.set(true))._tag).toBe("Enabled")
-    expect(yield* Effect.promise(() => readFile(join(root, "autostart/dev.magnitude.desktop"), "utf8")))
+    expect(yield* Effect.promise(() => readFile(join(root, "autostart/dev.edge.desktop"), "utf8")))
       .toContain(`TryExec=${application.replaceAll("\\", "\\\\")}`)
     unlinkSync(application)
     expect((yield* startup.read)._tag).toBe("Disabled")
@@ -75,14 +75,14 @@ describe("graphical-session login startup", () => {
 })
 
 describe.skipIf(process.platform !== "linux" || process.env.MAGNITUDE_TEST_XDG !== "1")("native desktop-entry launch", () => {
-  it.each(["Magnitude", "My App", "My $App", "100%", "a\\b", 'a"c'])("launches %s with the exact background argument", name => run(Effect.gen(function* () {
+  it.each(["Edge", "My App", "My $App", "100%", "a\\b", 'a"c'])("launches %s with the exact background argument", name => run(Effect.gen(function* () {
     const root = yield* setup
     const executable = join(root, name)
     const receipt = join(root, "argv")
     yield* Effect.promise(() => writeFile(executable, `#!/bin/sh\nprintf '%s\\n' "$@" > "${receipt}"\n`, { mode: 0o700 }))
     const startup = yield* makeXdgLoginStartup({ executable, configHome: root, configDirectories: [] })
     expect((yield* startup.set(true))._tag).toBe("Enabled")
-    const entry = join(root, "autostart/dev.magnitude.desktop")
+    const entry = join(root, "autostart/dev.edge.desktop")
     yield* Effect.promise(() => promisify(execFile)("desktop-file-validate", [entry]))
     yield* Effect.promise(() => promisify(execFile)("gio", ["launch", entry]))
     const argument = yield* Effect.tryPromise(() => readFile(receipt, "utf8")).pipe(

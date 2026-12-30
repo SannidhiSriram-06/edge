@@ -88,7 +88,7 @@ export function ChatPage({ observation }: { observation?: ServiceObservation }) 
     if (service?._tag !== "Ready") {
       modelsSettled.current = false
       if (Result.isFailure(observation.service)) {
-        return <ErrorNotice title="Magnitude needs your attention" description="The inference service is unavailable." />
+        return <ErrorNotice title="Edge needs your attention" description="The inference service is unavailable." />
       }
       const stopping = service?._tag === "Stopping"
       return <ChatSkeleton startingService={!stopping} stoppingService={stopping} existing={id !== null} />

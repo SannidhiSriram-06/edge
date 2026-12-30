@@ -4,8 +4,8 @@ import { createHash } from "node:crypto"
 import { ACN_EXECUTABLE_NAME } from "./executables"
 
 /** The macOS ACN artifact is a signed, notarized, stapled bundle whose main executable is the service. */
-export const MACOS_APP_NAME = "Magnitude.app"
-export const MACOS_BUNDLE_ID = "dev.magnitude.service"
+export const MACOS_APP_NAME = "Edge.app"
+export const MACOS_BUNDLE_ID = "dev.edge.service"
 export const MACOS_ACN_PATH = `${MACOS_APP_NAME}/Contents/MacOS/${ACN_EXECUTABLE_NAME}`
 
 export const ArtifactDigest = Schema.String.pipe(
@@ -27,6 +27,6 @@ export const acnExecutableRelativePath = (host: string): string =>
 export const MACOS_REQUIRED_FILES = [
   "Contents/Info.plist",
   `Contents/MacOS/${ACN_EXECUTABLE_NAME}`,
-  "Contents/Resources/Magnitude.icns",
+  "Contents/Resources/Edge.icns",
   "Contents/_CodeSignature/CodeResources",
 ] as const

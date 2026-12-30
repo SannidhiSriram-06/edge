@@ -45,7 +45,7 @@ describe("GitHub installer delivery", () => {
     expect(Either.isLeft(await run(async () => { calls++; return new Response(null, { status: 302, headers: { location: delivery } }) }))).toBe(true)
     expect(calls).toBe(5)
   })
-  it("admits only exact release URLs in the Magnitude repository", () => {
+  it("admits only exact release URLs in the Edge repository", () => {
     expect(isGithubReleaseAssetUrl(asset)).toBe(true)
     for (const url of [asset + "?token=secret", asset + "#fragment", asset.replace("github.com", "github.com.evil.example"), asset.replace("test/app.exe", "test%2Fapp.exe"), asset.replace("https:", "http:")]) {
       expect(isGithubReleaseAssetUrl(url)).toBe(false)

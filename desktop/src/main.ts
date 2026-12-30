@@ -17,7 +17,7 @@ import { isNewerVersion } from "@magnitudedev/release"
 import { LINUX_DESKTOP_EXECUTABLE_PATH } from "@magnitudedev/release/executables"
 import { ReleaseTarget, UpdateClientMetadata } from "@magnitudedev/release/hosted-update"
 import { makeAppearancePreferences, makeUiZoomPreferences, makeUpdatePreferences, UpdatePreferences } from "@magnitudedev/daemon-management/desktop-native"
-import { readUpdateConfiguration, isUpdateAcceptanceBuild } from "./update-config"
+import { readUpdateConfiguration, isUpdateAcceptanceBuild, UPDATE_CHECKS_ENABLED } from "./update-config"
 import { makeTrayOwnerLayer, NativeTrayFactory, NativeTrayFailed, TrayOwner, type TrayMenu } from "./tray-owner"
 import { CommandExecutor, FetchHttpClient } from "@effect/platform"
 import { NodeContext } from "@effect/platform-node"
@@ -59,7 +59,7 @@ import { MAGNITUDE_VERSION } from "@magnitudedev/version"
 import { desktopLogLayer } from "./desktop-log"
 import { configureElectronProxy, electronNetFetch } from "./proxy"
 
-app.setName("Magnitude")
+app.setName("Edge")
 if (process.platform === "win32") app.setAppUserModelId(WINDOWS_APPLICATION_ID)
 // Never keep a working-directory handle inside the Windows installation tree: Start Menu
 // shortcuts and Explorer launches set cwd=$INSTDIR, which any detached child (browser,
@@ -227,8 +227,9 @@ const program = Effect.scoped(Effect.gen(function* () {
   }) as typeof globalThis.fetch)
   const updateConfiguration = yield* readUpdateConfiguration.pipe(Effect.option)
   let startupFailure: Effect.Effect<void> = Effect.void
-  const updates = Option.isNone(updateConfiguration) ? unavailableApplicationUpdate("SetupFailed", "Application update configuration is invalid.")
-    : isolatedProfile && !updateConfiguration.value.acceptance ? unavailableApplicationUpdate("NotInThisBuild", "Application updates are available in the installed Magnitude app.")
+  const updates = !UPDATE_CHECKS_ENABLED ? unavailableApplicationUpdate("NotInThisBuild", "Update checks are turned off in this build.")
+    : Option.isNone(updateConfiguration) ? unavailableApplicationUpdate("SetupFailed", "Application update configuration is invalid.")
+    : isolatedProfile && !updateConfiguration.value.acceptance ? unavailableApplicationUpdate("NotInThisBuild", "Application updates are available in the installed Edge app.")
     : !app.isPackaged ? unavailableApplicationUpdate("NotInThisBuild", "Application update recovery is unavailable in this build.")
     : macInstallationLease._tag === "ReadOnly" ? unavailableApplicationUpdate("NotInThisBuild", macReadOnlyUpdateMessage(macInstallationLease.reason))
     : yield* Effect.gen(function* () {
@@ -248,7 +249,7 @@ const program = Effect.scoped(Effect.gen(function* () {
       const store = yield* makePreparedUpdateStore({ dataDirectory: dataDir, target, trustedPublishers }).pipe(Effect.provide(privateFiles))
       startupFailure = recordStartupFailure(app.getVersion(), Duration.hours(1)).pipe(Effect.provideService(PreparedUpdateStore, store), Effect.ignore)
       const options = { origin, metadata, sign: identity.sign, trustedPublishers,
-        userAgent: `Magnitude/${app.getVersion()} ${process.arch} Electron/${process.versions.electron} ${metadata.os}/${process.getSystemVersion()}`,
+        userAgent: `Edge/${app.getVersion()} ${process.arch} Electron/${process.versions.electron} ${metadata.os}/${process.getSystemVersion()}`,
         dataDirectory: dataDir, stateDirectory: stateDir }
       const platform = yield* Effect.gen(function* () {
         if (process.platform === "linux") return yield* makeLinuxUpdateSource(options)
@@ -316,7 +317,7 @@ const program = Effect.scoped(Effect.gen(function* () {
     const icon = nativeImage.createFromPath(join(iconDirectory, process.platform === "win32" ? "tray-white.ico" : "trayTemplate@2x.png"))
     if (process.platform === "darwin") icon.setTemplateImage(true)
     const result = new Tray(icon)
-    result.setToolTip("Magnitude")
+    result.setToolTip("Edge")
     let syncTheme = () => {}
     if (process.platform === "win32") {
       const blackIcon = nativeImage.createFromPath(join(iconDirectory, "tray-black.ico"))
@@ -345,13 +346,13 @@ const program = Effect.scoped(Effect.gen(function* () {
       else result.setContextMenu(menu)
     }
     return { tray: result, syncTheme, setMenu }
-  }, catch: () => new NativeTrayFailed({ message: "Magnitude could not register its tray icon." }) }), value => Effect.sync(() => {
+  }, catch: () => new NativeTrayFailed({ message: "Edge could not register its tray icon." }) }), value => Effect.sync(() => {
     nativeTheme.removeListener("updated", value.syncTheme)
     value.tray.destroy()
   })).pipe(
     Effect.map(({ setMenu }) => ({ setMenu: (menu: TrayMenu) => Effect.try({
       try: () => setMenu(menu),
-      catch: () => new NativeTrayFailed({ message: "Magnitude could not update its tray menu." }),
+      catch: () => new NativeTrayFailed({ message: "Edge could not update its tray menu." }),
     }) })),
   ) })
   let window: BrowserWindow | undefined
@@ -490,9 +491,9 @@ const program = Effect.scoped(Effect.gen(function* () {
     yield* trayHost.changes.pipe(Stream.runForEach(tray.observeHost), Effect.forkScoped)
   }
   const loginStartupObservation = Stream.repeatEffectWithSchedule(loginStartup.read.pipe(
-    Effect.map(state => state._tag === "Unavailable" ? { ...state, message: isolatedProfile || !app.isPackaged ? "Launch at login isn’t available in this development or test build. Install Magnitude to enable it." : "Launch at login needs attention. Check Magnitude in your system startup settings." } : state),
+    Effect.map(state => state._tag === "Unavailable" ? { ...state, message: isolatedProfile || !app.isPackaged ? "Launch at login isn’t available in this development or test build. Install Edge to enable it." : "Launch at login needs attention. Check Edge in your system startup settings." } : state),
     Effect.tapError(Effect.logError),
-    Effect.catchAll(() => Effect.succeed({ _tag: "Unavailable" as const, message: "Couldn’t check launch at login. Check Magnitude in your system startup settings." }))), Schedule.spaced("2 seconds"))
+    Effect.catchAll(() => Effect.succeed({ _tag: "Unavailable" as const, message: "Couldn’t check launch at login. Check Edge in your system startup settings." }))), Schedule.spaced("2 seconds"))
   /** Requests from any client, relayed by ACN; replies precede restarts and quits. */
   const ownerAgent: OwnerAgent = {
     state: Stream.zipLatest(updates.changes, loginStartupObservation.pipe(Stream.changesWith((a, b) => a._tag === b._tag))).pipe(Stream.map(([update, login]) => ({
@@ -545,9 +546,9 @@ const program = Effect.scoped(Effect.gen(function* () {
           ? "Ready"
           : ""
     if (summary !== "" && (yield* Ref.getAndSet(lastLoggedStatus, summary)) !== summary) {
-      if (summary === "Ready") yield* Effect.logInfo("Magnitude service is ready")
-      else if (summary.startsWith("retrying:")) yield* Effect.logWarning(`Magnitude service startup retrying: ${summary.slice("retrying:".length)}`)
-      else yield* Effect.logError(`Magnitude service entered ${summary}`)
+      if (summary === "Ready") yield* Effect.logInfo("Edge service is ready")
+      else if (summary.startsWith("retrying:")) yield* Effect.logWarning(`Edge service startup retrying: ${summary.slice("retrying:".length)}`)
+      else yield* Effect.logError(`Edge service entered ${summary}`)
     }
   })), Effect.forkScoped)
   const scope = yield* Effect.scope
@@ -639,7 +640,7 @@ const program = Effect.scoped(Effect.gen(function* () {
   yield* Effect.addFinalizer(() => Effect.sync(() => app.removeListener("child-process-gone", childProcessGone)))
   createWindow = () => {
     const initialWindowZoom = Runtime.runSync(runtime)(SubscriptionRef.get(currentZoom))
-    const value = new BrowserWindow({ ...windowChrome(process.platform, nativeTheme.shouldUseDarkColors, initialWindowZoom), width: 1120, height: 800, minWidth: 800, minHeight: 600, show: false, title: "Magnitude", icon: app.isPackaged ? join(process.resourcesPath, "application-icon.png") : join(root, "assets/brand/application-icon.png"), backgroundColor: nativeTheme.shouldUseDarkColors ? slate[925] : slate[50], webPreferences: { preload: join(here, "../preload/preload.mjs"), contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false } })
+    const value = new BrowserWindow({ ...windowChrome(process.platform, nativeTheme.shouldUseDarkColors, initialWindowZoom), width: 1120, height: 800, minWidth: 800, minHeight: 600, show: false, title: "Edge", icon: app.isPackaged ? join(process.resourcesPath, "application-icon.png") : join(root, "assets/brand/application-icon.png"), backgroundColor: nativeTheme.shouldUseDarkColors ? slate[925] : slate[50], webPreferences: { preload: join(here, "../preload/preload.mjs"), contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false } })
     value.webContents.setZoomFactor(initialWindowZoom)
     const isCurrentWindow = () => window === value
     const syncWindowAppearance = () => {
@@ -691,7 +692,7 @@ const program = Effect.scoped(Effect.gen(function* () {
       const current = yield* Ref.get(state)
       if (exiting || current?._tag === "Stopping" || current?._tag === "Stopped") return
       const retry = yield* rendererRecovery.crashed
-      if (!retry) yield* Ref.set(model, unavailableModel("Window unavailable · Open Magnitude to retry"))
+      if (!retry) yield* Ref.set(model, unavailableModel("Window unavailable · Open Edge to retry"))
       yield* refreshTray
       if (retry) yield* loadRenderer(value)
     })))
@@ -706,7 +707,7 @@ const program = Effect.scoped(Effect.gen(function* () {
         if (!isCurrentWindow()) return
         yield* rendererRecovery.loadFailed
         yield* SubscriptionRef.update(rendererLossEpoch, epoch => epoch + 1)
-        yield* Ref.set(model, unavailableModel("Window unavailable · Open Magnitude to retry"))
+        yield* Ref.set(model, unavailableModel("Window unavailable · Open Edge to retry"))
         yield* refreshTray
       }))
     })
@@ -779,7 +780,7 @@ const program = Effect.scoped(Effect.gen(function* () {
     ) : undefined
   const cliResult = <A, E>(operation: Effect.Effect<A, E>) => operation.pipe(
     Effect.tapError(Effect.logError),
-    Effect.catchAll(() => showNotice({ title: "Couldn’t install the command-line tool", description: "Magnitude couldn’t register its terminal command. Check that your application is installed in a writable location." })),
+    Effect.catchAll(() => showNotice({ title: "Couldn’t install the command-line tool", description: "Edge couldn’t register its terminal command. Check that your application is installed in a writable location." })),
   )
   Menu.setApplicationMenu(Menu.buildFromTemplate(buildApplicationMenu(process.platform, {
     open: page => run(show(page)), quit: () => requestQuit("Quit"),
@@ -842,7 +843,7 @@ if (installPreparedUpdateOnly) {
   })
 } else {
 Effect.runPromiseExit(program.pipe(
-  Effect.tapErrorCause(cause => Effect.logFatal("Magnitude stopped unexpectedly", cause)),
+  Effect.tapErrorCause(cause => Effect.logFatal("Edge stopped unexpectedly", cause)),
   Effect.provide(desktopLogLayer(dataDir)),
 )).then(Exit.match({
   onSuccess: intent => {
@@ -869,7 +870,7 @@ Effect.runPromiseExit(program.pipe(
       void Effect.runPromiseExit(install).then(result => {
         if (Exit.isFailure(result)) {
           console.error(Cause.pretty(result.cause))
-          if (reopenAfterUpdate) showFatalErrorBox("Magnitude could not install the update", "The update remains pending. Open Magnitude and try again.")
+          if (reopenAfterUpdate) showFatalErrorBox("Edge could not install the update", "The update remains pending. Open Edge and try again.")
         }
         app.quit()
       })
@@ -883,7 +884,7 @@ Effect.runPromiseExit(program.pipe(
     if (!canPresentErrors) { exiting = true; app.exit(1); return }
     const detail = startupFailureDetail(cause, process.platform === "darwin" && app.isPackaged && runsFromDiskImage(app.getPath("exe")))
     void app.whenReady().then(() => {
-      if (!launchedInBackground() && !systemShutdownRequested) showFatalErrorBox("Magnitude couldn’t continue", detail)
+      if (!launchedInBackground() && !systemShutdownRequested) showFatalErrorBox("Edge couldn’t continue", detail)
       exiting = true
       app.exit(1)
     })

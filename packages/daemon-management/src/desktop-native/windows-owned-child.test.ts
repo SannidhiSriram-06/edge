@@ -31,7 +31,7 @@ const fixture = (peer = 42, earlyExit: number | null = null) => {
   }) }))
   return { observed, layer: Layer.mergeAll(jobs, pipes, NodeContext.layer) }
 }
-const command = { output: "DiagnosticTail" as const, logFile: Option.none(), executable: "C:\\Magnitude\\magnitude-service.exe", arguments: [], environment: { MAGNITUDE_OWNER_PIPE: "caller-value" } }
+const command = { output: "DiagnosticTail" as const, logFile: Option.none(), executable: "C:\\Edge\\magnitude-service.exe", arguments: [], environment: { MAGNITUDE_OWNER_PIPE: "caller-value" } }
 describe("Windows owned service composition (simulated native boundary)", () => {
   it("fences the control peer, retains diagnostics, encodes commands and retires the owned job", async () => {
     const test = fixture()

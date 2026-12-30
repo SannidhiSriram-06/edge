@@ -6,7 +6,7 @@ import { makeAcnServiceLifecycle } from "../service-lifecycle"
 import { acnStartupFailureDetail } from "../server"
 import { icnExitDetail } from "./layer"
 
-const commandLine = "/Users/someone/Applications/Magnitude.app/Contents/Resources/magnitude-inference serve --bind 127.0.0.1:0 --instance-id abc --installation /Users/someone/.magnitude/engine"
+const commandLine = "/Users/someone/Applications/Edge.app/Contents/Resources/magnitude-inference serve --bind 127.0.0.1:0 --instance-id abc --installation /Users/someone/.edge/engine"
 const exitCodeUnreadable = new PlatformError.SystemError({ reason: "Unknown", module: "Command", method: "exitCode", pathOrDescriptor: commandLine })
 
 const stoppedWith = (detail: string | undefined) => Effect.runPromise(Effect.scoped(Effect.gen(function* () {

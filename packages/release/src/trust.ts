@@ -21,7 +21,7 @@ export const appleRequirement = (identifier: string, team = APPLE_TEAM_ID): stri
 export const verifyAppleCode = (path: string, identifier: string) =>
   Command.make("/usr/bin/codesign", "--verify", "--strict", "--deep", "-R", `=${appleRequirement(identifier)}`, path).pipe(
     Command.exitCode,
-    Effect.filterOrFail((code) => code === 0, () => new AppleSignatureInvalid({ path, message: "Apple code signature does not match Magnitude's publisher" })),
+    Effect.filterOrFail((code) => code === 0, () => new AppleSignatureInvalid({ path, message: "Apple code signature does not match Edge's publisher" })),
     Effect.timeout("30 seconds"),
     Effect.mapError((error) => error instanceof AppleSignatureInvalid ? error : new AppleSignatureInvalid({ path, message: String(error) })),
     Effect.asVoid,

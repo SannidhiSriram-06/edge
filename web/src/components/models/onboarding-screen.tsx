@@ -34,12 +34,12 @@ export function OnboardingScreen() {
   const startupRetry = service?._tag === "Starting" ? service.retry : undefined
   const now = useRetryNowMillis(startupRetry !== undefined)
   const startupAlert = startupRetry
-    ? <ErrorNotice severity="warning" title="Magnitude is having trouble starting" description={formatStartupRetryDescription(startupRetry, now)} />
+    ? <ErrorNotice severity="warning" title="Edge is having trouble starting" description={formatStartupRetryDescription(startupRetry, now)} />
     : service?._tag === "Failed"
-      ? <ErrorNotice title="Magnitude’s service couldn’t start" description={service.message}
+      ? <ErrorNotice title="Edge’s service couldn’t start" description={service.message}
           actions={observation.canRetry ? <NoticeAction onClick={() => retryService()}>Retry</NoticeAction> : undefined} />
       : service?._tag === "Unreachable"
-        ? <ErrorNotice title="Can’t reach Magnitude" description="This page can’t connect to the Magnitude service and keeps trying." />
+        ? <ErrorNotice title="Can’t reach Edge" description="This page can’t connect to the Edge service and keeps trying." />
         : undefined
   const preparation = local?.preparation
   const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`

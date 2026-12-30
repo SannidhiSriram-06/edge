@@ -26,7 +26,7 @@ export const makeAppearancePreferences = (clientDataDirectory: string) => Effect
     ),
     write: preference => config.update(current => ({ ...current, appearance: Option.some(preference) })).pipe(
       Effect.asVoid,
-      Effect.mapError(() => new AppearancePreferencesFailed({ message: "Appearance could not be saved. Check access to the Magnitude configuration and try again." })),
+      Effect.mapError(() => new AppearancePreferencesFailed({ message: "Appearance could not be saved. Check access to the Edge configuration and try again." })),
     ),
   })
 })

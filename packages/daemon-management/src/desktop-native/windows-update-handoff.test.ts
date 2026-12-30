@@ -29,9 +29,9 @@ import { join } from "node:path"
 vi.mock("node:child_process", () => ({ spawn: vi.fn() }))
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
 const request: WindowsUpdateHandoffRequest = {
-  stateDirectory: "C:\\Users\\tester\\Magnitude",
-  helperDirectory: "C:\\Users\\tester\\Magnitude\\update-helpers\\helper-12345678-1234-1234-1234-123456789abc",
-  applicationPath: "C:\\Users\\tester\\AppData\\Local\\Programs\\Magnitude\\Magnitude.exe",
+  stateDirectory: "C:\\Users\\tester\\Edge",
+  helperDirectory: "C:\\Users\\tester\\Edge\\update-helpers\\helper-12345678-1234-1234-1234-123456789abc",
+  applicationPath: "C:\\Users\\tester\\AppData\\Local\\Programs\\Edge\\Edge.exe",
   dataDirectory: "C:\\Users\\tester\\.magnitude", continuation: { _tag: "Desktop", showWindow: false },
   release: Schema.decodeUnknownSync(UpdateRelease)({ version: "2.0.0", bytes: 1, sha256: "a".repeat(64), signature: "A".repeat(86) + "==" }),
 }
@@ -44,7 +44,7 @@ describe("Windows update handoff", () => {
   it.each([
     { helperDirectory: "C:\\unrelated\\helper-12345678-1234-1234-1234-123456789abc" },
     { helperDirectory: request.helperDirectory + "\\..\\other" },
-    { applicationPath: "\\\\server\\share\\Magnitude.exe" },
+    { applicationPath: "\\\\server\\share\\Edge.exe" },
     { applicationPath: "C:\\Windows\\cmd.exe" },
     { ownerPid: 0 },
     { ownerPid: -1 },
@@ -88,11 +88,11 @@ describe("Windows update handoff", () => {
     { code: 0, expectedReason: undefined },
     { code: 1, expectedReason: "The application update installer could not finish. Check for updates to retry." },
     { code: WINDOWS_INSTALLER_EXIT_DISK_FULL, expectedReason: "Not enough free disk space to install the application update. Free up disk space and try again." },
-    { code: WINDOWS_INSTALLER_EXIT_FILES_IN_USE, expectedReason: "Could not replace the existing Magnitude files because another program is using them. Close Magnitude and try again." },
-    { code: WINDOWS_INSTALLER_EXIT_INVALID_INSTALLATION, expectedReason: "Could not update Magnitude because the installation folder contains unexpected or modified files. Move any personal files or models out of the installation folder, or reinstall Magnitude." },
-    { code: WINDOWS_INSTALLER_EXIT_ACCESS_DENIED, expectedReason: "Could not update Magnitude because access to the installation folder or registration was denied. Check folder permissions or reinstall Magnitude." },
+    { code: WINDOWS_INSTALLER_EXIT_FILES_IN_USE, expectedReason: "Could not replace the existing Edge files because another program is using them. Close Edge and try again." },
+    { code: WINDOWS_INSTALLER_EXIT_INVALID_INSTALLATION, expectedReason: "Could not update Edge because the installation folder contains unexpected or modified files. Move any personal files or models out of the installation folder, or reinstall Edge." },
+    { code: WINDOWS_INSTALLER_EXIT_ACCESS_DENIED, expectedReason: "Could not update Edge because access to the installation folder or registration was denied. Check folder permissions or reinstall Edge." },
     { code: WINDOWS_INSTALLER_EXIT_UNSUPPORTED_ARCH, expectedReason: "This update installer does not match your Windows device architecture. Download the matching installer from magnitude.dev/download." },
-    { code: WINDOWS_INSTALLER_EXIT_PATH_CONFLICT, expectedReason: "Could not install Magnitude because the destination folder or shortcut conflicts with an existing installation. Uninstall the previous copy or reinstall Magnitude." },
+    { code: WINDOWS_INSTALLER_EXIT_PATH_CONFLICT, expectedReason: "Could not install Edge because the destination folder or shortcut conflicts with an existing installation. Uninstall the previous copy or reinstall Edge." },
   ])("records installer exit $code before relaunch and leaves helper cleanup to the new desktop", async ({ code, expectedReason }) => {
     const directory = await mkdtemp(join(tmpdir(), "windows-update-result-"))
     const attempt = { ...request, dataDirectory: directory }
@@ -143,7 +143,7 @@ describe("Windows update handoff", () => {
       Effect.provideService(CommandExecutor.CommandExecutor, { ...executor, exitCode: () => Effect.promise(async () => {
         const logPath = join(directory, "logs", "update.log")
         const prior = await readFile(logPath, "utf8")
-        await writeFile(logPath, `${prior}2026-12-21T11:28:37.387Z [installer] version=${request.release.version} instdir="D:\\Magnitude" step=ValidateOwnedInstallation code=13 detail="unexpected directory: models"\r\n`, "utf8")
+        await writeFile(logPath, `${prior}2026-12-21T11:28:37.387Z [installer] version=${request.release.version} instdir="D:\\Edge" step=ValidateOwnedInstallation code=13 detail="unexpected directory: models"\r\n`, "utf8")
         return CommandExecutor.ExitCode(WINDOWS_INSTALLER_EXIT_INVALID_INSTALLATION)
       }) }),
       Effect.provide(unixPrivateFilePermissions.pipe(Layer.provideMerge(BunContext.layer))),

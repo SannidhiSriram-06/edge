@@ -43,7 +43,7 @@ export const resolveInstalledApplicationRuntime = (executable: string, platform:
   const standalone = name === command && path.basename(path.dirname(resourcesDirectory)) === "cli"
     && (yield* fs.exists(path.join(resourcesDirectory, platform === "win32" ? "magnitude-service.exe" : "magnitude-service")).pipe(Effect.orElseSucceed(() => false)))
   if (standalone) return { _tag: "Installed", resourcesDirectory, layout: "Standalone" } satisfies ApplicationRuntime
-  return yield* new ApplicationRuntimeUnavailable({ message: "This command is not inside a complete Magnitude installation. Reinstall Magnitude." })
+  return yield* new ApplicationRuntimeUnavailable({ message: "This command is not inside a complete Edge installation. Reinstall Edge." })
 })
 
 /** A standalone installation's root, which holds each version folder and the `current` pointer. */
@@ -65,7 +65,7 @@ export const resolveApplicationProfile = (options: {
   const { runtime, environment, acceptance } = options
   const isolated = acceptance || runtime._tag === "Development" || environment.MAGNITUDE_DEV_DATA_DIR !== undefined
   const dataDirectory = environment.MAGNITUDE_DEV_DATA_DIR ?? paths(options.platform).join(options.home,
-    acceptance ? ".magnitude-update-acceptance" : runtime._tag === "Installed" ? ".magnitude" : ".magnitude-desktop-dev")
+    acceptance ? ".edge-update-acceptance" : runtime._tag === "Installed" ? ".edge" : ".edge-desktop-dev")
   const port = resolveServicePort({ dataDirectory, isolated, acceptance, environment, platform: options.platform })
   return { dataDirectory, isolated, port, endpoint: `http://127.0.0.1:${port}` }
 }

@@ -12,7 +12,7 @@ process.on("SIGTERM", () => {})
 if (process.argv.includes("--engine")) {
   setInterval(() => {}, 1000)
 } else {
-  const root = join(home, ".magnitude")
+  const root = join(home, ".edge")
   await mkdir(join(root, "acn"), { recursive: true })
   const identity = Option.getOrThrow(await Effect.runPromise(ProcessGroupControllerLive.inspect(process.pid)))
   const db = new Database(join(root, "acn/coordination.sqlite"), { create: true })

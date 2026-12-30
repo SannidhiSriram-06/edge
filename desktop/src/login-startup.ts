@@ -6,7 +6,7 @@ import { LINUX_DESKTOP_EXECUTABLE_PATH } from "@magnitudedev/release/executables
 import { LoginStartupFailed, type LoginStartupState } from "@magnitudedev/sdk/desktop-host"
 import { makeXdgLoginStartup } from "@magnitudedev/daemon-management/desktop-native"
 
-export const WINDOWS_APPLICATION_ID = "dev.magnitude.desktop"
+export const WINDOWS_APPLICATION_ID = "dev.edge.desktop"
 
 export interface LoginStartup {
   readonly read: Effect.Effect<LoginStartupState, LoginStartupFailed>
@@ -17,7 +17,7 @@ export const LoginStartup = Context.GenericTag<LoginStartup>("desktop/LoginStart
 /** The OS is the preference authority; this adapter retains no settings receipt. */
 export const makeLoginStartup = (isolatedProfile: boolean) => Effect.gen(function* () {
   if (isolatedProfile || !app.isPackaged) {
-    const message = "Launch at login is disabled in this development or test build. Install Magnitude to enable it."
+    const message = "Launch at login is disabled in this development or test build. Install Edge to enable it."
     return LoginStartup.of({ read: Effect.succeed({ _tag: "Unavailable", message }), set: () => Effect.fail(new LoginStartupFailed({ message })) })
   }
   if (process.platform === "linux") return yield* makeXdgLoginStartup({ executable: LINUX_DESKTOP_EXECUTABLE_PATH })

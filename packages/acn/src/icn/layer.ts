@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { writeFileAtomic } from "@magnitudedev/utils/atomic-file";
 import { ProcessGroupController } from "@magnitudedev/utils/process-groups";
 import { ProcessGroupControllerLive } from "@magnitudedev/utils/process-groups/native";
@@ -59,7 +60,7 @@ const artifactProgress = (
   unit: "Bytes",
   attempt: Option.some(event.progress.attempt),
 });
-const defaultDataDir = () => join(homedir(), ".magnitude");
+const defaultDataDir = () => join(homedir(), ".edge");
 // ICN bounds its own work (a stalled Hub transfer fails there), so its calls carry no client deadline.
 // Bun's fetch otherwise ends every request after five minutes, and a repository inspection that
 // outlasts that on a slow connection would be reported as ICN being unreachable.
@@ -94,7 +95,9 @@ const acceptanceAssessmentDiagnostics = Layer.scopedDiscard(Effect.gen(function*
 }));
 
 const binarySource = (dataDir: string) => {
-  const explicit = process.env.MAGNITUDE_ICN_PATH?.trim();
+  // The packaged app carries its engine beside the service executable.
+  const bundled = join(dirname(process.execPath), "engine/installation.json");
+  const explicit = process.env.MAGNITUDE_ICN_PATH?.trim() || (existsSync(bundled) ? bundled : undefined);
   if (explicit) {
     return {
       _tag: "Installation" as const,

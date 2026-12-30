@@ -878,15 +878,15 @@
 
   .h-screen {background:var(--paper);color:var(--copy)}
   /* Recommendations and table hierarchy */
-  section:is([aria-label="Magnitude Picks"],[aria-label="Popular on Hugging Face"])>div:first-child>.font-heading {font-size:15px;line-height:24px;gap:8px}
-  [aria-label="Magnitude Picks"]>.grid>button {border:1px solid var(--line);border-radius:var(--curve);background:var(--raised);padding:16px;transition:background var(--speed),border-color var(--speed),box-shadow var(--speed)}
-  [aria-label="Magnitude Picks"]>.grid>button:hover {border-color:var(--quiet);background:color-mix(in srgb,var(--raised),var(--wash) 60%);box-shadow:0 3px 9px #0001}
-  [aria-label="Magnitude Picks"]>.grid>button[aria-expanded=true] {border-color:var(--signal);box-shadow:0 0 0 2px color-mix(in srgb,var(--signal) 12%,transparent)}
-  [aria-label="Magnitude Picks"]>.grid>button>span:first-child>.min-w-0>span:first-child {letter-spacing:-.02em;gap:5px}
-  [aria-label="Magnitude Picks"]>.grid>button>span:first-child>.min-w-0>span:first-child>span:last-child {font:450 11px var(--font-heading);background:transparent;padding:0;color:var(--quiet)}
-  [aria-label="Magnitude Picks"]>.grid>button>span:first-child>.min-w-0>span:first-child>span:last-child::before {content:"0"}
-  [aria-label="Magnitude Picks"]>.grid>button>span:nth-child(2)>span:first-child>span:first-child {font-size:13px;color:var(--ink);font-weight:550}
-  [aria-label="Magnitude Picks"]>.grid>button>span:nth-child(2)>span:nth-child(2)>span:last-child {font-size:12px;margin-top:8px}
+  section:is([aria-label="Edge Picks"],[aria-label="Popular on Hugging Face"])>div:first-child>.font-heading {font-size:15px;line-height:24px;gap:8px}
+  [aria-label="Edge Picks"]>.grid>button {border:1px solid var(--line);border-radius:var(--curve);background:var(--raised);padding:16px;transition:background var(--speed),border-color var(--speed),box-shadow var(--speed)}
+  [aria-label="Edge Picks"]>.grid>button:hover {border-color:var(--quiet);background:color-mix(in srgb,var(--raised),var(--wash) 60%);box-shadow:0 3px 9px #0001}
+  [aria-label="Edge Picks"]>.grid>button[aria-expanded=true] {border-color:var(--signal);box-shadow:0 0 0 2px color-mix(in srgb,var(--signal) 12%,transparent)}
+  [aria-label="Edge Picks"]>.grid>button>span:first-child>.min-w-0>span:first-child {letter-spacing:-.02em;gap:5px}
+  [aria-label="Edge Picks"]>.grid>button>span:first-child>.min-w-0>span:first-child>span:last-child {font:450 11px var(--font-heading);background:transparent;padding:0;color:var(--quiet)}
+  [aria-label="Edge Picks"]>.grid>button>span:first-child>.min-w-0>span:first-child>span:last-child::before {content:"0"}
+  [aria-label="Edge Picks"]>.grid>button>span:nth-child(2)>span:first-child>span:first-child {font-size:13px;color:var(--ink);font-weight:550}
+  [aria-label="Edge Picks"]>.grid>button>span:nth-child(2)>span:nth-child(2)>span:last-child {font-size:12px;margin-top:8px}
   [aria-label="Popular on Hugging Face"] .space-y-2>div>div>div.grid:has(>button)>span:nth-child(2) {width:31px;height:31px}
   [aria-label="Popular on Hugging Face"] .grid>span.min-w-0>span:first-child {font-weight:530;letter-spacing:-.014em;color:var(--ink)}
   [aria-label="Popular on Hugging Face"] .grid>span.min-w-0>span:nth-child(2) {font-size:12px;line-height:17px}
@@ -954,8 +954,8 @@
   [data-page-content] input[placeholder*="Hugging Face"] {background:var(--ground);box-shadow:inset 0 1px 3px #0001}
 }
 :root {
-  [aria-label="Magnitude Picks"]>.grid>button {padding:18px;box-shadow:inset 0 1px 0 #ffffff08,0 2px 5px #0001}
-  [aria-label="Magnitude Picks"]>.grid>button>span:nth-child(2) {margin-top:22px}
+  [aria-label="Edge Picks"]>.grid>button {padding:18px;box-shadow:inset 0 1px 0 #ffffff08,0 2px 5px #0001}
+  [aria-label="Edge Picks"]>.grid>button>span:nth-child(2) {margin-top:22px}
 }
 :root {
   [data-slot=dialog-content]>.overflow-y-auto>div:first-child>div:first-child:not(.flex) {border:0;background:none}
@@ -972,33 +972,33 @@
   [data-slot=dialog-content] [data-slot=dialog-close]:focus-visible {outline-offset:0}
   [data-page-content] {container-type:inline-size}
   @container (max-width:800px) {
-    [aria-label="Magnitude Picks"]>.grid {gap:8px}
-    [aria-label="Magnitude Picks"]>.grid>button {padding:12px}
-    [aria-label="Magnitude Picks"]>.grid>button>span:first-child {gap:6px}
-    [aria-label="Magnitude Picks"]>.grid>button>span:first-child>.min-w-0>span:first-child>span:last-child {display:none}
-    [aria-label="Magnitude Picks"]>.grid>button>span:first-child>.min-w-0>span:first-child>span:first-child {white-space:normal;overflow-wrap:anywhere;line-height:18px;font-size:13px}
-    [aria-label="Magnitude Picks"]>.grid>button>span:first-child>span:first-child>span {width:24px;height:24px}
-    [aria-label="Magnitude Picks"]>.grid>button>span:nth-child(2)>span:first-child {flex-wrap:wrap;gap:4px}
-    [aria-label="Magnitude Picks"]>.grid>button>span:nth-child(2)>span:first-child>span:first-child {font-size:12px}
-    [aria-label="Magnitude Picks"]>.grid>button>span:nth-child(2)>span:nth-child(2)>span:last-child {font-size:11px}
+    [aria-label="Edge Picks"]>.grid {gap:8px}
+    [aria-label="Edge Picks"]>.grid>button {padding:12px}
+    [aria-label="Edge Picks"]>.grid>button>span:first-child {gap:6px}
+    [aria-label="Edge Picks"]>.grid>button>span:first-child>.min-w-0>span:first-child>span:last-child {display:none}
+    [aria-label="Edge Picks"]>.grid>button>span:first-child>.min-w-0>span:first-child>span:first-child {white-space:normal;overflow-wrap:anywhere;line-height:18px;font-size:13px}
+    [aria-label="Edge Picks"]>.grid>button>span:first-child>span:first-child>span {width:24px;height:24px}
+    [aria-label="Edge Picks"]>.grid>button>span:nth-child(2)>span:first-child {flex-wrap:wrap;gap:4px}
+    [aria-label="Edge Picks"]>.grid>button>span:nth-child(2)>span:first-child>span:first-child {font-size:12px}
+    [aria-label="Edge Picks"]>.grid>button>span:nth-child(2)>span:nth-child(2)>span:last-child {font-size:11px}
     [aria-label="Your models"]>.divide-y>div>div.grid {gap:8px;padding-inline:10px}
     [aria-label="Popular on Hugging Face"] .space-y-2>div>div>div.grid:has(>button) {gap:10px}
     [data-page-content] .space-y-2 .grid>span:last-child>.grid {grid-template-columns:90px 90px;gap:8px}
   }
   @container (max-width:600px) {
-    [aria-label="Magnitude Picks"]>.grid>button>span:first-child>span:first-child {display:inline-flex}
-    [aria-label="Magnitude Picks"]>.grid>button>span:nth-child(2)>span:nth-child(2)>span:last-child {flex-wrap:wrap;gap:0 8px}
-    [aria-label="Magnitude Picks"]>.grid>button>span:nth-child(2)>span:first-child {min-height:20px;gap:2px}
+    [aria-label="Edge Picks"]>.grid>button>span:first-child>span:first-child {display:inline-flex}
+    [aria-label="Edge Picks"]>.grid>button>span:nth-child(2)>span:nth-child(2)>span:last-child {flex-wrap:wrap;gap:0 8px}
+    [aria-label="Edge Picks"]>.grid>button>span:nth-child(2)>span:first-child {min-height:20px;gap:2px}
     [aria-label="Popular on Hugging Face"]>div:first-child {gap:8px;margin-bottom:10px}
     [aria-label="Popular on Hugging Face category"] button {font-size:12px;padding:4px 7px}
     [aria-label=Chat]>div:first-child h1 {font-size:16px}
   }
   @media(max-width:767px) {
     [data-page-content] {padding:0 16px 20px}
-    [aria-label="Magnitude Picks"]>.grid {grid-template-columns:1fr}
-    [aria-label="Magnitude Picks"]>.grid>button {border-right:0;border-bottom:1px solid var(--line);padding:14px}
-    [aria-label="Magnitude Picks"]>.grid>button>span:first-child>span:first-child {display:inline-flex}
-    [aria-label="Magnitude Picks"]>.grid>button>span:nth-child(2)>span:first-child {flex-direction:row;align-items:center;justify-content:space-between;min-height:20px}
+    [aria-label="Edge Picks"]>.grid {grid-template-columns:1fr}
+    [aria-label="Edge Picks"]>.grid>button {border-right:0;border-bottom:1px solid var(--line);padding:14px}
+    [aria-label="Edge Picks"]>.grid>button>span:first-child>span:first-child {display:inline-flex}
+    [aria-label="Edge Picks"]>.grid>button>span:nth-child(2)>span:first-child {flex-direction:row;align-items:center;justify-content:space-between;min-height:20px}
     [data-slot=dialog-content]>.overflow-y-auto {padding:16px}
     [aria-label="Recommended picks"] {display:flex;flex-direction:column;align-items:stretch}
   }
@@ -1028,10 +1028,10 @@
   .chat-list-row:hover .chat-list-title {border-radius:7px}
   @container (max-width:800px) {
     [data-page-content]>div[aria-label^="Your machine"] {gap:6px 11px;font-size:12px;margin-bottom:17px}
-    [aria-label="Magnitude Picks"]>.grid>button>span:nth-child(2)>span:first-child>span:nth-child(2) {font-size:10px;padding-inline:4px;gap:3px}
-    [aria-label="Magnitude Picks"]>.grid>button>span:nth-child(2)>span:last-child>span:last-child {font-size:11px}
-    [aria-label="Magnitude Picks"]>.grid>button>span:nth-child(2)>span:first-child>span:nth-child(2) svg {width:10px;height:10px}
-    [aria-label="Magnitude Picks"]>.grid>button>span:first-child>.min-w-0>span:first-child>span:first-child {text-wrap:balance}
+    [aria-label="Edge Picks"]>.grid>button>span:nth-child(2)>span:first-child>span:nth-child(2) {font-size:10px;padding-inline:4px;gap:3px}
+    [aria-label="Edge Picks"]>.grid>button>span:nth-child(2)>span:last-child>span:last-child {font-size:11px}
+    [aria-label="Edge Picks"]>.grid>button>span:nth-child(2)>span:first-child>span:nth-child(2) svg {width:10px;height:10px}
+    [aria-label="Edge Picks"]>.grid>button>span:first-child>.min-w-0>span:first-child>span:first-child {text-wrap:balance}
     [aria-label="Popular on Hugging Face"] .grid>span:last-child .grid>span>span:first-child {font-size:13px}
     [aria-label="Popular on Hugging Face"] .space-y-2>div>div>div.grid:has(>button) {padding-inline:9px}
   }
@@ -1044,7 +1044,7 @@
 
 /* Use one track size for the Picks grid and its loading state. Long names may still grow. */
 :root {--pick-height:172px}
- [aria-label="Magnitude Picks"] {
+ [aria-label="Edge Picks"] {
   --pick-gap:12px;
   @container(max-width:800px) {--pick-gap:8px}
   @container(max-width:700px) {--pick-height:188px}

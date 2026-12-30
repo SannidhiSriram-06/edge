@@ -15,11 +15,11 @@ export const resolveMacApplicationPath = (executable: string, home: string, over
       if (basename(resolved) === "magnitude" && basename(resources) === "Resources" &&
           basename(contents) === "Contents" && bundle.endsWith(".app")) return bundle
       // Standalone diagnostic builds retain the standard desktop discovery locations.
-      for (const candidate of ["/Applications/Magnitude.app", join(home, "Applications/Magnitude.app")]) {
+      for (const candidate of ["/Applications/Edge.app", join(home, "Applications/Edge.app")]) {
         try { await access(join(candidate, "Contents/Frameworks/Electron Framework.framework")); return candidate }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error }
       }
-      throw new Error("Install the Magnitude desktop app from magnitude.dev before starting inference.")
+      throw new Error("Install the Edge desktop app from magnitude.dev before starting inference.")
     },
-    catch: error => new ApplicationLaunchFailed({ message: `Could not locate Magnitude: ${String(error)}` }),
+    catch: error => new ApplicationLaunchFailed({ message: `Could not locate Edge: ${String(error)}` }),
   })

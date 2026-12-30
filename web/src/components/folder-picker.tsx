@@ -95,7 +95,7 @@ export function DirectoryBrowser({ browser }: { browser: ReturnType<typeof useDi
       <Button type="submit" variant="outline" size="sm">Go</Button>
     </form>
     <div className="max-h-72 min-h-40 overflow-y-auto rounded-md border border-slate-200 dark:border-slate-700" aria-label="Folders">
-      {Result.isFailure(listing) ? <ErrorNotice className="m-3" title="Couldn’t open this folder" description="Check that it exists and that Magnitude can read it." />
+      {Result.isFailure(listing) ? <ErrorNotice className="m-3" title="Couldn’t open this folder" description="Check that it exists and that Edge can read it." />
         : !Result.isSuccess(listing) ? <div className="space-y-2 p-3"><SkeletonLine className="h-5" width="60%" /><SkeletonLine className="h-5" width="45%" /></div>
         : <DirectoryEntries listing={listing.value} onOpen={go} />}
     </div>

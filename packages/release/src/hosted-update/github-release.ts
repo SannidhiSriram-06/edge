@@ -19,7 +19,7 @@ export const verifyGithubRelease = (manifests: readonly UpdateManifest[], token:
   }
   const http = (yield* HttpClient.HttpClient).pipe(HttpClient.withTracerDisabledWhen(() => true))
   const get = (path: string) => http.execute(HttpClientRequest.get(`https://api.github.com/repos/magnitudedev/magnitude/${path}`, {
-    headers: { accept: "application/vnd.github+json", "user-agent": "Magnitude-release",
+    headers: { accept: "application/vnd.github+json", "user-agent": "Edge-release",
       ...Option.match(token, { onNone: () => ({}), onSome: value => ({ authorization: `Bearer ${value}` }) }) },
   })).pipe(Effect.flatMap(response => Effect.gen(function* () {
     if (response.status !== 200) return yield* new HostedCandidateInvalid({ message: "GitHub release metadata is unavailable" })

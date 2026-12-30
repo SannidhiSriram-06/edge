@@ -206,7 +206,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
   const writeNetwork = (f: (current: Option.Option<NetworkAccessConfig>) => NetworkAccessConfig) =>
     config.update(current => ({ ...current, network: Option.some(f(current.network)) })).pipe(
       Effect.asVoid,
-      Effect.mapError(() => new ServerSettingsFailed({ message: "Network access could not be saved. Check access to the Magnitude configuration and try again." })),
+      Effect.mapError(() => new ServerSettingsFailed({ message: "Network access could not be saved. Check access to the Edge configuration and try again." })),
     )
   const networkBase = (current: Option.Option<NetworkAccessConfig>): NetworkAccessConfig => Option.getOrElse(current, () => ({ enabled: false, requireApiKey: true, allowedHosts: [] }))
   const poke = (operation: string) => changes.publish({ operation })
@@ -218,7 +218,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.flatMap(result => result._tag === "Invalid" ? Effect.fail(result.error) : Effect.succeed(result._tag === "Missing" ? Option.none<OnboardingSettings["onboarding"]>() : result.value.onboarding)),
     Effect.map((saved): OnboardingSettings => ({ onboarding: Option.getOrElse(saved, () => "Pending" as const) })),
-    Effect.mapError(() => new ServerSettingsFailed({ message: "The onboarding state could not be read. Check access to the Magnitude configuration and try again." })),
+    Effect.mapError(() => new ServerSettingsFailed({ message: "The onboarding state could not be read. Check access to the Edge configuration and try again." })),
   )
 
   const machine = Effect.succeed<ServerMachine>({
@@ -257,18 +257,18 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
         return yield* new ServerSettingsFailed({ message: modelStoreInsideInstallationMessage(installationDir.value) })
       }
       if (Option.isSome(trimmed) && !(yield* canWriteModelStore(normalize(trimmed.value)).pipe(Effect.provideService(FileSystem.FileSystem, fs)))) {
-        return yield* new ServerSettingsFailed({ message: `Magnitude can't create or write files in ${trimmed.value}. Choose a folder the Magnitude service can write to.` })
+        return yield* new ServerSettingsFailed({ message: `Edge can't create or write files in ${trimmed.value}. Choose a folder the Edge service can write to.` })
       }
       yield* writes.withPermits(1)(Effect.gen(function* () {
         if (Option.isSome(icnClient)) {
           yield* icnClient.value.system.setModelStore({ payload: { root: target.root } }).pipe(
             Effect.mapError((error) => new ServerSettingsFailed({
-              message: icnErrorMessage(error, `Magnitude couldn't switch model storage to ${target.path}.`),
+              message: icnErrorMessage(error, `Edge couldn't switch model storage to ${target.path}.`),
             })),
           )
         }
         yield* config.update(current => ({ ...current, modelsDirectory: trimmed })).pipe(
-          Effect.mapError(() => new ServerSettingsFailed({ message: "The model storage location could not be saved. Check access to the Magnitude configuration and try again." })),
+          Effect.mapError(() => new ServerSettingsFailed({ message: "The model storage location could not be saved. Check access to the Edge configuration and try again." })),
         )
         if (Option.isSome(icnClient)) {
           yield* Ref.set(active, target.path)
@@ -304,7 +304,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
             payload: { minutes },
           }).pipe(
             Effect.mapError((error) => new ServerSettingsFailed({
-              message: icnErrorMessage(error, "Magnitude couldn't update the idle unload timeout."),
+              message: icnErrorMessage(error, "Edge couldn't update the idle unload timeout."),
             })),
           )
           result = { minutes: updated.minutes }
@@ -314,7 +314,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
           modelIdleTimeoutMinutes: Option.some(result.minutes),
         })).pipe(
           Effect.mapError(() => new ServerSettingsFailed({
-            message: "The idle unload setting could not be saved. Check access to the Magnitude configuration and try again.",
+            message: "The idle unload setting could not be saved. Check access to the Edge configuration and try again.",
           })),
         )
         return result
@@ -326,7 +326,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
       if (Option.isSome(icnClient)) {
         const current = yield* icnClient.value.system.getHardwareDevices({}).pipe(
           Effect.mapError((error) => new ServerSettingsFailed({
-            message: icnErrorMessage(error, "Magnitude couldn't read the active GPU selection."),
+            message: icnErrorMessage(error, "Edge couldn't read the active GPU selection."),
           })),
         )
         return { mode: current.mode, deviceIds: current.deviceIds }
@@ -355,7 +355,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
             payload: { mode: change.mode, deviceIds: Option.some(normalizedIds) },
           }).pipe(
             Effect.mapError((error) => new ServerSettingsFailed({
-              message: icnErrorMessage(error, "Magnitude couldn't update GPU selection."),
+              message: icnErrorMessage(error, "Edge couldn't update GPU selection."),
             })),
           )
           result = { mode: updated.mode, deviceIds: updated.deviceIds }
@@ -368,7 +368,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
           }),
         })).pipe(
           Effect.mapError(() => new ServerSettingsFailed({
-            message: "GPU selection could not be saved. Check access to the Magnitude configuration and try again.",
+            message: "GPU selection could not be saved. Check access to the Edge configuration and try again.",
           })),
         )
         if (Option.isSome(icnClient) && Option.isSome(localHardware)) {
@@ -396,7 +396,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
       if (Option.isSome(icnClient)) {
         const current = yield* icnClient.value.system.getHardwareMemoryLimits({}).pipe(
           Effect.mapError((error) => new ServerSettingsFailed({
-            message: icnErrorMessage(error, "Magnitude couldn't read the active memory limits."),
+            message: icnErrorMessage(error, "Edge couldn't read the active memory limits."),
           })),
         )
         const hostLimit = Option.match(current.host, { onNone: () => undefined, onSome: fromIcnLimit })
@@ -463,7 +463,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
             },
           }).pipe(
             Effect.mapError((error) => new ServerSettingsFailed({
-              message: icnErrorMessage(error, "Magnitude couldn't update memory limits."),
+              message: icnErrorMessage(error, "Edge couldn't update memory limits."),
             })),
           )
           const hostLimit = Option.match(updated.host, { onNone: () => undefined, onSome: fromIcnLimit })
@@ -489,7 +489,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
             memoryLimits: nextNormalized,
           })).pipe(
             Effect.mapError(() => new ServerSettingsFailed({
-              message: "Memory limits could not be saved. Check access to the Magnitude configuration and try again.",
+              message: "Memory limits could not be saved. Check access to the Edge configuration and try again.",
             })),
           )
           if (Option.isSome(icnClient) && Option.isSome(localHardware)) {
@@ -505,7 +505,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
     browseDirectories: (path) => Effect.gen(function* () {
       const target = normalize(Option.getOrElse(path, () => homedir()))
       if (!isAbsolute(target)) return yield* new ServerSettingsFailed({ message: "Choose a full folder path." })
-      const names = yield* fs.readDirectory(target).pipe(Effect.mapError(() => new ServerSettingsFailed({ message: "This folder can't be opened. Check that it exists and that Magnitude can read it." })))
+      const names = yield* fs.readDirectory(target).pipe(Effect.mapError(() => new ServerSettingsFailed({ message: "This folder can't be opened. Check that it exists and that Edge can read it." })))
       const entries = yield* Effect.forEach(names.filter(name => !name.startsWith(".")), name => {
         const child = join(target, name)
         return fs.stat(child).pipe(
@@ -597,7 +597,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
         maxToolCallsPerTurn: Option.some(maxToolCallsPerTurn),
       }))).pipe(
         Effect.mapError(() => new ServerSettingsFailed({
-          message: "The tool-call limit could not be saved. Check access to the Magnitude configuration and try again.",
+          message: "The tool-call limit could not be saved. Check access to the Edge configuration and try again.",
         })),
       )
       yield* poke(Configuration.getMaxToolCallsPerTurn._tag)
@@ -620,7 +620,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
         chatInstructions: normalized,
       }))).pipe(
         Effect.mapError(() => new ServerSettingsFailed({
-          message: "Custom instructions could not be saved. Check access to the Magnitude configuration and try again.",
+          message: "Custom instructions could not be saved. Check access to the Edge configuration and try again.",
         })),
       )
       yield* poke(Configuration.getChatInstructions._tag)
@@ -642,7 +642,7 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
         chatFontSize: Option.some(chatFontSize),
       }))).pipe(
         Effect.mapError(() => new ServerSettingsFailed({
-          message: "Text size could not be saved. Check access to the Magnitude configuration and try again.",
+          message: "Text size could not be saved. Check access to the Edge configuration and try again.",
         })),
       )
       yield* poke(Configuration.getChatFontSize._tag)
@@ -650,19 +650,19 @@ export const ServerSettingsLive = Layer.effect(ServerSettings, Effect.gen(functi
     }),
     onboarding: readOnboarding,
     completeOnboarding: writes.withPermits(1)(config.update(current => ({ ...current, onboarding: Option.some("Completed" as const) }))).pipe(
-      Effect.mapError(() => new ServerSettingsFailed({ message: "Onboarding could not be saved. Check access to the Magnitude configuration and try again." })),
+      Effect.mapError(() => new ServerSettingsFailed({ message: "Onboarding could not be saved. Check access to the Edge configuration and try again." })),
       Effect.zipRight(poke(Configuration.getOnboarding._tag)),
     ),
     recentMentions: readStructuredFile(storage.paths.configFile, MagnitudeConfigSchema.pick("recentMentions")).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.flatMap(result => result._tag === "Invalid" ? Effect.fail(result.error) : Effect.succeed(result._tag === "Missing" ? [] as ReadonlyArray<string> : Option.getOrElse(result.value.recentMentions, () => [] as ReadonlyArray<string>))),
-      Effect.mapError(() => new ServerSettingsFailed({ message: "Recent mentions could not be read. Check access to the Magnitude configuration and try again." })),
+      Effect.mapError(() => new ServerSettingsFailed({ message: "Recent mentions could not be read. Check access to the Edge configuration and try again." })),
     ),
     recordMentions: (paths: ReadonlyArray<string>) => paths.length === 0 ? Effect.void : writes.withPermits(1)(config.update((saved) => {
       const previous = Option.getOrElse(saved.recentMentions, () => [] as ReadonlyArray<string>)
       return { ...saved, recentMentions: Option.some([...new Set([...[...paths].reverse(), ...previous])].slice(0, 64)) }
     })).pipe(
-      Effect.mapError(() => new ServerSettingsFailed({ message: "Recent mentions could not be saved. Check access to the Magnitude configuration and try again." })),
+      Effect.mapError(() => new ServerSettingsFailed({ message: "Recent mentions could not be saved. Check access to the Edge configuration and try again." })),
       Effect.zipRight(poke(Files.searchMentions._tag)),
     ),
   })

@@ -26,9 +26,9 @@ export const isLegacyServerMarked = (platform: NodeJS.Platform) => platform !== 
  * from restarting the unit, so the main process checks for it. The conversion has no time limit, because one that
  * is cut short starts over.
  */
-export const legacyServerUnit = `# Written by the Magnitude desktop package to convert the Magnitude server into a CLI-only install.
+export const legacyServerUnit = `# Written by the Edge desktop package to convert the Edge server into a CLI-only install.
 [Unit]
-Description=Magnitude server
+Description=Edge server
 Documentation=https://docs.magnitude.dev/installation/cli-only
 After=network-online.target
 Wants=network-online.target
@@ -39,7 +39,7 @@ User=${LEGACY_SERVER_USER}
 Group=${LEGACY_SERVER_USER}
 Environment=HOME=${LEGACY_SERVER_HOME}
 ExecStartPre=+-/usr/bin/env /usr/lib/magnitude-desktop/resources/magnitude _convert-server
-ExecStart=/usr/bin/env sh -c '[ ! -e ${LEGACY_SERVER_MARKER} ] || { echo "The Magnitude server could not be converted. Fix the error above, then run: sudo systemctl restart magnitude" >&2; exit 78; }; exec ${LEGACY_SERVER_HOME}/.magnitude/bin/magnitude serve'
+ExecStart=/usr/bin/env sh -c '[ ! -e ${LEGACY_SERVER_MARKER} ] || { echo "The Edge server could not be converted. Fix the error above, then run: sudo systemctl restart magnitude" >&2; exit 78; }; exec ${LEGACY_SERVER_HOME}/.edge/bin/magnitude serve'
 Restart=always
 RestartSec=10
 RestartPreventExitStatus=78 126

@@ -5,14 +5,14 @@ import { NativeHost } from "./index"
 
 export class ContainerDataInUse extends Schema.TaggedError<ContainerDataInUse>()("ContainerDataInUse", { directory: Schema.String }) {
   override get message() {
-    return `Another Magnitude container is already using the data at ${dirname(this.directory)}. `
+    return `Another Edge container is already using the data at ${dirname(this.directory)}. `
       + "Give each container its own volume, or stop the other container first."
   }
 }
 
 export class ContainerDataLockUnsafe extends Schema.TaggedError<ContainerDataLockUnsafe>()("ContainerDataLockUnsafe", { lock: Schema.String }) {
   override get message() {
-    return `Magnitude can't use ${this.lock}, which another user created. Run the container as the user that owns the volume, `
+    return `Edge can't use ${this.lock}, which another user created. Run the container as the user that owns the volume, `
       + "or on the host, run `chown -R 1000:1000` on the directory mounted at /data."
   }
 }

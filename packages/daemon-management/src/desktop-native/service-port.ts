@@ -20,14 +20,14 @@ const servedByMagnitude = (port: number) => Effect.tryPromise(signal =>
 
 /** Where another Magnitude server on this computer usually comes from, and how its owner stops it, per platform. */
 const otherMagnitude = (platform: NodeJS.Platform) => platform === "win32"
-  ? "for example for another account or under a service such as NSSM. Stop it (for an NSSM service, run `nssm stop Magnitude` as an administrator), then retry."
+  ? "for example for another account or under a service such as NSSM. Stop it (for an NSSM service, run `nssm stop Edge` as an administrator), then retry."
   : platform === "darwin"
-    ? "run by another account or as a background service. Ask the account that runs it to quit Magnitude, or stop its service, then retry."
-    : "run by another account or as a system service. Stop it (for a service, `sudo systemctl stop magnitude`), or ask the account that runs Magnitude to quit it, then retry."
+    ? "run by another account or as a background service. Ask the account that runs it to quit Edge, or stop its service, then retry."
+    : "run by another account or as a system service. Stop it (for a service, `sudo systemctl stop magnitude`), or ask the account that runs Edge to quit it, then retry."
 
 export const occupiedMessage = (port: number, magnitude: boolean, platform: NodeJS.Platform = process.platform) => magnitude
-  ? `Another Magnitude server is already running on this computer on port ${port}, ${otherMagnitude(platform)}`
-  : `Port ${port} is already in use by another program. Stop it, or set MAGNITUDE_PORT or network.port in config.json, then retry. If upgrading Magnitude, quit the old app and disable its service startup first.`
+  ? `Another Edge server is already running on this computer on port ${port}, ${otherMagnitude(platform)}`
+  : `Port ${port} is already in use by another program. Stop it, or set MAGNITUDE_PORT or network.port in config.json, then retry. If upgrading Edge, quit the old app and disable its service startup first.`
 
 /**
  * Classifies why probing `127.0.0.1:<port>` failed.
@@ -67,7 +67,7 @@ export const formatServicePortFailure = (
     case "AccessDenied":
       return formatPortAccessDeniedMessage(`127.0.0.1:${port}`, port, platform)
     case "Unavailable":
-      return `Magnitude could not open its local service port (${port}). Check local network permissions, then retry.`
+      return `Edge could not open its local service port (${port}). Check local network permissions, then retry.`
   }
 }
 
@@ -134,10 +134,10 @@ export const servicePortLingering = (port: number) => probePort(port).pipe(
  */
 export const takeOverServicePort = (port: number) => Effect.gen(function* () {
   if (!(yield* portServedByOtherMagnitude(port))) return
-  yield* Effect.logInfo(`Asking the Magnitude serving port ${port} to stop so the desktop app can serve`)
+  yield* Effect.logInfo(`Asking the Edge serving port ${port} to stop so the desktop app can serve`)
   yield* Effect.scoped(Effect.flatMap(MagnitudeClient, client => client.application.quitApplication({}))).pipe(
     Effect.provide(MagnitudeClient.layer({ origin: `http://127.0.0.1:${port}`, autoStart: false }).pipe(Layer.provide(FetchHttpClient.layer))),
-    Effect.timeout("10 seconds"), Effect.catchAll(error => Effect.logWarning(`The other Magnitude did not accept the request to stop: ${String(error)}`)))
+    Effect.timeout("10 seconds"), Effect.catchAll(error => Effect.logWarning(`The other Edge did not accept the request to stop: ${String(error)}`)))
   // Bounded above the owned service's cooperative drain window so a draining server can release the port cleanly.
   const deadline = Date.now() + Duration.toMillis("45 seconds")
   while (Date.now() < deadline && Option.isSome(yield* probePort(port))) yield* Effect.sleep("250 millis")

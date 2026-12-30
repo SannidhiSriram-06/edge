@@ -78,7 +78,7 @@ export const familySearchQuery = (models: string): string => {
 }
 
 export const runnableSummary = (families: readonly RunnableFamily[]) =>
-  `Magnitude runs models built on ${families.filter(family => !family.comingSoon).map(family => family.models).join(", ")}, including their finetunes.`
+  `Edge runs models built on ${families.filter(family => !family.comingSoon).map(family => family.models).join(", ")}, including their finetunes.`
 
 /** The quant displayed on a collapsed Explore card: its recommended quant, else the first fitting quant, else the first quant. */
 export const recommendedQuantOf = (model: OfferedModel): QuantView | undefined =>
@@ -687,11 +687,11 @@ function MagnitudePicksSection({
   const gridCols = picks.length === 1 ? "grid-cols-1" : picks.length === 2 ? "grid-cols-1 md:grid-cols-2" : "grid-cols-1 md:grid-cols-3"
 
   return (
-    <section className="mb-7" aria-label="Magnitude Picks">
+    <section className="mb-7" aria-label="Edge Picks">
       <div className="mb-2.5 flex items-center justify-between">
         <span className="inline-flex items-center gap-1.5 font-heading text-sm font-semibold text-slate-900 dark:text-slate-100">
           <StarIcon weight="fill" aria-hidden="true" className="size-3.5 text-blue-500" />
-          Magnitude Picks
+          Edge Picks
         </span>
       </div>
 
@@ -874,7 +874,7 @@ function UnsupportedResultsDisclosure({ items }: { items: readonly UnsupportedSe
       >
         {open ? <CaretDownIcon aria-hidden="true" className="size-3" /> : <CaretRightIcon aria-hidden="true" className="size-3" />}
         <span>
-          {items.length} {items.length === 1 ? "result doesn’t" : "results don’t"} run in Magnitude yet
+          {items.length} {items.length === 1 ? "result doesn’t" : "results don’t"} run in Edge yet
         </span>
       </button>
       {open && (
@@ -1389,14 +1389,14 @@ export function ExploreView({
         </> : results.more?._tag === "Manual" ? <div>
           <p className="max-w-lg text-[13px] text-slate-500">
             {searchPickCards
-              ? `No other models in the most downloaded Hugging Face results for “${query.trim()}” run in Magnitude yet.`
-              : `No models in the most downloaded Hugging Face results for “${query.trim()}” run in Magnitude yet. ${runnableSummary(families)}`}
+              ? `No other models in the most downloaded Hugging Face results for “${query.trim()}” run in Edge yet.`
+              : `No models in the most downloaded Hugging Face results for “${query.trim()}” run in Edge yet. ${runnableSummary(families)}`}
           </p>
           <div className="mt-3"><Button variant="outline" size="sm" onClick={results.more.onMore}>Check more results</Button></div>
         </div> : <p className="max-w-lg text-[13px] text-slate-500">
           {searchPickCards
             ? `No other models on Hugging Face match “${query.trim()}”.`
-            : `No models on Hugging Face that run in Magnitude match “${query.trim()}”. ${runnableSummary(families)}`}
+            : `No models on Hugging Face that run in Edge match “${query.trim()}”. ${runnableSummary(families)}`}
         </p>}
         {results.unsupported && results.unsupported.length > 0 && (
           <UnsupportedResultsDisclosure items={results.unsupported} />

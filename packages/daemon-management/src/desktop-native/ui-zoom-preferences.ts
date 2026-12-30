@@ -26,7 +26,7 @@ export const makeUiZoomPreferences = (clientDataDirectory: string) => Effect.gen
     ),
     write: zoom => config.update(current => ({ ...current, uiZoom: Option.some(snapUiZoom(zoom)) })).pipe(
       Effect.asVoid,
-      Effect.mapError(() => new UiZoomPreferencesFailed({ message: "Interface zoom could not be saved. Check access to the Magnitude configuration and try again." })),
+      Effect.mapError(() => new UiZoomPreferencesFailed({ message: "Interface zoom could not be saved. Check access to the Edge configuration and try again." })),
     ),
   })
 })
