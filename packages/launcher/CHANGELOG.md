@@ -1,5 +1,11 @@
 # @magnitudedev/cli
 
+## 0.3.60
+
+### Patch Changes
+
+- [`935e0b3`](https://github.com/magnitudedev/magnitude/commit/935e0b3897a416df44b6cce80ab2a3e846f55f13) Thanks [@thrgreenwald](https://github.com/thrgreenwald)! - Cap Vulkan compute workgroups to 512 threads on all Qualcomm Adreno driver modes (including Wave32) to prevent 1024-thread stalls ([#688](https://github.com/magnitudedev/magnitude/issues/688)).
+
 ## 0.3.59
 
 ### Patch Changes
