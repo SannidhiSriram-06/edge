@@ -380,6 +380,17 @@ pub(crate) fn import_target(
             .into_iter()
             .chain(operators::decoder_weights(decoder))
             .chain(exit_roles)
+            // Blocks that apply the exit norm read it as their own weight.
+            .chain(
+                operators::exit_weights(decoder)
+                    .into_iter()
+                    .filter(|(role, _)| {
+                        role.kind == magnitude_family_contracts::WeightKind::OutputNorm
+                            && decoder.blocks.iter().any(|block| {
+                                block.transition == Some(magnitude_family_contracts::BlockTransition::ExitNorm)
+                            })
+                    }),
+            )
             .collect(),
         residency,
         charges,
