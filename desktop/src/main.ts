@@ -17,7 +17,7 @@ import { isNewerVersion } from "@magnitudedev/release"
 import { LINUX_DESKTOP_EXECUTABLE_PATH } from "@magnitudedev/release/executables"
 import { ReleaseTarget, UpdateClientMetadata } from "@magnitudedev/release/hosted-update"
 import { makeAppearancePreferences, makeUiZoomPreferences, makeUpdatePreferences, UpdatePreferences } from "@magnitudedev/daemon-management/desktop-native"
-import { readUpdateConfiguration, isUpdateAcceptanceBuild } from "./update-config"
+import { readUpdateConfiguration, isUpdateAcceptanceBuild, UPDATE_CHECKS_ENABLED } from "./update-config"
 import { makeTrayOwnerLayer, NativeTrayFactory, NativeTrayFailed, TrayOwner, type TrayMenu } from "./tray-owner"
 import { CommandExecutor, FetchHttpClient } from "@effect/platform"
 import { NodeContext } from "@effect/platform-node"
@@ -227,7 +227,8 @@ const program = Effect.scoped(Effect.gen(function* () {
   }) as typeof globalThis.fetch)
   const updateConfiguration = yield* readUpdateConfiguration.pipe(Effect.option)
   let startupFailure: Effect.Effect<void> = Effect.void
-  const updates = Option.isNone(updateConfiguration) ? unavailableApplicationUpdate("SetupFailed", "Application update configuration is invalid.")
+  const updates = !UPDATE_CHECKS_ENABLED ? unavailableApplicationUpdate("NotInThisBuild", "Update checks are turned off in this build.")
+    : Option.isNone(updateConfiguration) ? unavailableApplicationUpdate("SetupFailed", "Application update configuration is invalid.")
     : isolatedProfile && !updateConfiguration.value.acceptance ? unavailableApplicationUpdate("NotInThisBuild", "Application updates are available in the installed Magnitude app.")
     : !app.isPackaged ? unavailableApplicationUpdate("NotInThisBuild", "Application update recovery is unavailable in this build.")
     : macInstallationLease._tag === "ReadOnly" ? unavailableApplicationUpdate("NotInThisBuild", macReadOnlyUpdateMessage(macInstallationLease.reason))

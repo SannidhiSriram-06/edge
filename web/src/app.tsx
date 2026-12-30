@@ -90,7 +90,7 @@ import { MachineCard, MachineStrip } from "./components/models/parts"
 import type { LocalInferenceHardware } from "@magnitudedev/sdk"
 import { useMachineMemoryLimits } from "./components/models/memory-limits"
 import { machineView } from "./components/models/machine"
-import { Explore, exploreFirst, PopularModelsPreloader } from "./components/models/explore"
+import { Explore, exploreFirst } from "./components/models/explore"
 import { HuggingFaceLogo } from "./components/model-logo"
 import { OnboardingScreen } from "./components/models/onboarding-screen"
 import { onThisComputer } from "./components/models/data"
@@ -238,7 +238,6 @@ function ModelsPage({ observation, occluded = false }: { observation: ServiceObs
         />
       ) : (
         <>
-          {!occluded && <PopularModelsPreloader />}
           <ModelsScreen onExplore={openExplore} onOpenFolders={() => setFoldersOpen(true)} />
         </>
       )}
@@ -780,7 +779,7 @@ export function App() {
     : (service === null && !Result.isFailure(observation.service)) || service?._tag === "Starting" ? "starting"
     : "unavailable"
   const platform = Option.getOrUndefined(Option.map(session.clientWindow, window => window.platform))
-  return <><HostNotices /><QuitFailureDialog />{service?._tag === "Ready" && (onboarding || main !== "models") && <PopularModelsPreloader />}{onboarding && <OnboardingScreen />}<SidebarUpdateProvider><AppShell page={main} chatFontSize={chatFontSize} covered={onboarding || page !== main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<RestartRequiredBar />}>
+  return <><HostNotices /><QuitFailureDialog />{onboarding && <OnboardingScreen />}<SidebarUpdateProvider><AppShell page={main} chatFontSize={chatFontSize} covered={onboarding || page !== main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<RestartRequiredBar />}>
       {service?._tag === "Unreachable" ? <CannotReachMagnitude />
       : service?._tag === "Reconnecting" ? <ReconnectingToMagnitude />
       : service?._tag === "Failed" || service?._tag === "CleanupFailed" ? <MagnitudeCouldNotStart service={service} canRetry={observation.canRetry} onOpenStatus={() => navigate("settings")} />
