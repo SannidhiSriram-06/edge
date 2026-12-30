@@ -46,6 +46,7 @@ fn tokenizer() -> Arc<ByteBpeTokenizer> {
             kinds,
             merges: vec![],
             normalization: Normalization::None,
+            space_prefix: false,
             splits: vec![Split {
                 pattern: r".+|\s".into(),
                 behavior: SplitBehavior::Isolated,

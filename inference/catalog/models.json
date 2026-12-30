@@ -104,6 +104,14 @@
       "huggingFaceOrganizations": [
         "mistralai"
       ]
+    },
+    {
+      "id": "nanbeige",
+      "name": "Nanbeige",
+      "country": "CN",
+      "huggingFaceOrganizations": [
+        "Nanbeige"
+      ]
     }
   ],
   "families": [
@@ -190,6 +198,14 @@
       "architectures": [
         "nemochonk",
         "mistral5"
+      ],
+      "status": "supported"
+    },
+    {
+      "name": "Nanbeige4.3",
+      "lab": "nanbeige",
+      "architectures": [
+        "nanbeige"
       ],
       "status": "supported"
     }

@@ -48,6 +48,7 @@ pub fn marker_tokenizer(stop: &str, markers: &[&str]) -> Arc<ByteBpeTokenizer> {
             kinds,
             merges: vec![],
             normalization: Normalization::None,
+            space_prefix: false,
             splits: vec![Split {
                 pattern: r".+|\s".into(),
                 behavior: SplitBehavior::Isolated,

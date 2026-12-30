@@ -899,6 +899,7 @@ mod tests {
             kinds,
             merges: vec![],
             normalization: Normalization::None,
+            space_prefix: false,
             splits: vec![],
             encoding: PieceEncoding::MetaspaceByteFallback,
             ignore_merges: false,

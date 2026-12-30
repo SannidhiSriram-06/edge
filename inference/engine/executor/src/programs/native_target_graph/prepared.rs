@@ -378,6 +378,8 @@ pub(super) struct BlockGraphShape {
     /// Interior blocks cannot stand in for the stream widening or exit mix.
     widens_streams: bool,
     mixes_exit: bool,
+    /// Whether the block normalizes its input residual first.
+    renorm: bool,
     /// Where a separate draft taps the block.
     tapped: TapPositions,
     /// Whether the block exports its output residual to a head
@@ -1218,6 +1220,7 @@ pub(super) fn block_graph_shapes(
                     .is_some(),
             mixes_exit: index + 1 == block_count
                 && matches!(geometry.exit.norm, ExitNorm::HyperConnectionHead(_)),
+            renorm: geometry.blocks[index].transition == Some(magnitude_family_contracts::BlockTransition::ExitNorm),
             tapped: tapped[index].positions(),
             residual: residual == Some(index),
             sets_step: bank.zip(bank_layer).is_some_and(|(bank, layer)| bank.sets_step(layer)),

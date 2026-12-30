@@ -1,3 +1,5 @@
+use magnitude_family_contracts::BlockTransition;
+use magnitude_kernels::stream_group_rms;
 #[cfg(test)]
 use super::classes::BlockClass;
 use super::{
@@ -389,6 +391,7 @@ impl SealedBlockGraph {
             per_layer: handle.per_layer.as_ref().map(Into::into),
             ngram: handle.ngram.as_ref().map(Into::into),
             streams: handle.streams.as_ref().map(Into::into),
+            renorm: handle.renorm.as_ref().map(Into::into),
         };
         let parts = block_graph(
             &mut graph,
@@ -565,6 +568,9 @@ pub(super) struct BlockShape<R = Argument<f64>, T = Table, F = ()> {
     activation: Element,
     split: Option<SplitForm>,
     exit: Option<ExitTopology<R>>,
+    /// The epsilon of the exit norm the block applies to its input residual
+    /// before it runs.
+    renorm: Option<R>,
     sublayers: SublayersTopology<R, T>,
     /// The operand carries it declares: the block's
     /// (`BlockGraphInputs::carries`) in a whole run of one row, the decode
@@ -584,6 +590,7 @@ impl<R, T, F> BlockShape<R, T, F> {
             activation: self.activation,
             split: self.split,
             exit: self.exit,
+            renorm: self.renorm,
             sublayers: self.sublayers.tables(f),
             carries: self.carries,
         }
@@ -602,6 +609,7 @@ impl<R, T> BlockShape<R, T> {
             activation: self.activation,
             split: self.split,
             exit: self.exit,
+            renorm: self.renorm,
             sublayers: self.sublayers,
             carries: self.carries.formed(forms)?,
         })
@@ -623,6 +631,7 @@ impl<R, T, F> Numbers<R> for BlockShape<R, T, F> {
                 ExitTopology::Collapse(exit) => ExitTopology::Collapse(exit),
                 ExitTopology::Static => ExitTopology::Static,
             }),
+            renorm: self.renorm.map(&mut *f),
             sublayers: self.sublayers.map(f),
             carries: self.carries,
         }
@@ -755,6 +764,11 @@ impl<'a> BlockGraphInputs<'a> {
                 activation: activation(geometry),
                 split: split.as_ref().map(|(form, _)| *form),
                 exit,
+                renorm: match (block.transition, &geometry.exit.norm) {
+                    (Some(BlockTransition::ExitNorm), ExitNorm::Rms(norm)) => Some(norm.epsilon),
+                    (Some(BlockTransition::ExitNorm), _) => return Err("an exit-norm transition without an RMS exit".into()),
+                    _ => None,
+                },
                 sublayers,
                 carries,
             },
@@ -900,6 +914,7 @@ struct BlockEntries<'p, 'a, G: GraphDraft + 'a> {
     per_layer: Option<PerLayerEntries<'a, G>>,
     ngram: Option<NGramEntries<'a, G>>,
     streams: Option<StreamsEntries<'a, G>>,
+    renorm: Option<G::Binding<'a, stream_group_rms::Entry>>,
 }
 
 /// One decoder block's graph fragment, built from its split alone (`shape`
@@ -918,7 +933,7 @@ fn block_graph<'a, G: GraphDraft + 'a>(
     weights: &mut Vec<(WeightPort, NativePort)>,
     constants: &mut Vec<GraphConstant>,
 ) -> Result<BlockGraphParts<G::Forms>, GraphError> {
-    let BlockEntries { tap: tap_entry, mixer: mixer_entries, feed_forward, per_layer, ngram, streams: streams_entries } =
+    let BlockEntries { tap: tap_entry, mixer: mixer_entries, feed_forward, per_layer, ngram, streams: streams_entries, renorm } =
         entries;
     // A target block's graph names its own block as block 0, the others
     // relative to it (`relative_scope`).
@@ -987,10 +1002,29 @@ fn block_graph<'a, G: GraphDraft + 'a>(
     let split_layer = shape.split.as_ref().zip(numbers.split.as_ref());
     let mut split = SplitPorts::of(graph, stage, split_layer, rows, &numbers.capacity)?;
     let hidden_ports = hidden;
-    let hidden = hidden_ports.as_ref().map(|ports| ResidualCarry {
+    let mut hidden = hidden_ports.as_ref().map(|ports| ResidualCarry {
         rows: ports.rows.tensor().clone(),
         pre: ports.pre.map(|pre| pre.tensor().clone()),
     });
+    // A looped decoder's block after a pass boundary reads the residual under
+    // the exit norm; a back reads what its front mixed, already normalized.
+    if let (Some(epsilon), false, Some(residual)) =
+        (shape.renorm, matches!(stage, RunStage::Combine), hidden.as_mut())
+    {
+        let entry = renorm.ok_or("an exit-norm block without its norm entry")?;
+        let width = numbers.sublayers.hidden.clone();
+        let norm = weight_port(graph, planned, WeightRole { scope: WeightScope::Target, kind: WeightKind::OutputNorm }, WeightPart::Values, weights)?;
+        let normalized = graph.enqueue(
+            entry,
+            &[("M", rows), ("H", &width), ("S", &Dim::from(1))],
+            stream_group_rms::WorkflowArgs {
+                hidden: (&residual.rows.reshape(&[rows.clone(), Dim::from(1), width.clone()])).into(),
+                norm: (&norm.tensor().reshape(&[Dim::from(1), width.clone()])).into(),
+                epsilon: epsilon.f32(),
+            },
+        )?;
+        residual.rows = normalized.r0;
+    }
     let carries = shape.carries;
     // A carry's operand is of the block's input or output rows alone: none
     // of residual streams, nor of an output a later sublayer or the exit
@@ -1290,6 +1324,7 @@ pub(super) struct CheckedBlockEntries {
     per_layer: Option<CheckedPerLayerEntries>,
     ngram: Option<CheckedNGramEntries>,
     streams: Option<CheckedStreamsEntries>,
+    renorm: Option<[(&'static str, Element); 2]>,
 }
 
 impl CheckedBlockEntries {
@@ -1311,6 +1346,7 @@ impl CheckedBlockEntries {
             per_layer: slot.per_layer().map(CheckedPerLayerEntries::new).transpose()?,
             ngram: slot.ngram().map(CheckedNGramEntries::new),
             streams: slot.block_streams().map(CheckedStreamsEntries::new),
+            renorm: slot.renorm().map(|norm| [("NW", norm), ("A", Element::f32())]),
         })
     }
 }
@@ -1368,6 +1404,7 @@ fn checked_block_graph<G: ElementBoundDraft + 'static>(
             per_layer: entries.per_layer.as_ref().map(CheckedPerLayerEntries::entries::<G>),
             ngram: entries.ngram.as_ref().map(CheckedNGramEntries::entries::<G>),
             streams: entries.streams.as_ref().map(CheckedStreamsEntries::entries::<G>),
+            renorm: entries.renorm.as_ref().map(|elements| G::bind(&elements[..])),
         },
         hidden.as_ref().map(ResidualCarry::as_ref),
         shape,
@@ -1752,6 +1789,7 @@ pub(super) fn checked_block_graph_launches(
             per_layer: entries.per_layer.as_ref().map(CheckedPerLayerEntries::entries::<PortAuditDraft>),
             ngram: entries.ngram.as_ref().map(CheckedNGramEntries::entries::<PortAuditDraft>),
             streams: entries.streams.as_ref().map(CheckedStreamsEntries::entries::<PortAuditDraft>),
+            renorm: entries.renorm.as_ref().map(|elements| &elements[..]),
         },
         hidden.as_ref().map(ResidualCarry::as_ref),
         &shape,
@@ -1816,6 +1854,7 @@ pub(super) fn checked_block_graph_audit_ports_and_parks(
             per_layer: entries.per_layer.as_ref().map(CheckedPerLayerEntries::entries::<PortAuditDraft>),
             ngram: entries.ngram.as_ref().map(CheckedNGramEntries::entries::<PortAuditDraft>),
             streams: entries.streams.as_ref().map(CheckedStreamsEntries::entries::<PortAuditDraft>),
+            renorm: entries.renorm.as_ref().map(|elements| &elements[..]),
         },
         hidden.as_ref().map(ResidualCarry::as_ref),
         &shape,

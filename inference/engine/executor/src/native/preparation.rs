@@ -1514,6 +1514,20 @@ impl<'a> Preparation<'a> {
                 Some(BlockStreams::Static(binding)) => static_streams.push(binding),
             }
         }
+        for norm in target.blocks().iter().filter_map(|block| block.renorm()) {
+            if !self.target.renorm.contains_key(&norm) {
+                let kernel = fixed!(
+                    self.spec,
+                    stream_group_rms,
+                    format!("NW={},A={}", norm.name(), Element::f32().name()),
+                    stream_group_rms::Elements { NW: norm, A: Element::f32() }
+                );
+                // A refused entry is reported as missing at attestation.
+                if let Some(kernel) = kernel {
+                    self.target.renorm.insert(norm, kernel);
+                }
+            }
+        }
         let mut streams = std::mem::take(&mut self.target.streams);
         self.streams(&mut streams, &sites, &low_rank, &sinkhorn, &static_streams)?;
         self.target.streams = streams;

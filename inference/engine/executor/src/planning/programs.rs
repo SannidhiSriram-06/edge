@@ -20,6 +20,7 @@ use crate::operators::{
     self, CausalHeadBlock, attention_slot, feed_forward_slot, mixer_slot, paired_block,
 };
 use magnitude_family_contracts::{
+    BlockTransition,
     AffinePart, CandidateCorrector, CorrectorSite, CorrectorWeight, DraftDefinition,
     DraftEmbedding, DraftMethod, HistoryReads, ModelDefinition, Operator,
     ProposalReadoutPolicy, SublayerIndex, TapPoint, TokenId, WeightKind, WeightRole, WeightScope,
@@ -124,6 +125,9 @@ pub struct TargetBlockProgramSlot {
     streams: Option<BlockStreams>,
     /// The n-gram input after the feed-forward.
     ngram: Option<NGramBinding>,
+    /// The exit norm's resident element, of a block that normalizes its
+    /// residual before it runs (`BlockTransition::ExitNorm`).
+    renorm: Option<Element>,
 }
 
 impl TargetBlockProgramSlot {
@@ -134,6 +138,7 @@ impl TargetBlockProgramSlot {
             per_layer: None,
             streams: None,
             ngram: None,
+            renorm: None,
         }
     }
 
@@ -174,6 +179,14 @@ impl TargetBlockProgramSlot {
     /// stream.
     pub fn block_streams(&self) -> Option<BlockStreams> {
         self.streams
+    }
+
+    pub fn with_renorm(self, renorm: Option<Element>) -> Self {
+        Self { renorm, ..self }
+    }
+
+    pub fn renorm(&self) -> Option<Element> {
+        self.renorm
     }
 
     pub fn with_ngram(self, ngram: Option<NGramBinding>) -> Self {
@@ -1022,6 +1035,11 @@ pub(super) fn derive_program_plan(
                             decoder.input_basis,
                         )
                     })
+                    .transpose()?,
+            )
+            .with_renorm(
+                (block.transition == Some(BlockTransition::ExitNorm))
+                    .then(|| lookup(target, WeightScope::Target, WeightKind::OutputNorm))
                     .transpose()?,
             )
             .with_per_layer(

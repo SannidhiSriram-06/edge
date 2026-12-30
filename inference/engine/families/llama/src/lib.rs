@@ -13,7 +13,7 @@
 
 mod family;
 
-pub use family::LlamaFamily;
+pub use family::{LlamaFamily, NanbeigeFamily};
 
 use magnitude_artifacts::{
     gguf::{Directory, Value},
@@ -22,7 +22,7 @@ use magnitude_artifacts::{
 use magnitude_family_common::{rotary, HeaderError, Metadata, Tensors};
 use magnitude_family_contracts::{
     checked_product, ActivationDType, ActivationFunction, Attention, AttentionGate, AttentionSinks,
-    Block, Decoder,
+    Block, BlockTransition, Decoder,
     DefinitionError, DenseFfn, EmbeddingScale, EntryForm, ExitForm, ExitNorm, FamilyId,
     FeedForwardUp, HeadNorm, HistoryRows, HistorySource, InputNorm, InputSemantics,
     MediaRowAttention, ProjectedRows, RowProducer, RowRounding, TokenDomain, ModelDefinition, Operator, OutputForm, OutputProjection,
@@ -33,6 +33,12 @@ use std::{error, fmt};
 
 /// The family identity every definition this crate builds carries.
 pub const FAMILY_ID: &str = "llama";
+
+/// Nanbeige: the same block as [`FAMILY_ID`], run `num_loops` times with the
+/// output norm applied after each pass.
+pub const NANBEIGE_ID: &str = "nanbeige";
+
+const MAXIMUM_LOOPS: u64 = 4;
 
 /// A feature of a `llama` artifact outside the admitted set: an unknown
 /// key, an admitted key given per layer, rope scaling, a tensor no admitted
@@ -234,22 +240,38 @@ pub fn inspect_components(
     projector: Option<&Directory>,
     identity: PackageIdentity,
 ) -> Result<ModelDefinition, Error> {
-    match directory
+    let family = match directory
         .value("general.architecture")
         .and_then(Value::string)
     {
-        Some(FAMILY_ID) => {}
+        Some(FAMILY_ID) => FAMILY_ID,
+        Some(NANBEIGE_ID) => NANBEIGE_ID,
         architecture => return Err(Error::Architecture(architecture.map(str::to_owned))),
-    }
+    };
     if projector.is_some() {
         return Err(Error::Projector);
     }
-    let m = Metadata::new(directory, FAMILY_ID);
+    let m = Metadata::new(directory, family);
     let input_basis = m
         .input_basis()
         .map_err(|error| Error::Geometry(error.to_string()))?;
     m.reject_rope_scaling()?;
     let block_count = m.bounded_block_count("block_count")?;
+    let loops = if family == NANBEIGE_ID {
+        if m.default_flag("skip_loop_final_norm", false)? {
+            return Err(Error::Metadata {
+                key: "nanbeige.skip_loop_final_norm".into(),
+                expected: "false",
+            });
+        }
+        let loops = m.integer("num_loops")?;
+        if !(1..=MAXIMUM_LOOPS).contains(&loops) {
+            return Err(Error::Geometry(format!("{loops} loops is outside 1..={MAXIMUM_LOOPS}")));
+        }
+        loops
+    } else {
+        1
+    };
     let context_limit = m.integer("context_length")?;
     let hidden = m.integer("embedding_length")?;
     if let Some(basis) = input_basis {
@@ -376,11 +398,23 @@ pub fn inspect_components(
             })
         })
         .collect::<Result<Vec<_>, Error>>()?;
+    // A looped model runs the same weights once per pass, each pass keeping
+    // its own history, with the output norm between passes.
+    let blocks: Vec<Block> = (0..loops)
+        .flat_map(|pass| {
+            blocks.iter().cloned().enumerate().map(move |(index, mut block)| {
+                if pass > 0 && index == 0 {
+                    block.transition = Some(BlockTransition::ExitNorm);
+                }
+                block
+            })
+        })
+        .collect();
     m.finish()?;
     tensors.finish()?;
 
     let definition = ModelDefinition {
-        family: FamilyId(FAMILY_ID.into()),
+        family: FamilyId(family.into()),
         artifact_identity: identity,
         inputs: InputSemantics {
             coordinate_axes: 1,

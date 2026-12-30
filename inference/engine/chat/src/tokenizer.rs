@@ -191,6 +191,10 @@ pub struct BpeConfig {
     pub kinds: Vec<PieceKind>,
     pub merges: Vec<(String, String)>,
     pub normalization: Normalization,
+    /// SentencePiece `add_space_prefix`: each run of text between added
+    /// tokens begins with U+2581.
+    #[serde(default)]
+    pub space_prefix: bool,
     pub splits: Vec<Split>,
     pub encoding: PieceEncoding,
     /// A split piece that is itself a vocabulary piece is one token, without
@@ -255,11 +259,20 @@ impl ByteBpeTokenizer {
         let normalizer: Option<NormalizerWrapper> = match config.normalization {
             Normalization::None => None,
             Normalization::Nfc => Some(NFC.into()),
-            Normalization::Metaspace => Some(
-                Replace::new(" ", "\u{2581}")
+            Normalization::Metaspace => {
+                let spaces: NormalizerWrapper = Replace::new(" ", "\u{2581}")
                     .map_err(|e| TokenizerError::Invalid(e.to_string()))?
-                    .into(),
-            ),
+                    .into();
+                Some(if config.space_prefix {
+                    tokenizers::normalizers::Sequence::new(vec![
+                        spaces,
+                        tokenizers::normalizers::Prepend::new("\u{2581}".into()).into(),
+                    ])
+                    .into()
+                } else {
+                    spaces
+                })
+            }
         };
         let mut stages = config.split_stages()?;
         if config.encoding == PieceEncoding::ByteLevel {
@@ -730,6 +743,7 @@ mod tests {
             kinds,
             merges: vec![],
             normalization: Normalization::None,
+            space_prefix: false,
             splits: vec![],
             encoding: PieceEncoding::MetaspaceByteFallback,
             ignore_merges: false,
@@ -795,6 +809,7 @@ mod tests {
             kinds,
             merges: vec![],
             normalization: Normalization::Metaspace,
+            space_prefix: false,
             splits: vec![],
             encoding: PieceEncoding::MetaspaceByteFallback,
             ignore_merges: false,
