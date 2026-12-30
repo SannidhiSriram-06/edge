@@ -1208,14 +1208,7 @@ impl AttestedPrograms {
                 .transpose()?;
             let renorm = block
                 .renorm()
-                .map(|norm| {
-                    prepared
-                        .target
-                        .renorm
-                        .get(&norm)
-                        .cloned()
-                        .ok_or_else(|| missing("exit_norm", norm))
-                })
+                .then(|| prepared.target.renorm.clone().ok_or_else(|| missing("exit_norm", index)))
                 .transpose()?;
             // Only the target's routed layers stream: a draft head reading
             // the target's history runs blocks of its own, held whole.

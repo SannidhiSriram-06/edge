@@ -1332,6 +1332,7 @@ impl CheckedBlockEntries {
         state: &StateResourcePlan,
         backend: BackendName,
         slot: TargetBlockProgramSlot,
+        load: &ModelLoadPlan,
     ) -> Result<Self, GraphError> {
         Ok(Self {
             mixer: block::CheckedMixerEntries::new(slot.mixer(), backend, slot_lists(state, backend, slot))?,
@@ -1346,7 +1347,13 @@ impl CheckedBlockEntries {
             per_layer: slot.per_layer().map(CheckedPerLayerEntries::new).transpose()?,
             ngram: slot.ngram().map(CheckedNGramEntries::new),
             streams: slot.block_streams().map(CheckedStreamsEntries::new),
-            renorm: slot.renorm().map(|norm| [("NW", norm), ("A", Element::f32())]),
+            renorm: slot
+                .renorm()
+                .then(|| {
+                    let role = WeightRole { scope: WeightScope::Target, kind: WeightKind::OutputNorm };
+                    load.weight(role).map(|view| [("NW", view.resident), ("A", Element::f32())])
+                })
+                .transpose()?,
         })
     }
 }
@@ -1443,7 +1450,7 @@ pub(super) fn probe_block_axes(
     max_segments: u64,
     listed: bool,
 ) -> Result<super::classes::ClassAxes, GraphError> {
-    let entries = CheckedBlockEntries::new(base_inputs.state, backend, slot)?;
+    let entries = CheckedBlockEntries::new(base_inputs.state, backend, slot, base_inputs.load)?;
     let planned = base_inputs.weights()?;
     let probe = |inputs: &BlockGraphInputs<'_>| -> Result<u64, GraphError> {
         let (mut banks, mut parks) = (Vec::new(), Vec::new());
@@ -1505,7 +1512,7 @@ pub(super) fn certify_block_group<L: Certified>(
     base_inputs: &BlockGraphInputs<'_>,
     classes: &[StagedClass],
 ) -> Result<(L, Vec<(u64, Vec<GraphConstant>)>, HostHeap), GraphError> {
-    let entries = CheckedBlockEntries::new(base_inputs.state, backend, slot)?;
+    let entries = CheckedBlockEntries::new(base_inputs.state, backend, slot, base_inputs.load)?;
     let planned = base_inputs.weights()?;
     let (layout, aux) = L::certify_group(backend, classes, |draft, staged| {
         let ((rows, segments, slots, listed, scored), stage) = staged;
@@ -1549,7 +1556,7 @@ pub(super) fn checked_block_graph_draft(
     inputs: BlockGraphInputs<'_>,
 ) -> Result<(NativeGraphMetadata, Vec<GraphConstant>, HostHeap), GraphError> {
     let backend = graph.backend();
-    let entries = CheckedBlockEntries::new(inputs.state, backend, slot)?;
+    let entries = CheckedBlockEntries::new(inputs.state, backend, slot, inputs.load)?;
     let (mut banks, mut parks) = (Vec::new(), Vec::new());
     let use_unified = inputs.bank_unified_decode(backend);
     let mut unified_decode = None;
@@ -1747,7 +1754,7 @@ pub(super) fn checked_block_graph_launches(
     tap: Option<(u64, TapPositions)>,
     inputs: BlockGraphInputs<'_>,
 ) -> Result<Vec<(&'static str, Vec<(String, Dim)>)>, GraphError> {
-    let entries = CheckedBlockEntries::new(inputs.state, backend, slot)?;
+    let entries = CheckedBlockEntries::new(inputs.state, backend, slot, inputs.load)?;
     let mut graph = PortAuditDraft::new(backend);
     let (mut weights, mut constants, mut banks, mut parks) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let use_unified = inputs.bank_unified_decode(backend);
@@ -1811,7 +1818,7 @@ pub(super) fn checked_block_graph_audit_ports_and_parks(
     tap: Option<(u64, TapPositions)>,
     inputs: BlockGraphInputs<'_>,
 ) -> Result<(NativeGraphMetadata, Vec<GraphTimeline>), String> {
-    let entries = CheckedBlockEntries::new(inputs.state, backend, slot).map_err(|e| e.to_string())?;
+    let entries = CheckedBlockEntries::new(inputs.state, backend, slot, inputs.load).map_err(|e| e.to_string())?;
     let mut graph = PortAuditDraft::new(backend);
     let (mut weights, mut constants, mut banks, mut parks) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let use_unified = inputs.bank_unified_decode(backend);

@@ -55,9 +55,8 @@ pub struct TargetKernels {
     pub(super) parallel: HashMap<crate::ParallelBinding, ParallelKernels>,
     pub(super) streams: StreamsEntryKernels,
     pub(super) ngram: HashMap<crate::NGramBinding, NGramKernels>,
-    /// The row norm a looped decoder applies between its passes, by the exit
-    /// norm's resident element.
-    pub(super) renorm: HashMap<seismic::Element, NativeKernel<magnitude_kernels::stream_group_rms::Entry>>,
+    /// The row norm a looped decoder applies between its passes.
+    pub(super) renorm: Option<NativeKernel<magnitude_kernels::stream_group_rms::Entry>>,
     /// The bank entries of a routed layer whose experts are streamed, by
     /// its feed-forward's binding (either routed form) and its bank's.
     pub(super) banks: HashMap<(crate::planning::BankedFeedForward, crate::BankBinding), ExpertBankKernels>,

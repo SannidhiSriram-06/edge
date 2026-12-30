@@ -105,6 +105,18 @@ impl FeedForwardProgramSlot {
     }
 }
 
+/// Mark each block that applies the exit norm to its input residual.
+/// Separate from the planning loop, which is near its stack-frame limit.
+#[inline(never)]
+fn mark_renorms(
+    blocks: &mut [TargetBlockProgramSlot],
+    decoder: &magnitude_family_contracts::Decoder,
+) {
+    for (slot, block) in blocks.iter_mut().zip(&decoder.blocks) {
+        slot.renorm = block.transition == Some(BlockTransition::ExitNorm);
+    }
+}
+
 /// A block's feed-forward: held whole, or its experts in a bank.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum BlockFeedForward {
@@ -125,9 +137,9 @@ pub struct TargetBlockProgramSlot {
     streams: Option<BlockStreams>,
     /// The n-gram input after the feed-forward.
     ngram: Option<NGramBinding>,
-    /// The exit norm's resident element, of a block that normalizes its
-    /// residual before it runs (`BlockTransition::ExitNorm`).
-    renorm: Option<Element>,
+    /// The block applies the exit norm to its input residual before it runs
+    /// (`BlockTransition::ExitNorm`).
+    renorm: bool,
 }
 
 impl TargetBlockProgramSlot {
@@ -138,7 +150,7 @@ impl TargetBlockProgramSlot {
             per_layer: None,
             streams: None,
             ngram: None,
-            renorm: None,
+            renorm: false,
         }
     }
 
@@ -181,11 +193,7 @@ impl TargetBlockProgramSlot {
         self.streams
     }
 
-    pub fn with_renorm(self, renorm: Option<Element>) -> Self {
-        Self { renorm, ..self }
-    }
-
-    pub fn renorm(&self) -> Option<Element> {
+    pub fn renorm(&self) -> bool {
         self.renorm
     }
 
@@ -1037,11 +1045,6 @@ pub(super) fn derive_program_plan(
                     })
                     .transpose()?,
             )
-            .with_renorm(
-                (block.transition == Some(BlockTransition::ExitNorm))
-                    .then(|| lookup(target, WeightScope::Target, WeightKind::OutputNorm))
-                    .transpose()?,
-            )
             .with_per_layer(
                 paired
                     .per_layer
@@ -1133,6 +1136,7 @@ pub(super) fn derive_program_plan(
             },
         );
     }
+    mark_renorms(&mut blocks, decoder);
     let per_layer_entry = decoder
         .entry
         .per_layer

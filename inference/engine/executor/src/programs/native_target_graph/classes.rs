@@ -1113,7 +1113,7 @@ pub(super) fn block_carries(
             || consumer == tail
             || slot.per_layer().is_some()
             || slot.ngram().is_some()
-            || blocks[consumer].renorm().is_some()
+            || blocks[consumer].renorm()
         {
             continue;
         }
