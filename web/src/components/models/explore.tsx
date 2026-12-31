@@ -1357,7 +1357,7 @@ export function Explore(props: ExploreProps) {
         popular: popularStateOf(popularSearched),
       }
     : tooLong ? { _tag: "Failed", picks: matchedPicks, message: "This search is longer than Hugging Face accepts. Shorten it." }
-    : trimmed !== settled ? { _tag: "Searching", picks: matchedPicks }
+    : request !== settled ? { _tag: "Searching", picks: matchedPicks }
     : { ...searched, picks: matchedPicks }
   const useOpened = useMemo(() => useRepositoryQuants(props.memory), [props.memory])
   return <ExploreView query={props.query} setQuery={props.setQuery} families={props.recommendations.families} owned={props.owned}
