@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 
 import { Option } from "effect"
 import { Popover } from "@base-ui/react/popover"
 import type { InferenceModel, ReasoningEffort, ResponseReasoningEffort } from "@magnitudedev/sdk"
-import { reasoningEffortFor, reasoningLevels } from "@magnitudedev/client-common"
+import { reasoningEffortFor, reasoningLevels, thinkingLimit } from "@magnitudedev/client-common"
+import { ThinkingLevels } from "./thinking-levels"
 import { CheckIcon, MagnifyingGlassIcon } from "@phosphor-icons/react"
 import { Input } from "../ui/input"
 import { contextLabel } from "./shared"
@@ -167,12 +168,10 @@ export function ModelPicker({ models, model, name, disabled, selected, onModel, 
     <Popover.Portal>
       <Popover.Positioner side="top" align="end" sideOffset={6} className="isolate z-50">
         <Popover.Popup ref={popup} initialFocus={popup} className="chat-popover w-[25rem] max-w-[calc(100vw-2rem)]" onKeyDown={onKeyDown}>
-          {levels.length > 0 && <div className="model-picker-thinking">
+          {model && <div className="model-picker-thinking flex-col items-start gap-1.5">
             <span>Thinking</span>
-            <div role="radiogroup" aria-label="Thinking level" className="model-picker-levels">
-              {levels.map(level => <button key={level.value} type="button" role="radio" disabled={disabled} aria-checked={level.value === effort}
-                onClick={() => { if (level.value !== effort) onEffort(level.value) }}>{level.label}</button>)}
-            </div>
+            <ThinkingLevels model={model} effort={effort} disabled={disabled} label="Thinking level" onPick={onEffort} />
+            {thinkingLimit(model) && <span className="text-xs text-slate-500">{thinkingLimit(model)}</span>}
           </div>}
           <ModelSearch inputRef={searchBox} value={search} onChange={setSearch} onPickFirst={() => { if (shown[0]) pick(shown[0].model) }} />
           <div ref={list} role="listbox" aria-label="Model" className="chat-popover-list"
