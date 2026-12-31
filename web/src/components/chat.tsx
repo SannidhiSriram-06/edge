@@ -39,6 +39,7 @@ import {
 import { PlusIcon, XIcon } from "@phosphor-icons/react"
 import { Button } from "./ui/button"
 import { HomeFigure } from "./home-figure"
+import { Orbits } from "./orbits"
 import { ErrorNotice } from "./error-notice"
 import { SkeletonLine } from "./page-skeletons"
 import { errorText, none, number, value } from "./chat/shared"
@@ -461,6 +462,7 @@ function ChatView({
               <ErrorNotice title="Couldn’t open this chat" description={errorText(watched) ?? "Please try again."} />
             ) : !view || view.transcript.entries.length === 0 ? (
               <div className="flex h-full min-h-40 items-center justify-center">
+                <Orbits />
                 <div className="eyebrow chat-mark">Local models, on your machine</div>
                 <h2 className="workspace-welcome">
                   What would you like to work on in{" "}
@@ -535,6 +537,7 @@ function ChatView({
               }
             />
           </div>
+          {!loadingConversation && !view?.transcript.entries.length && !composerExpanded && model && <HomeFigure modelId={model.id} />}
         </div>
       </div>
     </section>

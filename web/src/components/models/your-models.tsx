@@ -509,9 +509,9 @@ export function YourModels({ models, action, onChatSettings, hasChatSettings, on
         const isOpen = open === model.modelId
         return <div key={model.modelId} className={cn("first:rounded-t-xl last:rounded-b-xl", isOpen && "bg-slate-50 dark:bg-slate-800/40")}>
           {/* The row's opener spans its first columns, so its actions sit beside it rather than inside it. */}
-          <div className="grid grid-cols-[28px_minmax(0,5fr)_minmax(0,6fr)_96px_auto_28px] items-center gap-4 rounded-[inherit] px-4 py-3 max-lg:grid-cols-[28px_minmax(0,1fr)_96px_auto_28px]">
+          <div className="grid grid-cols-[28px_minmax(0,5fr)_minmax(0,6fr)_auto_28px] items-center gap-4 rounded-[inherit] px-4 py-3">
             <button type="button" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : model.modelId)}
-              className="col-span-4 grid cursor-pointer grid-cols-subgrid items-center rounded-md text-left focus-visible:outline-2 focus-visible:outline-blue-500 max-lg:col-span-3">
+              className="col-span-3 grid cursor-pointer grid-cols-subgrid items-center rounded-md text-left focus-visible:outline-2 focus-visible:outline-blue-500">
               <span aria-hidden="true" className="model-index">{String(index + 1).padStart(2, "0")}</span>
               <span className="min-w-0">
                 <span className="flex items-center gap-2"><span className="model-serif truncate">{model.name}</span></span>
@@ -520,7 +520,7 @@ export function YourModels({ models, action, onChatSettings, hasChatSettings, on
                 {model.failure && <span role={model.failure.severity === "info" ? "status" : "alert"} className={cn("mt-0.5 block text-xs", model.failure.severity === "info" ? "text-slate-500" : "text-red-600 dark:text-red-400")}>{model.failure.summary}</span>}
                 <ModelManagementNotices notices={model.managementNotices} />
               </span>
-              <span className="min-w-0 max-lg:hidden">
+              <span className="model-usage">
                 {totalMemoryBytes !== undefined && <span aria-hidden="true" className="memory-figure">
                   <span style={{ width: `${Math.min(100, model.quant.sizeBytes / totalMemoryBytes * 100)}%` }} />
                   <span />
@@ -530,7 +530,6 @@ export function YourModels({ models, action, onChatSettings, hasChatSettings, on
                   <span>{model.quant.fits && !model.quant.measuring && <Speed quant={model.quant} />}</span>
                 </span>
               </span>
-              <span className="text-right text-[13px] tabular-nums lg:hidden">{formatStorageSize(model.quant.sizeBytes)}</span>
             </button>
             <span className="flex justify-end">{action(model)}</span>
             <ModelMenu
