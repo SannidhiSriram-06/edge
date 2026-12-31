@@ -1514,6 +1514,16 @@ impl<'a> Preparation<'a> {
                 Some(BlockStreams::Static(binding)) => static_streams.push(binding),
             }
         }
+        if target.blocks().iter().any(|block| block.renorm()) && self.target.renorm.is_none() {
+            let norm = target.readout().norm;
+            // A refused entry is reported as missing at attestation.
+            self.target.renorm = fixed!(
+                self.spec,
+                stream_group_rms,
+                format!("NW={},A={}", norm.name(), Element::f32().name()),
+                stream_group_rms::Elements { NW: norm, A: Element::f32() }
+            );
+        }
         let mut streams = std::mem::take(&mut self.target.streams);
         self.streams(&mut streams, &sites, &low_rank, &sinkhorn, &static_streams)?;
         self.target.streams = streams;

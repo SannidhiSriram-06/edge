@@ -312,6 +312,9 @@ pub enum BlockTransition {
     /// prelude snapshot (`(*blocks[prelude_blocks + 1..], partial)`) and
     /// reset `(blocks, partial)` back to the snapshotted prelude state.
     ResetToPreludeAndBank,
+    /// Apply the decoder's exit RMS norm to the residual stream: a looped
+    /// decoder normalizes between its passes as it does after the last one.
+    ExitNorm,
 }
 
 /// A low-rank cross-pass message controller over a destination row `dest` and
@@ -2414,6 +2417,13 @@ pub(crate) fn validate_blocks(blocks: &[Block], context: &Context) -> Result<(),
                     ));
                 }
                 bank_ready = true;
+            }
+            Some(BlockTransition::ExitNorm) => {
+                if !matches!(context.residual, ResidualForm::Single) || block_idx == 0 {
+                    return Err(DefinitionError::new(
+                        "an exit-norm transition needs a single residual after an earlier block",
+                    ));
+                }
             }
         }
         for (sublayer_idx, sublayer) in block.sublayers.iter().enumerate() {

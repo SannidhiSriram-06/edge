@@ -13,7 +13,7 @@ use magnitude_family_gemma4::Gemma4Family;
 use magnitude_family_glm5next::Glm5NextFamily;
 use magnitude_family_inkling2::Inkling2Family;
 use magnitude_family_lfm2::Lfm2Family;
-use magnitude_family_llama::LlamaFamily;
+use magnitude_family_llama::{LlamaFamily, NanbeigeFamily};
 use magnitude_family_muse_glimmer::MuseGlimmerFamily;
 use magnitude_family_nemochonk::NemochonkFamily;
 use magnitude_family_nemotron_h::NemotronHFamily;
@@ -29,6 +29,7 @@ pub static FAMILIES: &[&dyn ModelFamily] = &[
     &Qwen35Family,
     &Qwen4ExpFamily,
     &LlamaFamily,
+    &NanbeigeFamily,
     &NemotronHFamily,
     &Lfm2Family,
     &Gemma4Family,

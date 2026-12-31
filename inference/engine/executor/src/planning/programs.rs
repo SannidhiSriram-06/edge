@@ -20,6 +20,7 @@ use crate::operators::{
     self, CausalHeadBlock, attention_slot, feed_forward_slot, mixer_slot, paired_block,
 };
 use magnitude_family_contracts::{
+    BlockTransition,
     AffinePart, CandidateCorrector, CorrectorSite, CorrectorWeight, DraftDefinition,
     DraftEmbedding, DraftMethod, HistoryReads, ModelDefinition, Operator,
     ProposalReadoutPolicy, SublayerIndex, TapPoint, TokenId, WeightKind, WeightRole, WeightScope,
@@ -104,6 +105,18 @@ impl FeedForwardProgramSlot {
     }
 }
 
+/// Mark each block that applies the exit norm to its input residual.
+/// Separate from the planning loop, which is near its stack-frame limit.
+#[inline(never)]
+fn mark_renorms(
+    blocks: &mut [TargetBlockProgramSlot],
+    decoder: &magnitude_family_contracts::Decoder,
+) {
+    for (slot, block) in blocks.iter_mut().zip(&decoder.blocks) {
+        slot.renorm = block.transition == Some(BlockTransition::ExitNorm);
+    }
+}
+
 /// A block's feed-forward: held whole, or its experts in a bank.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum BlockFeedForward {
@@ -124,6 +137,9 @@ pub struct TargetBlockProgramSlot {
     streams: Option<BlockStreams>,
     /// The n-gram input after the feed-forward.
     ngram: Option<NGramBinding>,
+    /// The block applies the exit norm to its input residual before it runs
+    /// (`BlockTransition::ExitNorm`).
+    renorm: bool,
 }
 
 impl TargetBlockProgramSlot {
@@ -134,6 +150,7 @@ impl TargetBlockProgramSlot {
             per_layer: None,
             streams: None,
             ngram: None,
+            renorm: false,
         }
     }
 
@@ -174,6 +191,10 @@ impl TargetBlockProgramSlot {
     /// stream.
     pub fn block_streams(&self) -> Option<BlockStreams> {
         self.streams
+    }
+
+    pub fn renorm(&self) -> bool {
+        self.renorm
     }
 
     pub fn with_ngram(self, ngram: Option<NGramBinding>) -> Self {
@@ -1115,6 +1136,7 @@ pub(super) fn derive_program_plan(
             },
         );
     }
+    mark_renorms(&mut blocks, decoder);
     let per_layer_entry = decoder
         .entry
         .per_layer

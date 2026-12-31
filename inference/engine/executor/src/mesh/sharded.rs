@@ -127,6 +127,9 @@ pub fn sharded_mesh_unsupported_feature(definition: &ModelDefinition) -> Option<
         return Some("PerLayerEmbedding");
     }
     for block in &definition.decoder.blocks {
+        if block.transition == Some(magnitude_family_contracts::BlockTransition::ExitNorm) {
+            return Some("ExitNormTransition");
+        }
         for sublayer in &block.sublayers {
             if let Some(label) = sharded_mesh_unsupported_output_form_for(&sublayer.output) {
                 return Some(label);

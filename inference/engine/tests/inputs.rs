@@ -31,6 +31,8 @@ fn byte_config() -> BpeConfig {
         kinds,
         merges: vec![],
         normalization: Normalization::Nfc,
+        space_prefix: false,
+        leading_space_prefix: false,
         splits: vec![Split {
             pattern: r".+|\s".into(),
             behavior: SplitBehavior::Isolated,

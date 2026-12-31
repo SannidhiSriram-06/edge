@@ -194,6 +194,7 @@ impl BlockAttnResPlan {
                 Some(BlockTransition::SnapshotPrelude) => {
                     prelude_sources = Some(sources);
                 }
+                Some(BlockTransition::ExitNorm) => unreachable!("validated: single residual only"),
                 Some(BlockTransition::ResetToPreludeAndBank) => {
                     let prev_prelude = prelude_sources.ok_or(PlanError::Topology(
                         "ResetToPreludeAndBank without a prior SnapshotPrelude",

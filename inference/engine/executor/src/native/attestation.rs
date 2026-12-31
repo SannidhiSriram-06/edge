@@ -83,6 +83,8 @@ pub(crate) struct AttestedTargetBlock {
     pub streams: Option<StreamsKernels>,
     /// The n-gram input's entries, when the block has one.
     pub ngram: Option<NGramKernels>,
+    /// The row norm applied to the residual before the block, when it has one.
+    pub renorm: Option<NativeKernel<magnitude_kernels::stream_group_rms::Entry>>,
     /// The bank entries of a routed feed-forward whose experts stream.
     pub bank: Option<super::ExpertBankKernels>,
     /// Why its bank's entries' CPU site was refused at qualification, where
@@ -1204,6 +1206,10 @@ impl AttestedPrograms {
                         .ok_or_else(|| missing("ngram_gate", binding))
                 })
                 .transpose()?;
+            let renorm = block
+                .renorm()
+                .then(|| prepared.target.renorm.clone().ok_or_else(|| missing("exit_norm", index)))
+                .transpose()?;
             // Only the target's routed layers stream: a draft head reading
             // the target's history runs blocks of its own, held whole.
             let bank = block
@@ -1224,6 +1230,7 @@ impl AttestedPrograms {
                 per_layer,
                 streams,
                 ngram,
+                renorm,
                 bank,
                 site_refused: None,
             });

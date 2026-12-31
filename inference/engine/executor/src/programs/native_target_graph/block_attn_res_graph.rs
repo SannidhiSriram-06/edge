@@ -1454,6 +1454,7 @@ impl BarSchedule {
                     prelude_completed = Some(completed);
                     prelude_slot = Some(completed);
                 }
+                Some(BlockTransition::ExitNorm) => unreachable!("validated: single residual only"),
                 Some(BlockTransition::ResetToPreludeAndBank) => {
                     let pre_c = prelude_completed
                         .ok_or("ResetToPreludeAndBank without prior SnapshotPrelude")?;
@@ -4315,6 +4316,7 @@ fn enqueue_pass_transition(
                 .map_err(|e| format!("enqueue SnapshotPrelude copy: {e}"))?;
             Ok(None)
         }
+        Some(BlockTransition::ExitNorm) => unreachable!("validated: single residual only"),
         Some(BlockTransition::ResetToPreludeAndBank) => {
             let (lo, hi) = sched.bank_src_range.unwrap();
             let pass_cp_all_msgs = if batched_cp {

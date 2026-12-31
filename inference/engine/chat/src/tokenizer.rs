@@ -191,6 +191,14 @@ pub struct BpeConfig {
     pub kinds: Vec<PieceKind>,
     pub merges: Vec<(String, String)>,
     pub normalization: Normalization,
+    /// SentencePiece `add_space_prefix`: each run of text between added
+    /// tokens begins with U+2581.
+    #[serde(default)]
+    pub space_prefix: bool,
+    /// The `first` prepend scheme: only a model input sequence that begins
+    /// with text, not an added token, is given U+2581.
+    #[serde(default)]
+    pub leading_space_prefix: bool,
     pub splits: Vec<Split>,
     pub encoding: PieceEncoding,
     /// A split piece that is itself a vocabulary piece is one token, without
@@ -210,6 +218,7 @@ pub struct ByteBpeTokenizer {
     pieces: Vec<Vec<u8>>,
     kinds: Vec<PieceKind>,
     implicit_bos: Option<TokenId>,
+    leading_space_prefix: bool,
     stop_tokens: BTreeSet<TokenId>,
     suppressed_tokens: BTreeSet<TokenId>,
     identity: String,
@@ -255,11 +264,20 @@ impl ByteBpeTokenizer {
         let normalizer: Option<NormalizerWrapper> = match config.normalization {
             Normalization::None => None,
             Normalization::Nfc => Some(NFC.into()),
-            Normalization::Metaspace => Some(
-                Replace::new(" ", "\u{2581}")
+            Normalization::Metaspace => {
+                let spaces: NormalizerWrapper = Replace::new(" ", "\u{2581}")
                     .map_err(|e| TokenizerError::Invalid(e.to_string()))?
-                    .into(),
-            ),
+                    .into();
+                Some(if config.space_prefix {
+                    tokenizers::normalizers::Sequence::new(vec![
+                        spaces,
+                        tokenizers::normalizers::Prepend::new("\u{2581}".into()).into(),
+                    ])
+                    .into()
+                } else {
+                    spaces
+                })
+            }
         };
         let mut stages = config.split_stages()?;
         if config.encoding == PieceEncoding::ByteLevel {
@@ -318,6 +336,7 @@ impl ByteBpeTokenizer {
             pieces,
             kinds: config.kinds,
             implicit_bos: config.implicit_bos,
+            leading_space_prefix: config.leading_space_prefix,
             stop_tokens: config.stop_tokens,
             suppressed_tokens: config.suppressed_tokens,
             identity,
@@ -478,14 +497,34 @@ impl ByteBpeTokenizer {
             .encode(text, false)
             .map_err(|e| e.to_string())
     }
+    /// The ids and source end offsets of the text a model input sequence
+    /// begins with, under the leading space prefix.
+    fn sequence_start(&self, text: &str) -> Result<(Vec<u32>, Vec<usize>), String> {
+        let ends = |encoding: &Encoding, shift: usize| {
+            encoding
+                .get_offsets()
+                .iter()
+                .map(|&(_, end)| end.saturating_sub(shift))
+                .collect::<Vec<_>>()
+        };
+        let encoding = self.encoding(text, SpecialTokens::Recognize)?;
+        let begins_with_text = encoding.get_ids().first().is_some_and(|&id| {
+            matches!(self.kinds[id as usize], PieceKind::Normal | PieceKind::Byte | PieceKind::Unused)
+        });
+        if !(self.leading_space_prefix && begins_with_text) {
+            return Ok((encoding.get_ids().to_vec(), ends(&encoding, 0)));
+        }
+        let prefixed = self.encoding(&format!(" {text}"), SpecialTokens::Recognize)?;
+        Ok((prefixed.get_ids().to_vec(), ends(&prefixed, 1)))
+    }
+
     /// Encode the complete text of a model input sequence, recognizing special
     /// tokens. The implicit BOS is part of the sequence exactly once: a
     /// sequence whose text already begins with it (a chat template that
     /// renders the BOS text) is not given a second one.
     pub fn encode_sequence(&self, text: &str) -> Result<EncodedSequence, String> {
-        let encoding = self.encoding(text, SpecialTokens::Recognize)?;
-        let mut tokens = encoding
-            .get_ids()
+        let (ids, ends) = self.sequence_start(text)?;
+        let mut tokens = ids
             .iter()
             .map(|&id| TokenId(id))
             .collect::<Vec<_>>();
@@ -496,10 +535,9 @@ impl ByteBpeTokenizer {
             }
             _ => 0,
         };
-        let added_token_ends = encoding
-            .get_ids()
+        let added_token_ends = ids
             .iter()
-            .zip(encoding.get_offsets())
+            .zip(&ends)
             .enumerate()
             .filter(|(_, (&id, _))| {
                 matches!(
@@ -507,7 +545,7 @@ impl ByteBpeTokenizer {
                     PieceKind::Control | PieceKind::UserDefined | PieceKind::Unknown
                 )
             })
-            .map(|(index, (_, &(_, end)))| AddedTokenEnd {
+            .map(|(index, (_, &end))| AddedTokenEnd {
                 offset: end,
                 position: inserted + index + 1,
             })
@@ -552,13 +590,14 @@ impl ByteBpeTokenizer {
             let segment = &text[cursor..seg_end];
             if !segment.is_empty() {
                 let base_token = tokens.len();
-                let encoding = self.encoding(segment, SpecialTokens::Recognize)?;
-                for (index, (&id, &(_, end))) in encoding
-                    .get_ids()
-                    .iter()
-                    .zip(encoding.get_offsets())
-                    .enumerate()
-                {
+                let (ids, ends) = if cursor == 0 {
+                    self.sequence_start(segment)?
+                } else {
+                    let encoding = self.encoding(segment, SpecialTokens::Recognize)?;
+                    let ends = encoding.get_offsets().iter().map(|&(_, end)| end).collect();
+                    (encoding.get_ids().to_vec(), ends)
+                };
+                for (index, (&id, &end)) in ids.iter().zip(&ends).enumerate() {
                     if matches!(
                         self.kinds[id as usize],
                         PieceKind::Control | PieceKind::UserDefined | PieceKind::Unknown
@@ -730,6 +769,8 @@ mod tests {
             kinds,
             merges: vec![],
             normalization: Normalization::None,
+            space_prefix: false,
+            leading_space_prefix: false,
             splits: vec![],
             encoding: PieceEncoding::MetaspaceByteFallback,
             ignore_merges: false,
@@ -795,6 +836,8 @@ mod tests {
             kinds,
             merges: vec![],
             normalization: Normalization::Metaspace,
+            space_prefix: false,
+            leading_space_prefix: false,
             splits: vec![],
             encoding: PieceEncoding::MetaspaceByteFallback,
             ignore_merges: false,

@@ -1,6 +1,6 @@
 //! The strict `llama` feature set as a registered model family.
 
-use crate::{inspect_components, FAMILY_ID};
+use crate::{inspect_components, FAMILY_ID, NANBEIGE_ID};
 use magnitude_artifacts::{gguf::Directory, PackageIdentity};
 use magnitude_family_common::TextInput;
 use magnitude_family_contracts::{
@@ -16,6 +16,40 @@ impl ModelFamily for LlamaFamily {
 
     fn architectures(&self) -> &'static [&'static str] {
         &[FAMILY_ID]
+    }
+
+    fn inspect(
+        &self,
+        target: &Directory,
+        projector: Option<&Directory>,
+        identity: PackageIdentity,
+    ) -> Result<ModelDefinition, FamilyError> {
+        inspect_components(target, projector, identity).map_err(FamilyError::from)
+    }
+
+    /// Text-only input: every token sits at its absolute position.
+    fn input_adapter(
+        &self,
+        definition: &ModelDefinition,
+        _markers: &dyn MarkerTokens,
+    ) -> Result<FamilyInputAdapter, FamilyError> {
+        Ok(Box::new(TextInput::new(definition)))
+    }
+
+    fn media_placeholder(&self, _definition: &ModelDefinition) -> Option<&'static str> {
+        None
+    }
+}
+
+pub struct NanbeigeFamily;
+
+impl ModelFamily for NanbeigeFamily {
+    fn name(&self) -> &'static str {
+        "nanbeige"
+    }
+
+    fn architectures(&self) -> &'static [&'static str] {
+        &[NANBEIGE_ID]
     }
 
     fn inspect(
