@@ -1165,7 +1165,7 @@
  .chat-scroll .chat-hover-group>.workspace-activity {margin-bottom:10px}
 
  .chat-hover-group>.whitespace-pre-wrap {background:var(--raised);border:1px solid var(--line)}
- [aria-label=Chat]:has(.chat-scroll .chat-mark):not(:has(.chat-composer[data-expanded=true])) .chat-scroll {flex:0 1 150px}
+ [aria-label=Chat]:has(.chat-scroll .chat-mark):not(:has(.chat-composer[data-expanded=true])) .chat-scroll {flex:0 0 210px}
  [aria-label=Chat]:has(.chat-scroll .chat-mark):not(:has(.chat-composer[data-expanded=true]))>div:nth-child(2)>div:first-of-type {justify-content:center;padding-bottom:12vh}
  .chat-scroll:has(.chat-mark)>div {min-height:0;padding:0}
  .chat-scroll .chat-mark {width:88px;height:88px;flex:none}
