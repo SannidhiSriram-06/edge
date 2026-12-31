@@ -17,6 +17,7 @@ import type { QuantView } from "./view"
 import { PlacementBar, WithheldCatalogDrafter } from "./parts"
 import type { OfferedModel } from "./expanding-model"
 import { ExploreView, type ExploreHuggingFaceAccess, type ExploreMore, type ExploreResults, type ExploreRow, type PopularHuggingFaceState, type PopularHuggingFaceTab, type UnsupportedSearchResult } from "./explore-view"
+import { queryRepository, sameRepository } from "./repository-reference"
 import {
   recommendationsSettled,
   recommendedForYourMachine,
@@ -166,6 +167,7 @@ export const searchSchedule = (
   options?: {
     readonly releasedFrontier?: Atom.Atom<string | null>
     readonly pinnedRepository?: string | null
+    readonly showAllUnchecked?: boolean
     readonly opened?: Atom.Atom<string | null>
     readonly hovered?: Atom.Atom<string | null>
     readonly hideUnchecked?: boolean
@@ -189,7 +191,7 @@ export const searchSchedule = (
     // Only show an unchecked/retry card when the user can act on it (gated repo) or explicitly looked up that one repo;
     // ambient browse feeds (Popular on HF) skip unchecked/gated rows so runnable models lead cleanly.
     const showUnchecked = (result: HuggingFaceSearchResult) =>
-      !options?.hideUnchecked && (result.gated || result.repository === options?.pinnedRepository || items.length === 1)
+      !options?.hideUnchecked && (options?.showAllUnchecked || result.gated || sameRepository(result.repository, options?.pinnedRepository) || items.length === 1)
     const progress = readSearchChecks({
       listed: items.map(result => result.repository),
       target: get(target),
@@ -382,24 +384,6 @@ const tokenMatches = (queryToken: string, haystackToken: string): boolean => {
   if (/^\d+\.\d+$/.test(queryToken)) return haystackToken === queryToken
   if (queryToken.length === 1) return haystackToken === queryToken
   return haystackToken.startsWith(queryToken)
-}
-
-/** Extracts a normalized `owner/repo` pair if the query looks like a Hugging Face repository reference or URL. */
-const queryRepository = (query: string): string | null => {
-  const cleaned = query
-    .trim()
-    .replace(/^hf:/i, "")
-    .replace(/^https?:\/\/(?:www\.)?(?:huggingface\.co|hf\.co)\//i, "")
-    .replace(/^(?:www\.)?(?:huggingface\.co|hf\.co)\//i, "")
-    .replace(/[?#].*$/, "")
-    .replace(/\/+$/, "")
-  const [withoutQuant] = cleaned.split(":")
-  if (!withoutQuant) return null
-  const parts = withoutQuant.split("/")
-  if (parts.length < 2 || !parts[0] || !parts[1] || /\s/.test(parts[0]) || /\s/.test(parts[1])) return null
-  const [repoName] = parts[1].split("@")
-  if (!repoName) return null
-  return `${parts[0]}/${repoName}`.toLowerCase()
 }
 
 const ownedNoteFor = (model: OfferedModel, owned: ReadonlySet<string>): string | undefined => {
@@ -879,6 +863,10 @@ function useSearchResults(
     readonly maxAutoEmptyPages?: number
     readonly partitionTooLarge?: boolean
     readonly background?: boolean
+    /** The repository a pasted link or `owner/repo` names; it leads the results. */
+    readonly pinned?: string | null
+    /** Keep every repository whose check didn't finish, to retry, instead of leaving it out. */
+    readonly showAllUnchecked?: boolean
   } = {},
 ): ExploreResults {
   const enabled = options.enabled ?? settled !== ""
@@ -892,7 +880,8 @@ function useSearchResults(
   const background = options.background ?? false
   const client = useAgentClient()
   const registry = useContext(RegistryContext)
-  const pinnedRepository = first?._tag === "Repository" ? first.repository : null
+  const pinnedRepository = options.pinned ?? (first?._tag === "Repository" ? first.repository : null)
+  const showAllUnchecked = options.showAllUnchecked ?? false
   const paging = useMemo(() => Atom.make<SearchPaging>({ ...initialPaging(""), target: batchSize }), [batchSize])
   const setPaging = useAtomSet(paging)
   const releasedFrontier = useMemo(() => Atom.make<string | null>(null), [])
@@ -930,7 +919,7 @@ function useSearchResults(
       const pinnedWaiting = pinnedRepository !== null && (Result.isInitial(pinnedPage) || pinnedPage.waiting)
       if (pinnedWaiting && current.shown.length === 0) return NO_RESULTS
       const pageValue = Result.isSuccess(page) && !page.waiting ? page.value : null
-      const pinned = Result.isSuccess(pinnedPage) ? pinnedPage.value.results.find(result => result.repository === pinnedRepository) : undefined
+      const pinned = Result.isSuccess(pinnedPage) ? pinnedPage.value.results.find(result => sameRepository(result.repository, pinnedRepository)) : undefined
       const deduped = dedupeResults(listedFirst([...current.shown, ...(pageValue?.results ?? [])], pinned))
       return maxRepos !== undefined ? deduped.slice(0, maxRepos) : deduped
     })
@@ -938,6 +927,7 @@ function useSearchResults(
     const scheduleAtom = searchSchedule(client, listedAtom, targetAtom, {
       releasedFrontier,
       pinnedRepository,
+      showAllUnchecked,
       opened,
       hovered,
       hideUnchecked,
@@ -953,7 +943,7 @@ function useSearchResults(
       listed: get(listedAtom),
       schedule: get(scheduleAtom),
     }))
-  }, [client, enabled, settled, batchSize, maxRepos, hideUnchecked, skipFullPrefetch, maxQuickChecks, partitionTooLarge, background, pinnedRepository, paging, releasedFrontier, opened, hovered])
+  }, [client, enabled, settled, batchSize, maxRepos, hideUnchecked, skipFullPrefetch, maxQuickChecks, partitionTooLarge, background, pinnedRepository, showAllUnchecked, paging, releasedFrontier, opened, hovered])
 
   const { current, page, pinnedPage, listed, schedule } = useAtomValue(search)
   const pageLoading = Result.isInitial(page) || page.waiting
@@ -1032,7 +1022,7 @@ function useSearchResults(
 
   const byKey = new Map<string, HuggingFaceSearchResult>(listed.map(result => [result.repository, result]))
   const showUnchecked = (result: HuggingFaceSearchResult) =>
-    !hideUnchecked && (result.gated || result.repository === pinnedRepository || listed.length === 1)
+    !hideUnchecked && (showAllUnchecked || result.gated || sameRepository(result.repository, pinnedRepository) || listed.length === 1)
   const buildRows = (keys: readonly string[]): ExploreRow[] => keys.flatMap((key) => {
     const result = byKey.get(key)
     const check = schedule.checks.get(key)
@@ -1244,7 +1234,10 @@ export function Explore(props: ExploreProps) {
     setExplicitPopularTabs(current => current.has(tab) ? current : new Set([...current, tab]))
   }
   const trimmed = props.query.trim()
-  const settled = useDebounced(trimmed, 350)
+  // A link or repository name searches for just that repository, however long the link.
+  const pasted = queryRepository(trimmed)
+  const request = pasted ?? trimmed
+  const settled = useDebounced(request, 350)
   const tooLong = new TextEncoder().encode(settled).length > HUGGING_FACE_SEARCH_QUERY_MAXIMUM_BYTES
   const opened = useMemo(() => Atom.make<string | null>(null), [])
   const hovered = useMemo(() => Atom.make<string | null>(null), [])
@@ -1254,13 +1247,13 @@ export function Explore(props: ExploreProps) {
   const searching = trimmed !== ""
   const searched = useSearchResults(
     tooLong ? "" : settled,
-    trimmed,
+    request,
     props.first,
     props.memory,
     opened,
     hovered,
     hfState === "SignedIn",
-    { enabled: !paused && searching && !tooLong && settled !== "" },
+    { enabled: !paused && searching && !tooLong && settled !== "", pinned: pasted, showAllUnchecked: true },
   )
   // Defer ambient Popular until Magnitude Picks settle so foreground Popular checks and full-quant
   // prefetches never starve CatalogFrontier on cold caches; load explicitly selected tabs immediately
@@ -1364,7 +1357,7 @@ export function Explore(props: ExploreProps) {
         popular: popularStateOf(popularSearched),
       }
     : tooLong ? { _tag: "Failed", picks: matchedPicks, message: "This search is longer than Hugging Face accepts. Shorten it." }
-    : trimmed !== settled ? { _tag: "Searching", picks: matchedPicks }
+    : request !== settled ? { _tag: "Searching", picks: matchedPicks }
     : { ...searched, picks: matchedPicks }
   const useOpened = useMemo(() => useRepositoryQuants(props.memory), [props.memory])
   return <ExploreView query={props.query} setQuery={props.setQuery} families={props.recommendations.families} owned={props.owned}

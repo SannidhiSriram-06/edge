@@ -1,3 +1,4 @@
+import { queryRepository } from "./repository-reference"
 import { describe, expect, it } from "vitest"
 import { Atom, Registry, Result } from "@effect-atom/atom-react"
 import { Option } from "effect"
@@ -531,5 +532,13 @@ describe("matchingRecommendations", () => {
     const picks = matchingRecommendations("qwen", offered, owned, { _tag: "Offered", model: offered[4]!.model })
     expect(picks.map(entry => entry.model.key)).toEqual(["qwen3.6-35b-a3b", "qwen3.8-27b", "qwen3.5-4b"])
     expect(picks[1]!.note).toBe("You have the 4-bit quant")
+  })
+})
+
+describe("queryRepository", () => {
+  it("reads the repository out of pasted links, however long", () => {
+    expect(queryRepository("https://huggingface.co/Qwen/Qwen3-GGUF/blob/main/qwen3-q4.gguf?download=true")).toBe("qwen/qwen3-gguf")
+    expect(queryRepository("hf:Qwen/Qwen3-GGUF:Q4_K_M")).toBe("qwen/qwen3-gguf")
+    expect(queryRepository("qwen 3 gguf")).toBeNull()
   })
 })

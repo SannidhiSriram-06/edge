@@ -1,3 +1,4 @@
+import { queryRepository } from "./repository-reference"
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   ArrowRightIcon,
@@ -1397,6 +1398,7 @@ export function ExploreView({
           {searchPickCards
             ? `No other models on Hugging Face match “${query.trim()}”.`
             : `No models on Hugging Face that run in Edge match “${query.trim()}”. ${runnableSummary(families)}`}
+          {queryRepository(query) !== null && " Edge runs GGUF files. If that repository has none, search the model’s name to find GGUF versions."}
         </p>}
         {results.unsupported && results.unsupported.length > 0 && (
           <UnsupportedResultsDisclosure items={results.unsupported} />
