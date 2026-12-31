@@ -13,6 +13,8 @@ import openbmb from "../../../assets/brand/model-providers/openbmb.svg"
 import thinkingmachines from "../../../assets/brand/model-providers/thinkingmachines.png"
 import amazon from "../../../assets/brand/model-providers/amazon.svg"
 import mistral from "../../../assets/brand/model-providers/mistral.svg"
+// Nanbeige has no published mark here, so this is a plain initial.
+import nanbeige from "../../../assets/brand/model-providers/nanbeige.svg"
 import huggingFace from "../../../assets/brand/hugging-face.svg"
 
 export interface ModelLab {
@@ -36,6 +38,7 @@ export const modelLabs: readonly ModelLab[] = [
   { id: "meta", name: "Meta", prefixes: ["llama", "muse", "glimmer"], src: meta, theme: "" },
   { id: "openbmb", name: "OpenBMB", prefixes: ["minicpm"], src: openbmb, theme: "" },
   { id: "thinkingmachines", name: "Thinking Machines Lab", prefixes: ["inkling"], src: thinkingmachines, theme: "rounded-[7%]" },
+  { id: "nanbeige", name: "Nanbeige", prefixes: ["nanbeige"], src: nanbeige, theme: "" },
   { id: "amazon", name: "Amazon", prefixes: ["ergo", "amazon", "aws"], src: amazon, theme: "dark:invert" },
   { id: "mistral", name: "Mistral AI", prefixes: ["mistral", "nemochonk", "ministral", "mixtral", "devstral", "codestral", "pixtral", "magistral"], src: mistral, theme: "" },
 ]
