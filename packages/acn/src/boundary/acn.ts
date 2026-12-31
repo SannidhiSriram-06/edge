@@ -1,6 +1,7 @@
 import { AgentInference, Sessions } from "@magnitudedev/agent";
 import { ModelDefaultsStore } from "../model-defaults";
 import { ServingUsage } from "../serving-usage";
+import { readSystemMemory } from "../system-memory";
 import { AcnRpcGroup } from "@magnitudedev/acn-protocol";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -122,6 +123,7 @@ export const AcnBoundaryLive = AcnRpcGroup.toLayer(Effect.gen(function* () {
         observeRpcDefects("GetRecommendations", recommendations.get(developerCountry)),
 
       GetServingUsage: request => servingUsage.read(request),
+      GetSystemMemory: () => readSystemMemory,
       ListServableModels: () => observeRpcDefects("ListServableModels", inference.models),
 
       // Configuration

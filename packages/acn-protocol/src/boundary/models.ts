@@ -1,3 +1,4 @@
+import { SystemMemorySchema } from "../schemas/system-memory"
 import { ServingUsageRequest, ServingUsageSnapshot } from "../schemas/serving-usage"
 import { Rpc } from "@effect/rpc"
 import { replaySafe, atMostOnce } from "../transport/recovery"
@@ -58,6 +59,8 @@ const GetCatalog = Rpc.make("GetModelCatalog", {
  * The tested models in the order they are recommended for this machine, each with its chosen rung, and the
  * families Magnitude runs. With `developerCountry`, only models whose developer is from that country.
  */
+const GetSystemMemory = Rpc.make("GetSystemMemory", { payload: Schema.Struct({}), success: SystemMemorySchema }).pipe(replaySafe)
+
 const GetRecommendations = Rpc.make("GetRecommendations", {
   payload: Schema.Struct({
     developerCountry: Schema.optionalWith(CountryCodeSchema, { as: "Option", exact: true }),
@@ -311,6 +314,7 @@ const SetModelLocationEnabled = Rpc.make("SetModelLocationEnabled", {
 
 export const Models = {
   getServingUsage: GetServingUsage,
+  getSystemMemory: GetSystemMemory,
   listServableModels: ListServableModels,
   getCatalog: GetCatalog,
   getRecommendations: GetRecommendations,

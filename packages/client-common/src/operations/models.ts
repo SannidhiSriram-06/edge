@@ -8,6 +8,10 @@ const GetServingUsage = query(Rpcs.getServingUsage, client => client.models.getS
   staleTime: 0, refresh: Schedule.spaced("5 seconds"),
 });
 
+const GetSystemMemory = query(Rpcs.getSystemMemory, client => client.models.getSystemMemory, {
+  staleTime: 0, refresh: Schedule.spaced("5 seconds"),
+});
+
 const ListServableModels = query(
   Rpcs.listServableModels,
   (client) => client.models.listServableModels,
@@ -250,6 +254,7 @@ const SetModelLocationEnabled = mutation(
 
 export const Models = Group.make({
   GetServingUsage,
+  GetSystemMemory,
   ListServableModels,
   GetCatalog,
   GetRecommendations,
