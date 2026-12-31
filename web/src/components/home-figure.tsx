@@ -1,16 +1,14 @@
 import { Result } from "@effect-atom/atom-react"
 import type { ReactNode } from "react"
-import { deriveHardwareRoles, formatStorageSize, useLocalInferenceHardware, useLocalModels } from "@magnitudedev/client-common"
+import { deriveHardwareRoles, formatStorageSize, useLocalInferenceHardware } from "@magnitudedev/client-common"
+import type { LocalModel } from "@magnitudedev/sdk"
 import { Option } from "effect"
 import { quantOf } from "./models/data"
 
 /** The chosen model's size against this machine's memory, drawn to scale. */
-export function HomeFigure({ modelId }: { readonly modelId: string }): ReactNode {
-  const models = useLocalModels()
+export function HomeFigure({ model }: { readonly model: LocalModel }): ReactNode {
   const hardware = useLocalInferenceHardware()
-  if (!Result.isSuccess(models) || !Result.isSuccess(hardware)) return null
-  const model = models.value.models.find(candidate => candidate.modelId === modelId)
-  if (!model) return null
+  if (!Result.isSuccess(hardware)) return null
   const quant = quantOf(model, deriveHardwareRoles(hardware.value).servingMemory)
   const total = hardware.value.totalSystemMemoryBytes
   const processor = Option.getOrNull(hardware.value.processor)
