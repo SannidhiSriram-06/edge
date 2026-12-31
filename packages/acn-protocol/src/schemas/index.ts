@@ -11,6 +11,7 @@ export * from "./local-model-projection"
 export * from "./inference-projection"
 
 export * from "./serving-usage"
+export * from "./system-memory"
 export * from "./harness-connections"
 export * from "./skills"
 export * from "./server-settings"

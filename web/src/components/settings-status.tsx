@@ -14,6 +14,7 @@ import { ErrorNotice } from "./error-notice"
 import { ModelLogo } from "./model-logo"
 import { SkeletonLine } from "./page-skeletons"
 import { MemoryFigures, type ActivePlacementSummary } from "./memory-breakdown"
+import { MemoryUsed } from "./memory-used"
 import { serviceIndicator } from "./service-indicator"
 
 const loadLabels: Record<ModelLoadStage, string> = {
@@ -123,6 +124,7 @@ export function SettingsStatus({ observation }: { observation: ServiceObservatio
         </div>
       </div>
       <MemoryFigures allocation={allocation} hardware={Result.value(hardware)} reading={reading} pendingLabel={pendingLabel} {...(placement ? { placement } : {})} />
+      <MemoryUsed className="block px-4 pb-3 text-[11px] text-(--status-quiet) tabular-nums [&>strong]:text-[12px] [&>strong]:text-(--status-ink)" />
       <div className="empty:hidden space-y-2 px-4 pb-3">
         {startupRetry && <ErrorNotice severity="warning" title="Edge is having trouble starting" description={formatStartupRetryDescription(startupRetry, retryNow)} />}
         {service && "message" in service && <ErrorNotice title={service._tag === "CleanupFailed" ? "Couldn’t confirm the service has stopped" : "The service couldn’t start"} description={service._tag === "CleanupFailed" ? "Some background work may still be running. Quit Edge to retry cleanup." : service.message} />}
