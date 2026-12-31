@@ -932,3 +932,18 @@ fn silent_shared_fallback_default_handles_unique_and_interior_and_rejects_ambigu
     assert_eq!(profile.default_effort, None);
     assert!(inspected.is_err());
 }
+
+/// A served request that says nothing about thinking gets it switched off, where it can be.
+#[test]
+fn an_unspecified_request_leaves_thinking_off_where_the_model_allows() {
+    let toggle = synthetic(&["none", "high"], "high");
+    assert_eq!(
+        toggle
+            .resolve(&ReasoningIntent::Unspecified)
+            .unwrap()
+            .effort
+            .as_deref(),
+        Some("none")
+    );
+    assert_eq!(toggle.served_default().as_deref(), Some("none"));
+}

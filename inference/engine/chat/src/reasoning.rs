@@ -79,6 +79,9 @@ pub enum ReasoningIntent {
     /// The renderer's default: no reasoning arguments, with thinking enabled.
     #[default]
     ModelDefault,
+    /// A served request that says nothing about thinking: off where the model can switch it off,
+    /// otherwise the renderer's default.
+    Unspecified,
     Disabled,
     /// Reasoning on, at the model's enabled default.
     Enabled,
@@ -189,8 +192,20 @@ impl ReasoningProfile {
             })
     }
 
+    /// The effort a request that names none gets: off where the model can switch thinking off.
+    pub fn served_default(&self) -> Option<String> {
+        self.mapping("none")
+            .map(|mapping| mapping.effort.clone())
+            .or_else(|| self.default_effort.clone())
+    }
+
     pub fn resolve(&self, intent: &ReasoningIntent) -> Result<ResolvedReasoning, ReasoningError> {
         let mapping = match intent {
+            ReasoningIntent::Unspecified => {
+                return self
+                    .resolve(&ReasoningIntent::Disabled)
+                    .or_else(|_| self.resolve(&ReasoningIntent::ModelDefault))
+            }
             ReasoningIntent::ModelDefault => {
                 return Ok(ResolvedReasoning {
                     effort: self.default_effort.clone(),

@@ -3132,13 +3132,13 @@ fn prepare_model_assessment_with(
                 tools: chat.tools,
                 structured_output: chat.structured_output,
                 reasoning: ReasoningCapabilities {
+                    default_effort: chat.reasoning.served_default(),
                     efforts: chat
                         .reasoning
                         .mappings
                         .into_iter()
                         .map(|mapping| mapping.effort)
                         .collect(),
-                    default_effort: chat.reasoning.default_effort,
                 },
             },
             template_fingerprint: chat.fingerprint,
