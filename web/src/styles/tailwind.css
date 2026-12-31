@@ -1597,7 +1597,7 @@ div:has(>.workspace-dock)::after {
   .workspace-welcome {font:400 clamp(30px,4.6cqw,52px)/1.15 var(--font-serif);letter-spacing:0}
   .workspace-welcome-folder {background:none;padding:0 2px;border-radius:0;color:var(--signal);font:italic 400 1em var(--font-serif);position:relative}
   .workspace-welcome-folder::after {content:"";position:absolute;left:-4px;right:-4px;bottom:-6px;height:7px;border-top:2px solid currentColor;border-radius:50%;transform:rotate(-1deg)}
-  .home-figure {margin:44px 0 0}
+  .home-figure {margin:44px auto 0}
   .home-figure figcaption {margin-top:14px;text-align:center;font:italic 400 16px var(--font-serif);color:var(--quiet)}
   .memory-figure {display:flex;height:18px;border:1px solid var(--ink)}
   .memory-figure>span:first-child {background:var(--signal)}
