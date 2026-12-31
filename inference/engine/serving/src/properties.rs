@@ -120,7 +120,7 @@ pub fn props_response(properties: ModelProperties) -> Result<PropsResponse, Serv
         template_fingerprint: properties.template_fingerprint,
         template_capabilities,
         reasoning: ReasoningProfileResponse {
-            default_reasoning_effort: properties.reasoning.default_effort.clone(),
+            default_reasoning_effort: properties.reasoning.served_default(),
             reasoning_efforts: properties
                 .reasoning
                 .mappings

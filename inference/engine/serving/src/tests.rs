@@ -1590,7 +1590,7 @@ fn preserves_model_defaults_when_optional_controls_are_omitted() {
         .into_generation_request(SamplingDefaults::default());
     assert_eq!(request.input.tools.choice(), &ToolChoice::Auto);
     assert!(request.input.tools.parallel());
-    assert_eq!(request.input.reasoning, ReasoningIntent::ModelDefault);
+    assert_eq!(request.input.reasoning, ReasoningIntent::Unspecified);
     assert!(request.controls.reasoning_budget.is_none());
     assert_eq!(request.input.output, OutputFormat::Text);
     assert!(request.input.template_arguments.is_empty());
@@ -2011,7 +2011,7 @@ fn chat_reasoning_object_and_enable_thinking_share_single_reasoning_intent() {
     assert_eq!(qoder_on.controls.reasoning_budget.map(|b| b.get()), Some(32));
 
     let empty_reasoning = adapt(json!({"reasoning": {}})).unwrap();
-    assert_eq!(empty_reasoning.input.reasoning, ReasoningIntent::ModelDefault);
+    assert_eq!(empty_reasoning.input.reasoning, ReasoningIntent::Unspecified);
 
     // Conflicting & invalid combinations.
     for invalid in [
@@ -3427,7 +3427,7 @@ async fn template_application_and_properties_are_host_only() {
     assert_eq!(body["default_generation_settings"]["n_ctx"], 4096);
     assert_eq!(body["training_context_tokens"], 262_144);
     assert_eq!(body["reasoning"]["reasoning_efforts"], json!(["none", "high"]));
-    assert_eq!(body["reasoning"]["default_reasoning_effort"], "high");
+    assert_eq!(body["reasoning"]["default_reasoning_effort"], "none");
     assert_eq!(body["template_capabilities"]["enable_thinking"], true);
     assert!(body.get("execution").is_none());
     assert_eq!(observed.invocations.load(Ordering::Relaxed), 0);

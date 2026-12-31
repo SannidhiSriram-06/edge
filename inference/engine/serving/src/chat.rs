@@ -1674,7 +1674,12 @@ fn reasoning_intent(
                     "thinking_budget_tokens cannot be used when raw template controls disable reasoning",
                 ));
             }
-            ReasoningIntent::ModelDefault
+            // A budget for thinking asks for thinking.
+            if budget.is_some() {
+                ReasoningIntent::Enabled
+            } else {
+                ReasoningIntent::Unspecified
+            }
         }
     };
     Ok((intent, budget))

@@ -1471,7 +1471,7 @@ pub fn adapt(request: ResponseCreateRequest) -> Result<AdaptedResponseRequest, A
         Some(effort) => ReasoningIntent::Effort {
             effort: effort.normalize()?.into(),
         },
-        None => ReasoningIntent::ModelDefault,
+        None => ReasoningIntent::Unspecified,
     };
     let output = if compaction {
         OutputFormat::Text

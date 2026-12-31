@@ -532,7 +532,8 @@ fn adapt_input(request: CountTokensRequest) -> Result<AdaptedInput, ApiError> {
             effort: effort.into(),
         },
         (Some(Thinking::Enabled { .. }), None) => ReasoningIntent::Enabled,
-        (Some(Thinking::Adaptive) | None, None) => ReasoningIntent::ModelDefault,
+        (Some(Thinking::Adaptive), None) => ReasoningIntent::ModelDefault,
+        (None, None) => ReasoningIntent::Unspecified,
     };
     Ok(AdaptedInput {
         model,

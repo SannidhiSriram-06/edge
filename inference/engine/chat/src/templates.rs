@@ -371,7 +371,11 @@ impl TemplateBundle {
         let has_raw_reasoning = super::reasoning::CONTROLS
             .iter()
             .any(|key| request.template_arguments.contains_key(*key));
-        if *intent != ReasoningIntent::ModelDefault && has_raw_reasoning {
+        let defaulted = matches!(
+            intent,
+            ReasoningIntent::ModelDefault | ReasoningIntent::Unspecified
+        );
+        if !defaulted && has_raw_reasoning {
             return Err(Prepare::Invalid(
                 "reasoning selection conflicts with raw template reasoning controls".into(),
             ));
@@ -510,7 +514,13 @@ impl TemplateBundle {
             .clone()
             .map_err(Prepare::Invalid)
         };
-        let reasoning = if *intent == ReasoningIntent::ModelDefault {
+        let off = (*intent == ReasoningIntent::Unspecified && !has_raw_reasoning)
+            .then(|| inspect_profile().ok())
+            .flatten()
+            .and_then(|profile| profile.resolve(&ReasoningIntent::Disabled).ok());
+        let reasoning = if let Some(off) = off {
+            off
+        } else if defaulted {
             if has_raw_grammar && !has_raw_reasoning {
                 match inspect_profile()
                     .ok()
