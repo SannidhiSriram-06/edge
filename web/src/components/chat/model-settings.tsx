@@ -8,11 +8,12 @@ import {
   chatModelDefaults,
   chatStartingSettings,
   reasoningEffortFor,
-  reasoningLevels,
+  thinkingLimit,
   type SessionRequestSettings,
   localModelResidency,
   useAgentClient,
 } from "@magnitudedev/client-common"
+import { ThinkingLevels } from "./thinking-levels"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select"
 import { ActionTooltip } from "../ui/tooltip"
 import { permissionOptions } from "./permissions-picker"
@@ -181,7 +182,6 @@ function ModelSettings({ model, saved, picker }: { model: InferenceModel; saved:
     setAction("reset")
     clear({ model: id })
   }
-  const levels = reasoningLevels(model)
   const effort = Option.getOrUndefined(reasoningEffortFor(model, shown.reasoningEffort))
   return <>
     <SettingsRow
@@ -205,12 +205,10 @@ function ModelSettings({ model, saved, picker }: { model: InferenceModel; saved:
         {picker}
       </div>}
     />
-    {levels.length > 1 && <SettingsRow
+    <SettingsRow
       label={<span className="inline-flex items-center gap-1.5">Thinking{overrides.has("reasoningEffort") && <CustomLabel />}</span>}
-      hint="Chat only. You can override this in each chat."
-      control={<div role="radiogroup" aria-label="Default thinking level" className="model-picker-levels">
-        {levels.map(level => <button key={level.value} type="button" role="radio" aria-checked={level.value === effort} onClick={() => patch({ reasoningEffort: Option.some(level.value) })}>{level.label}</button>)}
-      </div>} />}
+      hint={thinkingLimit(model) ?? "Chat only. You can override this in each chat."}
+      control={<ThinkingLevels model={model} effort={effort} label="Default thinking level" onPick={value => patch({ reasoningEffort: Option.some(value) })} />} />
     {error && <ErrorNotice title={action === "reset" ? "Couldn’t reset this model" : "These settings weren’t saved"} description={error} />}
     <ChatSettingsFields settings={shown} patch={patch}
       maxOutput={model.top_provider.max_completion_tokens || undefined} changed={overrides} invalid={invalid} />

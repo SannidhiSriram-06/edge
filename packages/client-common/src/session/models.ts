@@ -16,6 +16,43 @@ export const reasoningLevels = (
   )
 }
 
+const LADDER = [
+  ["none", "Off"], ["minimal", "Minimal"], ["low", "Low"], ["medium", "Medium"],
+  ["high", "High"], ["xhigh", "X-high"], ["max", "Max"],
+] as const
+
+export interface ThinkingRung {
+  readonly label: string
+  /** The level the model offers on this rung; absent when it has none. */
+  readonly value: ReasoningEffort | undefined
+  /** Why the rung is unavailable. */
+  readonly reason: string | undefined
+}
+
+/** Every thinking level from Off to Max, marking the ones this model doesn't have. */
+export const thinkingLadder = (model: InferenceModel | undefined): readonly ThinkingRung[] => {
+  const levels = reasoningLevels(model)
+  return LADDER.map(([name, label]) => {
+    const value = levels.find(level => level.value === name || (name === "none" && level.value === "off"))?.value
+    return {
+      label,
+      value,
+      reason: value !== undefined ? undefined
+        : levels.length === 0 ? "This model can’t think"
+        : name === "none" ? "This model can’t stop thinking"
+        : `This model has no ${label} level`,
+    }
+  })
+}
+
+/** What a model's thinking cannot do, in a sentence; nothing when it can be switched off and on. */
+export const thinkingLimit = (model: InferenceModel | undefined): string | undefined => {
+  const levels = reasoningLevels(model)
+  if (levels.length === 0) return "This model can’t think."
+  if (!levels.some(level => level.value === "none" || level.value === "off")) return "This model can’t stop thinking."
+  return undefined
+}
+
 /** The level a request to this model asks for: the selection when the model offers it, else its default. */
 export const reasoningEffortFor = (
   model: InferenceModel | undefined,
