@@ -98,6 +98,7 @@ import { onThisComputer } from "./components/models/data"
 import { onboardingCompletedHere, recordOnboardingCompleted } from "./components/models/onboarding-record"
 import { useRecommendations } from "./components/models/recommendations"
 import { ChatModelSettings, chatSettingsTarget } from "./components/chat/model-settings"
+import { ServingStrip } from "./components/serving-strip"
 import { SidebarChats, type SidebarServiceState } from "./components/chat/sidebar-list"
 import { SidebarUpdatePill, SidebarUpdateProvider, automaticUpdates, buildVersionChoices, compareSemver, pinnedVersionOf, updateAlertDescription, useApplicationOwner, useApplicationUpdateActions, useApplicationUpdateObservation, useSidebarUpdate, versionSwitchInstruction, type UpdateTransfer } from "./components/application-update"
 
@@ -780,7 +781,7 @@ export function App() {
     : (service === null && !Result.isFailure(observation.service)) || service?._tag === "Starting" ? "starting"
     : "unavailable"
   const platform = Option.getOrUndefined(Option.map(session.clientWindow, window => window.platform))
-  return <><HostNotices /><QuitFailureDialog />{onboarding && <OnboardingScreen />}{service?._tag === "Ready" && !onboarding && <CommandPalette navigate={navigate} />}<SidebarUpdateProvider><AppShell page={main} chatFontSize={chatFontSize} covered={onboarding || page !== main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<RestartRequiredBar />}>
+  return <><HostNotices /><QuitFailureDialog />{onboarding && <OnboardingScreen />}{service?._tag === "Ready" && !onboarding && <CommandPalette navigate={navigate} />}<SidebarUpdateProvider><AppShell page={main} chatFontSize={chatFontSize} covered={onboarding || page !== main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<><RestartRequiredBar />{service?._tag === "Ready" && <ServingStrip />}</>}>
       {service?._tag === "Unreachable" ? <CannotReachMagnitude />
       : service?._tag === "Reconnecting" ? <ReconnectingToMagnitude />
       : service?._tag === "Failed" || service?._tag === "CleanupFailed" ? <MagnitudeCouldNotStart service={service} canRetry={observation.canRetry} onOpenStatus={() => navigate("settings")} />
