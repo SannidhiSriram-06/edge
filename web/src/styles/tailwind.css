@@ -1577,8 +1577,8 @@ div:has(>.workspace-dock)::after {
   .edge-mark {display:block;flex:none;color:var(--signal)}
   .eyebrow {font:400 11px/1.6 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--quiet)}
   .edge-orbits {position:absolute;inset:0;width:100%;height:100%;color:var(--signal);opacity:.12;pointer-events:none}
-  .edge-orbits.home-orbits {opacity:.22}
-  [aria-label=Chat]>div {position:relative}
+  .edge-orbits.home-orbits {opacity:.22;z-index:-1}
+  [aria-label=Chat] {isolation:isolate}
 
   .workspace-strip {padding:0 24px 16px;gap:0;border-right:1px solid var(--ink)}
   .workspace-brand {display:flex;align-items:center;gap:10px;padding:0 0 20px;border-bottom:1px solid var(--line);font:400 30px/1.2 var(--font-serif);color:var(--ink)}

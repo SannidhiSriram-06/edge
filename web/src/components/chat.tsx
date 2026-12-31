@@ -436,7 +436,6 @@ function ChatView({
 
   return (
     <section aria-label="Chat" className="relative flex min-h-0 flex-1 flex-col">
-      {!loadingConversation && !view?.transcript.entries.length && <Orbits home />}
       <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
         {loadingConversation ? (
           <SkeletonLine className="h-7 text-[17px]" width="12rem" />
@@ -540,6 +539,7 @@ function ChatView({
           {!loadingConversation && !view?.transcript.entries.length && !composerExpanded && activeLocal && <HomeFigure model={activeLocal} />}
         </div>
       </div>
+      {!loadingConversation && !view?.transcript.entries.length && <Orbits home />}
     </section>
   )
 }
