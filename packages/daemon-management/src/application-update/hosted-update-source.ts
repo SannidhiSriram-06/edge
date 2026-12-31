@@ -71,7 +71,7 @@ const planInferencePrestage = (
   return Option.some<PendingInferenceArtifact>({ baseUrl, host, artifact, destination })
 }).pipe(
   Effect.catchAll(error =>
-    Effect.logWarning(`Could not plan inference engine pre-download for Magnitude ${version}; startup will download it instead.`, error).pipe(
+    Effect.logWarning(`Could not plan inference engine pre-download for Edge ${version}; startup will download it instead.`, error).pipe(
       Effect.as(Option.none<PendingInferenceArtifact>()),
     )),
 )
@@ -100,11 +100,11 @@ const prestageInferenceArtifact = (
   }).pipe(Effect.provide(NodeArchiveExtractor))
   if (!(yield* isCompleteInferenceArtifact(pending.destination, pending.host))) {
     yield* fs.remove(pending.destination, { recursive: true, force: true }).pipe(Effect.ignore)
-    yield* Effect.logWarning(`Pre-staged inference engine for Magnitude ${version} was incomplete; startup will download it instead.`)
+    yield* Effect.logWarning(`Pre-staged inference engine for Edge ${version} was incomplete; startup will download it instead.`)
   }
 }).pipe(
   Effect.catchAll(error =>
-    Effect.logWarning(`Could not pre-stage inference engine for Magnitude ${version}; startup will download it instead.`, error)),
+    Effect.logWarning(`Could not pre-stage inference engine for Edge ${version}; startup will download it instead.`, error)),
 )
 
 const explainHostedUpdateFailure = (error: HostedUpdateCheckFailed, origin: string): string => {
@@ -113,7 +113,7 @@ const explainHostedUpdateFailure = (error: HostedUpdateCheckFailed, origin: stri
     case "response": return explainRequestFailure({ message: error.status === undefined ? "unexpected response" : `HTTP ${error.status}`, transient: false }, origin,
       error.status === 401 || error.status === 403 ? "Check that your computer's clock is right, and check your VPN or proxy settings." : "Try again later.")
     case "publisher": return explainRequestFailure({ message: "unverified release", transient: false }, origin, "Try again later.")
-    case "request": return "(the request could not be prepared). Restart Magnitude, then try again."
+    case "request": return "(the request could not be prepared). Restart Edge, then try again."
   }
 }
 
@@ -161,13 +161,13 @@ export const hostedUpdateSource = (options: HostedUpdateSourceOptions, stage: Ap
     }
     return downloaded.destination
   }).pipe(
-    Effect.tapError(error => Effect.logWarning(`Update download failed for Magnitude ${release.version}.`, error)),
+    Effect.tapError(error => Effect.logWarning(`Update download failed for Edge ${release.version}.`, error)),
     Effect.mapError(error => new ApplicationUpdateFailed({
       message: error._tag !== "ArtifactDownloadError" || error.phase === "filesystem"
-        ? `Could not save the download of Magnitude ${release.version}. Check that the disk has free space and that Magnitude can write to ${options.dataDirectory}.`
+        ? `Could not save the download of Edge ${release.version}. Check that the disk has free space and that Edge can write to ${options.dataDirectory}.`
         : error.phase === "integrity"
-          ? `The download of Magnitude ${release.version} did not match its signed size and checksum, so it was not installed.`
-          : `Could not download Magnitude ${release.version} ${explainRequestFailure(error, url)}`,
+          ? `The download of Edge ${release.version} did not match its signed size and checksum, so it was not installed.`
+          : `Could not download Edge ${release.version} ${explainRequestFailure(error, url)}`,
     })),
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
@@ -192,8 +192,8 @@ export const hostedUpdateSource = (options: HostedUpdateSourceOptions, stage: Ap
     ),
     download: (candidate, progress) => resolveHostedDownload({ ...options, release: candidate }).pipe(
       Effect.provide(httpClientLayer),
-      Effect.tapError(error => Effect.logWarning(`Could not resolve download URL for Magnitude ${candidate.version}.`, error)),
-      Effect.mapError(error => new ApplicationUpdateFailed({ message: `Could not download Magnitude ${candidate.version} ${explainHostedUpdateFailure(error, options.origin)}` })),
+      Effect.tapError(error => Effect.logWarning(`Could not resolve download URL for Edge ${candidate.version}.`, error)),
+      Effect.mapError(error => new ApplicationUpdateFailed({ message: `Could not download Edge ${candidate.version} ${explainHostedUpdateFailure(error, options.origin)}` })),
       Effect.flatMap(url => downloadFromUrl(String(url), candidate, progress)),
     ),
     resolveVersion: version => Effect.gen(function* () {

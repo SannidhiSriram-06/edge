@@ -84,7 +84,7 @@ export const resolveInstallationDirectory = (
       if (parentName === 'resources') return Option.some(pathOps.dirname(dir))
       return Option.some(dir)
     }
-    if (lowerBase === 'magnitude-service.exe') {
+    if (lowerBase === 'edge-service.exe') {
       const parentName = pathOps.basename(dir).toLowerCase()
       if (parentName === 'resources') return Option.some(pathOps.dirname(dir))
       const grandParent = pathOps.dirname(dir)
@@ -94,7 +94,7 @@ export const resolveInstallationDirectory = (
   }
 
   // Linux desktop or standalone CLI
-  if (base === 'magnitude-service' || base === 'magnitude') {
+  if (base === 'edge-service' || base === 'magnitude') {
     if (pathOps.basename(dir) === 'resources') return Option.some(pathOps.dirname(dir))
     const grandParent = pathOps.dirname(dir)
     if (pathOps.basename(grandParent) === 'cli') return Option.some(grandParent)
@@ -117,7 +117,7 @@ export const modelStoreInsideInstallationMessage = (
   installationDirectory: string,
   platform: NodeJS.Platform = process.platform,
 ): string =>
-  `Model storage cannot be inside the Magnitude installation folder (${installationDirectory}) because application updates replace that folder. Choose a separate folder instead (for example, ${suggestSafeModelStorePath(installationDirectory, platform)}).`
+  `Model storage cannot be inside the Edge installation folder (${installationDirectory}) because application updates replace that folder. Choose a separate folder instead (for example, ${suggestSafeModelStorePath(installationDirectory, platform)}).`
 
 export const modelStoreInsideInstallationWarning = (
   storePath: string,
@@ -126,7 +126,7 @@ export const modelStoreInsideInstallationWarning = (
 ): Option.Option<string> =>
   isPathInsideDirectory(storePath, installationDirectory, platform)
     ? Option.some(
-        `Your model storage folder (${storePath}) is inside the Magnitude installation folder (${installationDirectory}), which blocks application updates. Move your models to a separate folder (for example, ${suggestSafeModelStorePath(installationDirectory, platform)}) and update this setting.`,
+        `Your model storage folder (${storePath}) is inside the Edge installation folder (${installationDirectory}), which blocks application updates. Move your models to a separate folder (for example, ${suggestSafeModelStorePath(installationDirectory, platform)}) and update this setting.`,
       )
     : Option.none()
 
@@ -211,7 +211,7 @@ export const resolveUsableModelStoreLocation = (
       const fallback = yield* resolveModelStoreLocation(dataDir, Option.none())
       return {
         ...fallback,
-        warning: Option.some(`Ignoring modelsDirectory "${location.path}": Magnitude can't write to it. Using ${fallback.path}.`),
+        warning: Option.some(`Ignoring modelsDirectory "${location.path}": Edge can't write to it. Using ${fallback.path}.`),
       }
     }
     if (Option.isSome(installationDirectory)) {

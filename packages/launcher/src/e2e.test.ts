@@ -24,9 +24,9 @@ describe.skipIf(process.platform === "win32")("locally packed npm launcher", () 
     const installed = run("npm", ["install", "--global", "--prefix", prefix, "--offline", "--ignore-scripts", "--no-audit", "--no-fund", tarball])
     expect(installed.status, installed.stderr).toBe(0)
     launcher = join(prefix, "bin/magnitude")
-    application = process.platform === "darwin" ? join(root, "Magnitude.app") : join(root, "desktop/magnitude")
+    application = process.platform === "darwin" ? join(root, "Edge.app") : join(root, "desktop/magnitude")
     const resources = process.platform === "darwin" ? join(application, "Contents/Resources") : join(root, "desktop/resources")
-    const appExecutable = process.platform === "darwin" ? join(application, "Contents/MacOS/Magnitude") : application
+    const appExecutable = process.platform === "darwin" ? join(application, "Contents/MacOS/Edge") : application
     await mkdir(resources, { recursive: true })
     if (process.platform === "darwin") await mkdir(join(application, "Contents/MacOS"))
     await writeFile(appExecutable, "#!/bin/sh\nexit 99\n", { mode: 0o755 })

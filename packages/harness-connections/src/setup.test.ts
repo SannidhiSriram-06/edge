@@ -44,7 +44,7 @@ describe("browser harness setup", () => {
       expect(setup.runCommand).toBe(harnessCommand(harness, model.id, platform, Option.none()))
       expect(setup.prompt).toContain(setup.runCommand)
       expect(setup.prompt).toContain(model.id)
-      expect(setup.docsUrl).toBe(`https://docs.magnitude.dev/integrations/${harness}`)
+      expect(setup.docsUrl).toBe(`https://github.com/SannidhiSriram-06/edge#readme`)
       expect(setup.prompt.includes(key)).toBe(remote)
       const home = platform !== "win32" ? "~/" : harness === "hermes" ? "%LOCALAPPDATA%\\hermes\\" : "%USERPROFILE%\\"
       expect(setup.prompt).toContain(home)
@@ -71,16 +71,16 @@ describe("browser harness setup", () => {
   it("renders the same provider the one-click connectors write", () => {
     const endpoints = harnessEndpoints(origin)
     const pi = parsed(blocks(describeHarnessSetup({ harness: "pi" as never, models: [model], model, platform: "darwin", origin, key: Option.none(), updatedAt }).prompt)[0]!)
-    expect(pi).toEqual({ providers: { magnitude: piProviderConfig([model], endpoints.openai) } })
+    expect(pi).toEqual({ providers: { edge: piProviderConfig([model], endpoints.openai) } })
     const opencode = parsed(blocks(describeHarnessSetup({ harness: "opencode" as never, models: [model], model, platform: "darwin", origin, key: Option.none(), updatedAt }).prompt)[0]!)
-    expect(opencode).toEqual({ provider: { magnitude: openCodeProviderConfig([model], endpoints.openai) }, model: `magnitude/${model.id}` })
+    expect(opencode).toEqual({ provider: { edge: openCodeProviderConfig([model], endpoints.openai) }, model: `edge/${model.id}` })
     const cline = parsed(blocks(describeHarnessSetup({ harness: "cline" as never, models: [model], model, platform: "linux", origin, key: Option.some(key), updatedAt }).prompt)[0]!)
     expect(cline).toMatchObject({ modes: {}, providers: { "openai-compatible": { updatedAt, tokenSource: "manual", settings: { baseUrl: endpoints.openai, apiKey: key } } } })
   })
 
   it("asks Codex for the key through its environment and Claude Code through its token only from another device", () => {
     const codex = describeHarnessSetup({ harness: "codex" as never, models: [model], model, platform: "linux", origin, key: Option.some(key), updatedAt })
-    expect(parsed(blocks(codex.prompt)[0]!)).toMatchObject({ model_provider: "magnitude", model_providers: { magnitude: { env_key: "MAGNITUDE_API_KEY", base_url: `${origin}/inference/v1/proxies/codex` } } })
+    expect(parsed(blocks(codex.prompt)[0]!)).toMatchObject({ model_provider: "edge", model_providers: { edge: { env_key: "MAGNITUDE_API_KEY", base_url: `${origin}/inference/v1/proxies/codex` } } })
     expect(codex.prompt).toContain(`MAGNITUDE_API_KEY=${key}`)
     const remoteClaude = parsed(blocks(describeHarnessSetup({ harness: "claude-code" as never, models: [model], model, platform: "darwin", origin, key: Option.some(key), updatedAt }).prompt)[0]!)
     expect(remoteClaude).toMatchObject({ env: { ANTHROPIC_AUTH_TOKEN: key, ANTHROPIC_BASE_URL: `${origin}/inference/anthropic/proxies/claude-code` } })
@@ -93,19 +93,19 @@ describe("browser harness setup", () => {
     const reasoningOnlySetup = describeHarnessSetup({ harness: "hermes" as never, models: [model], model, platform: "darwin", origin, key: Option.none(), updatedAt })
     const reasoningOnlyConfig = parsed(blocks(reasoningOnlySetup.prompt)[0]!)
     expect(reasoningOnlyConfig).toEqual({
-      providers: { magnitude: { ...hermesProviderConfig([model], endpoints.hermes), api_key: LOCAL_TOKEN } },
-      model: { provider: "custom:magnitude", default: hermesLocalModelId(model.id) },
+      providers: { edge: { ...hermesProviderConfig([model], endpoints.hermes), api_key: LOCAL_TOKEN } },
+      model: { provider: "custom:edge", default: hermesLocalModelId(model.id) },
     })
     expect(reasoningOnlyConfig).not.toHaveProperty("agent")
-    expect(reasoningOnlySetup.prompt).toContain("— the Magnitude provider and default model")
+    expect(reasoningOnlySetup.prompt).toContain("— the Edge provider and default model")
 
     const mixedSetup = describeHarnessSetup({ harness: "hermes" as never, models: [model, nonReasoningModel], model, platform: "darwin", origin, key: Option.none(), updatedAt })
     const mixedConfig = parsed(blocks(mixedSetup.prompt)[0]!)
     expect(mixedConfig).toEqual({
-      providers: { magnitude: { ...hermesProviderConfig([model, nonReasoningModel], endpoints.hermes), api_key: LOCAL_TOKEN } },
-      model: { provider: "custom:magnitude", default: hermesLocalModelId(model.id) },
+      providers: { edge: { ...hermesProviderConfig([model, nonReasoningModel], endpoints.hermes), api_key: LOCAL_TOKEN } },
+      model: { provider: "custom:edge", default: hermesLocalModelId(model.id) },
       agent: { reasoning_overrides: { [hermesLocalModelId(nonReasoningModel.id)]: "none" } },
     })
-    expect(mixedSetup.prompt).toContain("— the Magnitude provider, default model, and reasoning setting")
+    expect(mixedSetup.prompt).toContain("— the Edge provider, default model, and reasoning setting")
   })
 })

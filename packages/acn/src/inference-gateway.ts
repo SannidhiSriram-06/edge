@@ -26,8 +26,8 @@ const BYTE_DESCRIBING_HEADERS = [
 ] as const
 
 export const LOCAL_ANTHROPIC_MODEL_PREFIX = "anthropic-local/"
-export const LOCAL_CODEX_MODEL_PREFIX = "magnitude-local/"
-export const LOCAL_HERMES_MODEL_PREFIX = "magnitude-local/"
+export const LOCAL_CODEX_MODEL_PREFIX = "edge-local/"
+export const LOCAL_HERMES_MODEL_PREFIX = "edge-local/"
 export const MAX_ANTHROPIC_ROUTING_BODY_BYTES = 32 * 1024 * 1024
 export const MAX_CODEX_ROUTING_BODY_BYTES = 128 * 1024 * 1024
 export const MAX_HERMES_ROUTING_BODY_BYTES = 128 * 1024 * 1024
@@ -872,7 +872,7 @@ const stripHermesModelPathPrefix = (targetPath: string): string => {
  * Hermes OpenAI-compatible proxy. Hermes v0.23.6+ treats leading `hf:` and
  * `local:` model prefixes as built-in provider aliases (`huggingface` / `custom`)
  * during startup routing, so Magnitude exposes local models to Hermes under
- * `magnitude-local/<canonicalId>` and strips that prefix on requests to ICN.
+ * `edge-local/<canonicalId>` and strips that prefix on requests to ICN.
  */
 export const proxyHermesInferenceRequest = async (
   source: Request,

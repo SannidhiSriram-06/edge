@@ -158,7 +158,7 @@ const renderRecommendation = (hardware: LocalInferenceHardware) => (
 }
 
 export const HUGGING_FACE_HINT =
-  "Looking for a specific version, finetune, or uncensored model? magnitude models search \"<model name>\""
+  "Looking for a specific version, finetune, or uncensored model? edge models search \"<model name>\""
 
 export interface RecommendationsView {
   readonly catalog: ModelCatalogState
@@ -248,13 +248,13 @@ export function renderRecommendations({
   recommended,
   unmeasured,
 }: RecommendationsView): string {
-  if (catalog._tag === "Initializing") return "Magnitude is still preparing its recommendations.\n"
+  if (catalog._tag === "Initializing") return "Edge is still preparing its recommendations.\n"
   const system = describeLocalHardware(hardware).system.name
   const notice = [...assessmentNotice(models, unmeasured), ...catalogWarnings(catalog)]
   const scope = Option.match(developerCountry, { onNone: () => "", onSome: (country) => ` from ${country} developers` })
   if (recommended.length === 0) return ensureTrailingNewline([
     unmeasured > 0
-      ? `Magnitude is still measuring how models${scope} run on this computer.`
+      ? `Edge is still measuring how models${scope} run on this computer.`
       : `No models${scope} run on this computer.`,
     ...notice,
     "",
@@ -272,7 +272,7 @@ export function renderRecommendations({
     ...(notice.length > 0 ? ["", ...notice] : []),
     "",
     "* the quant chosen for this computer. Speeds are estimates in a long agent conversation.",
-    "Learn more: magnitude docs recommendations",
+    "Learn more: edge docs recommendations",
     HUGGING_FACE_HINT,
   ].join("\n"))
 }
@@ -280,9 +280,9 @@ export function renderRecommendations({
 const familyStatus = (status: LocalModelFamily["status"]): string => status === "ComingSoon" ? "Coming soon" : "Supported"
 
 export const renderFamilies = (families: readonly LocalModelFamily[]): string => families.length === 0
-  ? "Magnitude lists no model families.\n"
+  ? "Edge lists no model families.\n"
   : ensureTrailingNewline([
-      "Model families Magnitude runs; their finetunes run too",
+      "Model families Edge runs; their finetunes run too",
       "",
       renderTable(families, [
         { heading: "FAMILY", value: ({ name }) => name },
@@ -579,7 +579,7 @@ export const setDevices = (targets: readonly string[], options: JsonOption = {})
           return yield* new ModelCommandError({
             message: current.length === 0
               ? `Unknown device '${token}'. No devices detected on this computer.`
-              : `Unknown device '${token}'. Run 'magnitude devices list' to see available devices (1-${current.length}).`,
+              : `Unknown device '${token}'. Run 'edge devices list' to see available devices (1-${current.length}).`,
           })
         }
         if (!deviceIds.includes(match.deviceId)) {
@@ -713,7 +713,7 @@ const memoryLimitsFooterNotes = (view: MemoryLimitsView): readonly string[] => {
           : []),
       ].join(" ")
       notes.push(
-        `Global VRAM default: ${vramSummary} (applies to discrete GPUs only; none detected — run 'magnitude memory set ${clearFlags}' to clear)`,
+        `Global VRAM default: ${vramSummary} (applies to discrete GPUs only; none detected — run 'edge memory set ${clearFlags}' to clear)`,
       )
     } else {
       const overriddenGpus = physicalPools.filter((row) => row.source === "device")
@@ -723,7 +723,7 @@ const memoryLimitsFooterNotes = (view: MemoryLimitsView): readonly string[] => {
         const target = gpu.deviceIndex !== undefined ? String(gpu.deviceIndex) : gpu.physicalDeviceId
         notes.push(
           target !== undefined
-            ? `Global VRAM default: ${vramSummary} (overridden on ${gpuLabel} — run 'magnitude memory reset --device ${target}' to inherit)`
+            ? `Global VRAM default: ${vramSummary} (overridden on ${gpuLabel} — run 'edge memory reset --device ${target}' to inherit)`
             : `Global VRAM default: ${vramSummary} (overridden on ${gpuLabel})`,
         )
       } else if (overriddenGpus.length > 1) {
@@ -733,7 +733,7 @@ const memoryLimitsFooterNotes = (view: MemoryLimitsView): readonly string[] => {
           : overriddenGpus.map((gpu) => (gpu.deviceIndex !== undefined ? `GPU ${gpu.deviceIndex}` : gpu.pool)).join(", ")
         const placeholder = allIndexed ? "<n>" : "<device>"
         notes.push(
-          `Global VRAM default: ${vramSummary} (overridden on ${gpuList} — run 'magnitude memory reset --device ${placeholder}' to inherit)`,
+          `Global VRAM default: ${vramSummary} (overridden on ${gpuList} — run 'edge memory reset --device ${placeholder}' to inherit)`,
         )
       }
     }
@@ -747,14 +747,14 @@ const memoryLimitsFooterNotes = (view: MemoryLimitsView): readonly string[] => {
   if (unmatchedDevices.length === 1) {
     const [physicalId, limit] = unmatchedDevices[0]!
     notes.push(
-      `Unused device override: ${physicalId} (${formatStoreLimit(limit)}; GPU not currently detected — run 'magnitude memory reset --device ${physicalId}' to remove)`,
+      `Unused device override: ${physicalId} (${formatStoreLimit(limit)}; GPU not currently detected — run 'edge memory reset --device ${physicalId}' to remove)`,
     )
   } else if (unmatchedDevices.length > 1) {
     const entries = unmatchedDevices
       .map(([physicalId, limit]) => `${physicalId} (${formatStoreLimit(limit)})`)
       .join(", ")
     notes.push(
-      `Unused device overrides for GPUs not currently detected: ${entries} — run 'magnitude memory reset --device <id>' to remove`,
+      `Unused device overrides for GPUs not currently detected: ${entries} — run 'edge memory reset --device <id>' to remove`,
     )
   }
   return notes
@@ -877,7 +877,7 @@ const resolveMemoryLimitDevice = (
   return Effect.fail(new ModelCommandError({
     message: discreteCount === 0
       ? `Unknown GPU device '${token}'. No discrete GPU devices detected on this computer.`
-      : `Unknown GPU device '${token}'. Run 'magnitude devices list' to see available GPU numbers (1-${discreteCount}).`,
+      : `Unknown GPU device '${token}'. Run 'edge devices list' to see available GPU numbers (1-${discreteCount}).`,
   }))
 }
 
@@ -913,7 +913,7 @@ export const setMemoryLimits = (options: SetMemoryLimitsOptions) => commandEffec
       || options.vramReserve !== undefined
     if (!hasFlag) {
       return yield* new ModelCommandError({
-        message: "Specify at least one limit flag (--ram-max, --ram-reserve, --vram-max, or --vram-reserve), or use `magnitude memory reset`.",
+        message: "Specify at least one limit flag (--ram-max, --ram-reserve, --vram-max, or --vram-reserve), or use `edge memory reset`.",
       })
     }
     if (options.device !== undefined && options.vramMax === undefined && options.vramReserve === undefined) {

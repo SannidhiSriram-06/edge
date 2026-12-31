@@ -144,10 +144,10 @@ export const reconcileMacHandoffOutcome = (
   }
   if (state.transfer._tag === "Ready") {
     return Effect.fail(new ApplicationUpdateFailed({
-      message: "The Magnitude update could not be started. Make sure Magnitude is not running and retry `magnitude update`.",
+      message: "The Edge update could not be started. Make sure Edge is not running and retry `edge update`.",
     }))
   }
   return Effect.fail(new ApplicationUpdateFailed({
-    message: "The Magnitude update did not finish. Check `magnitude update status` and retry.",
+    message: "The Edge update did not finish. Check `edge update status` and retry.",
   }))
 }

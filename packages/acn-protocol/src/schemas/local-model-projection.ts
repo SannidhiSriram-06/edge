@@ -160,7 +160,7 @@ export const installedLocalModels = (
 /** The name of a curated drafter, such as "Magnitude DFlash for Qwen3.5 4B". */
 export const curatedDrafterName = (displayName: string, method: Option.Option<SpeculativeMethod>): string =>
   Option.match(method, {
-    onNone: () => `Magnitude drafter for ${displayName}`,
+    onNone: () => `Edge drafter for ${displayName}`,
     onSome: (value) => `Magnitude ${value._tag === "Mtp" ? "MTP" : value._tag} for ${displayName}`,
   })
 

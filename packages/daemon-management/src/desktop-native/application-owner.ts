@@ -32,7 +32,7 @@ const applicationAlreadyRunning = (directory: string) => Effect.gen(function* ()
     onNone: () => "Edge is already running. Stop the existing application or server before retrying.",
     onSome: owner => owner === "Desktop"
       ? "Edge Desktop is still running. Fully quit the desktop app before retrying."
-      : "Another `magnitude serve` command is already running. Stop it before starting another.",
+      : "Another `edge serve` command is already running. Stop it before starting another.",
   }) })
 })
 export const ApplicationOwnerRequest = Schema.Union(
@@ -116,7 +116,7 @@ export const acquireApplicationMaintenance = (directory: string) => Effect.gen(f
 })
 
 /**
- * The desktop installer's ownership. A running `magnitude serve` is asked to yield, as it does when the desktop
+ * The desktop installer's ownership. A running `edge serve` is asked to yield, as it does when the desktop
  * opens, and serves again once the installed app has started and quit; a running desktop app is refused.
  */
 export const acquireDesktopInstallation = (directory: string) => Effect.gen(function* () {
@@ -132,5 +132,5 @@ export const acquireDesktopInstallation = (directory: string) => Effect.gen(func
     yield* Effect.sleep("100 millis")
   }
 }).pipe(Effect.timeoutFail({ duration: "45 seconds", onTimeout: () => new ApplicationOwnershipFailed({
-  message: "The running `magnitude serve` has not stopped serving; the desktop app has not been installed.",
+  message: "The running `edge serve` has not stopped serving; the desktop app has not been installed.",
 }) }))

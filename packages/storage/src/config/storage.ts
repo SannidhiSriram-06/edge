@@ -86,7 +86,7 @@ export function makeConfigStorage(): Effect.Effect<
         if (result._tag === "Malformed") {
           const backupPath = yield* preserveCorruptOriginal(result.originalText);
           yield* writeConfigUnlocked(DEFAULT_CONFIG);
-          yield* Effect.logWarning("Recovered malformed Magnitude config").pipe(
+          yield* Effect.logWarning("Recovered malformed Edge config").pipe(
             Effect.annotateLogs({
               path: g.configFile,
               backupPath,
@@ -100,7 +100,7 @@ export function makeConfigStorage(): Effect.Effect<
           : undefined;
         if (result.recovery.recovered) yield* writeConfigUnlocked(result.value);
         if (result.recovery.recovered) {
-          yield* Effect.logWarning("Recovered invalid Magnitude config values").pipe(
+          yield* Effect.logWarning("Recovered invalid Edge config values").pipe(
             Effect.annotateLogs({
               path: g.configFile,
               resetRoot: result.recovery.resetRoot,

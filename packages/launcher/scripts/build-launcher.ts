@@ -16,7 +16,7 @@ export const buildLauncher = async (outdir: string): Promise<string> => {
     banner: "#!/usr/bin/env node",
   })
   if (!result.success) {
-    throw new AggregateError(result.logs, "failed to build the Magnitude launcher")
+    throw new AggregateError(result.logs, "failed to build the Edge launcher")
   }
   const outfile = resolve(outdir, "magnitude.js")
   await chmod(outfile, 0o755)

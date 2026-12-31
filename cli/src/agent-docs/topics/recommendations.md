@@ -1,6 +1,6 @@
 # Model recommendations
 
-`magnitude models recommend` lists the models Magnitude has tested, in the order it
+`edge models recommend` lists the models Edge has tested, in the order it
 recommends them for this computer. Each tested model has a ladder of quants, smallest to largest,
 and each recommendation names the quant chosen for this computer: the largest one that fits in
 memory, has room on disk and is estimated to decode at 10 tokens per second or more in a long agent
@@ -19,13 +19,13 @@ a starting point for choosing with the user, not a claim that one model is best 
   "4-bit unsloth UD-Q4_K_XL". Fewer bits mean a smaller, faster model that preserves the source
   model less faithfully.
 - **Size** is the quant's download size.
-- **Speed** is Magnitude's estimate of decode throughput on this computer in a long agent
+- **Speed** is Edge's estimate of decode throughput on this computer in a long agent
   conversation, or at the served context when that is shorter. It is a hardware-aware prediction
   rather than a benchmark run of the downloaded model, and real speed can vary with workload and
-  system activity. `magnitude models show <model-id>` gives the estimate at each assessed context
+  system activity. `edge models show <model-id>` gives the estimate at each assessed context
   depth.
 - **Placement** says how the quant runs here: whole in GPU or unified memory, or with its experts
-  streamed from host RAM or from disk. `magnitude models show <model-id>` gives the bytes on the
+  streamed from host RAM or from disk. `edge models show <model-id>` gives the bytes on the
   device, in host RAM and read from disk. A model that normally fits can still need other
   memory-intensive applications to be closed before it loads.
 - **Context** is the longest conversation this computer serves the model at. It is the model's own
@@ -40,9 +40,9 @@ a starting point for choosing with the user, not a claim that one model is best 
   share this model-level score.
 - **Quants** is the model's tested ladder, smallest to largest, each rung with its size, speed,
   context, placement and model ID; `*` marks the chosen one.
-- **Acceleration** identifies the speculative-decoding method Magnitude has prepared for that
-  configuration. See `magnitude docs speculative-methods` for what `None`, `MTP`, `DFlash`,
-  `DSpark`, `DFlash2` and `LiLiCorr` mean and how Magnitude sets them up.
+- **Acceleration** identifies the speculative-decoding method Edge has prepared for that
+  configuration. See `edge docs speculative-methods` for what `None`, `MTP`, `DFlash`,
+  `DSpark`, `DFlash2` and `LiLiCorr` mean and how Edge sets them up.
 - **Capabilities** identify supported features such as vision, tool use, structured output, and
   reasoning. These can matter more than a small speed or intelligence difference when the user has
   a specific task in mind.
@@ -57,7 +57,7 @@ at all.
 
 ## How intelligence is measured
 
-Magnitude's intelligence comes from [Epoch AI's Capabilities Index](https://epoch.ai/benchmarks/eci)
+Edge's intelligence comes from [Epoch AI's Capabilities Index](https://epoch.ai/benchmarks/eci)
 (ECI). Epoch rates models on dozens of benchmarks and fits how hard each benchmark is, which places
 every model on one capability scale. From a model's place on that scale, Epoch's fit predicts its
 score on each benchmark. Intelligence is the model's average predicted score on the benchmarks Epoch
@@ -67,11 +67,11 @@ drop out as they age, so the measure keeps tracking what is hard today.
 Each model's place on the scale comes from one of three sources:
 
 - **Epoch published:** Epoch rates the model itself.
-- **From Epoch's data:** Epoch has run the model on enough of its benchmarks, and Magnitude fits its
+- **From Epoch's data:** Epoch has run the model on enough of its benchmarks, and Edge fits its
   place with Epoch's own benchmark difficulties.
-- **Bridged:** Epoch has not run the model, so Magnitude predicts its place from other published
+- **Bridged:** Epoch has not run the model, so Edge predicts its place from other published
   evaluations, calibrated on models Epoch does rate. These carry the most uncertainty.
 
-The frontier model and the benchmark window are reviewed with each release. Magnitude ships the
+The frontier model and the benchmark window are reviewed with each release. Edge ships the
 scores with the models it recommends rather than refreshing them from the network during
 recommendation.

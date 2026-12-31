@@ -23,7 +23,7 @@ import { removeConfigurationFile, writeFileAtomic } from "../configuration-file"
 import { harnessCommand } from "../executable"
 
 const CODEX_BASE_INSTRUCTIONS = "You are a coding agent running in Codex CLI. Work with the user in the current workspace until their request is resolved. Inspect relevant files before changing them, follow repository instructions, make focused edits, verify consequential changes, and communicate progress and results concisely. Use the available tools when they are needed and preserve user work unrelated to the request."
-const CODEX_PROVIDER_ID = "magnitude"
+const CODEX_PROVIDER_ID = "edge"
 const codexProviderTable = (baseUrl: string) => `[model_providers.${CODEX_PROVIDER_ID}]
 name = "OpenAI"
 base_url = ${JSON.stringify(baseUrl)}
@@ -110,7 +110,7 @@ const readBundledCatalog = (executable: string) => harnessCommand(executable, ["
 )
 
 const removeMagnitudeProvider = (source: string): string =>
-  removeTomlTable(source, "model_providers.magnitude")
+  removeTomlTable(source, "model_providers.edge")
 
 const installMagnitudeProvider = (source: string, baseUrl: string): string => {
   const withoutProvider = removeMagnitudeProvider(source).trimEnd()

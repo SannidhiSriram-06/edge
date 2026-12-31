@@ -49,7 +49,7 @@ const failed = (error: HarnessConnectionError) => new HarnessConnectionFailed({
 })
 
 /** The installed layout keeps the protected command helper beside the native host. */
-const commandHelperPath = () => join(dirname(process.env.MAGNITUDE_NATIVE_HOST ?? join(dirname(process.execPath), "desktop-host.node")), "magnitude-command")
+const commandHelperPath = () => join(dirname(process.env.MAGNITUDE_NATIVE_HOST ?? join(dirname(process.execPath), "desktop-host.node")), "edge-command")
 
 const aliasKey = ({ models }: LocalModelsState): string => models
   .flatMap((model) => localModelAliases(model).map((alias) => `${alias}\0${model.modelId}`))

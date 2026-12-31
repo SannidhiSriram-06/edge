@@ -8,8 +8,8 @@ import {
 } from "@magnitudedev/acn-protocol"
 import { InvalidServiceResponse, ServiceUnavailable } from "./connection-errors"
 
-const unavailable = (origin: string) => () => new ServiceUnavailable({ origin, message: "Magnitude service is unavailable" })
-const invalid = (origin: string) => () => new InvalidServiceResponse({ origin, message: "Invalid Magnitude sign-in response" })
+const unavailable = (origin: string) => () => new ServiceUnavailable({ origin, message: "Edge service is unavailable" })
+const invalid = (origin: string) => () => new InvalidServiceResponse({ origin, message: "Invalid Edge sign-in response" })
 
 /**
  * Browser sign-in to a Magnitude service on another device. The session is an HttpOnly cookie, so

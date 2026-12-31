@@ -5,7 +5,7 @@ export class MacUpdateAdmissionFailed extends Schema.TaggedError<MacUpdateAdmiss
   override get message() { return "The application installation could not be locked safely." }
 }
 export class MacUpdateInstallationBusy extends Schema.TaggedError<MacUpdateInstallationBusy>()("MacUpdateInstallationBusy", {}) {
-  override get message() { return "Magnitude is using this installation. Stop the running application before installing an update." }
+  override get message() { return "Edge is using this installation. Stop the running application before installing an update." }
 }
 export type MacInstallationReadOnlyReason = "NotOwner" | "NotWritable" | "UnsafeLocation" | "AdmissionUnavailable"
 export type MacInstallationLeaseStatus =
@@ -31,24 +31,24 @@ export const MacUpdateAdmission = Context.GenericTag<MacUpdateAdmission>("@magni
 export const macReadOnlyUpdateMessage = (reason: MacInstallationReadOnlyReason): string => {
   switch (reason) {
     case "NotOwner":
-      return "Application updates must be installed by the user who owns this Magnitude installation."
+      return "Application updates must be installed by the user who owns this Edge installation."
     case "NotWritable":
-      return "In-place updates require permission to modify the folder containing Magnitude. Ask an administrator to update Magnitude."
+      return "In-place updates require permission to modify the folder containing Edge. Ask an administrator to update Edge."
     case "UnsafeLocation":
-      return "In-place updates are disabled because Magnitude is installed in a world-writable folder. Move Magnitude to Applications to enable updates."
+      return "In-place updates are disabled because Edge is installed in a world-writable folder. Move Edge to Applications to enable updates."
     case "AdmissionUnavailable":
-      return "In-place updates are unavailable because this Magnitude installation could not be locked safely."
+      return "In-place updates are unavailable because this Edge installation could not be locked safely."
   }
 }
 
 export const macReadOnlyLogMessage = (reason: MacInstallationReadOnlyReason): string => {
   switch (reason) {
     case "NotOwner":
-      return "Running Magnitude from an installation owned by another user; in-place updates are disabled."
+      return "Running Edge from an installation owned by another user; in-place updates are disabled."
     case "NotWritable":
-      return "Running Magnitude from a non-writable installation folder; in-place updates are disabled."
+      return "Running Edge from a non-writable installation folder; in-place updates are disabled."
     case "UnsafeLocation":
-      return "Running Magnitude from a world-writable folder; in-place updates are disabled."
+      return "Running Edge from a world-writable folder; in-place updates are disabled."
     case "AdmissionUnavailable":
       return "Could not lock the macOS application installation; continuing with in-place updates disabled."
   }

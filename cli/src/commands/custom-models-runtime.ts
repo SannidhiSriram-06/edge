@@ -65,7 +65,7 @@ export const renderSetDrafter = (result: SetDrafterResult, requested: DrafterArg
   onSome: (drafter) => ensureTrailingNewline([
     `Drafter for ${result.modelId}: ${drafter.name}`,
     ...(result.drafterDownloadStarted
-      ? ["Downloading the drafter.", `Check progress: magnitude models show ${result.modelId}`]
+      ? ["Downloading the drafter.", `Check progress: edge models show ${result.modelId}`]
       : []),
   ].join("\n")),
 })
@@ -145,7 +145,7 @@ export const renderContextRungs = (view: ContextRungsView): string => {
     ? Option.some(view.current.tokens)
     : view.autoRung
   const footer = firstFit !== undefined
-    ? ["", `Change: magnitude models context ${view.modelId} <auto | ${formatContextArgument(firstFit)} | ...>`]
+    ? ["", `Change: edge models context ${view.modelId} <auto | ${formatContextArgument(firstFit)} | ...>`]
     : []
   return ensureTrailingNewline([
     `Context options for ${view.modelId}`,
@@ -210,7 +210,7 @@ export const renderSetVision = (result: SetVisionResult): string =>
     : ensureTrailingNewline([
         `Vision enabled for ${result.modelId}.`,
         ...(result.projectorDownloadStarted
-          ? [`Downloading its vision projector. Check progress: magnitude models status ${result.modelId}`]
+          ? [`Downloading its vision projector. Check progress: edge models status ${result.modelId}`]
           : []),
       ].join("\n"))
 
@@ -277,7 +277,7 @@ export const hideModel = (modelInput: string, options: JsonOption = {}) => comma
   effect: withResolvedModelId(modelInput, (client, modelId) =>
     client.models.hideModel({ modelId }).pipe(Effect.as(modelId)),
   ),
-  render: (modelId) => `Hid ${modelId} from Magnitude. Its files are untouched.\nUnhide it: magnitude models unhide ${modelId}\n`,
+  render: (modelId) => `Hid ${modelId} from Edge. Its files are untouched.\nUnhide it: edge models unhide ${modelId}\n`,
   json: asJson(options, modelIdJson),
 })
 
@@ -285,7 +285,7 @@ export const unhideModel = (modelInput: string, options: JsonOption = {}) => com
   effect: withResolvedModelId(modelInput, (client, modelId) =>
     client.models.unhideModel({ modelId }).pipe(Effect.as(modelId)),
   ),
-  render: (modelId) => `${modelId} is visible in Magnitude again.\n`,
+  render: (modelId) => `${modelId} is visible in Edge again.\n`,
   json: asJson(options, modelIdJson),
 })
 
@@ -339,7 +339,7 @@ export const renderModelLocations = (locations: readonly ModelLocation[]): strin
     "",
     "Your folders",
     "",
-    folders.length === 0 ? "No folders added. Add one: magnitude models folders add <path>" : renderTable(locationRows(folders), [
+    folders.length === 0 ? "No folders added. Add one: edge models folders add <path>" : renderTable(locationRows(folders), [
       { heading: "PATH", value: ({ path }) => path },
       { heading: "STATUS", value: rowStatus },
     ]).trimEnd(),
@@ -434,8 +434,8 @@ export const renderModelSampling = (view: ModelSamplingView, header?: string): s
     ]).trimEnd(),
     "",
     isEmptySamplingDefaults(view.sampling)
-      ? `Change: magnitude models sampling ${view.modelId} --temperature 0.7 --repetition-penalty 1.1`
-      : `Reset: magnitude models sampling ${view.modelId} --reset`,
+      ? `Change: edge models sampling ${view.modelId} --temperature 0.7 --repetition-penalty 1.1`
+      : `Reset: edge models sampling ${view.modelId} --reset`,
   ]
   return ensureTrailingNewline(lines.join("\n"))
 }
@@ -522,14 +522,14 @@ const folderJson = jsonDocument(FolderJsonSchema, (path: string) => ({ path }))
 export const addModelFolder = (pathInput: string, options: JsonOption = {}) => commandEffect({
   effect: requirePath(pathInput, "a folder path").pipe(Effect.flatMap((path) =>
     withClient((client) => client.models.addModelFolder({ path }).pipe(Effect.as(path))))),
-  render: (path) => `Added ${path}. Magnitude watches it for GGUF files.\nSee them: magnitude models list\n`,
+  render: (path) => `Added ${path}. Edge watches it for GGUF files.\nSee them: edge models list\n`,
   json: asJson(options, folderJson),
 })
 
 export const removeModelFolder = (pathInput: string, options: JsonOption = {}) => commandEffect({
   effect: requirePath(pathInput, "a folder path").pipe(Effect.flatMap((path) =>
     withClient((client) => client.models.removeModelFolder({ path }).pipe(Effect.as(path))))),
-  render: (path) => `Removed ${path} from Magnitude's folders. Its files are untouched.\n`,
+  render: (path) => `Removed ${path} from Edge's folders. Its files are untouched.\n`,
   json: asJson(options, folderJson),
 })
 
@@ -551,7 +551,7 @@ export const setModelLocationEnabled = (locationInput: string, enabled: boolean,
     onSome: (kind) => withClient((client) => client.models.setModelLocationEnabled({ kind, enabled }).pipe(Effect.as(kind))),
   }),
   render: (kind) => enabled
-    ? `Magnitude scans ${LOCATION_NAMES[kind]} again.\n`
-    : `Magnitude no longer scans ${LOCATION_NAMES[kind]}. Its files are untouched.\n`,
+    ? `Edge scans ${LOCATION_NAMES[kind]} again.\n`
+    : `Edge no longer scans ${LOCATION_NAMES[kind]}. Its files are untouched.\n`,
   json: asJson(options, jsonDocument(LocationEnabledJsonSchema, (kind: AutomaticModelLocationKind) => ({ location: kind, enabled }))),
 })

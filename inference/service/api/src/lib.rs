@@ -1388,7 +1388,7 @@ async fn refresh_local_models(
 #[utoipa::path(delete, path = "/api/v1/local-models/{model_id}/files", operation_id = "removeLocalModelFiles", tag = "local-models",
     params(("model_id" = String, Path, description = "Canonical custom model ID of an added model")),
     responses(
-        (status = 200, description = "Magnitude's copy of the added model was removed; files in other locations are never touched", body = LocalModelRemoval),
+        (status = 200, description = "Edge's copy of the added model was removed; files in other locations are never touched", body = LocalModelRemoval),
         (status = 400, description = "Not a custom model ID", body = ErrorResponse),
         (status = 404, description = "Custom model not found", body = ErrorResponse),
         (status = 409, description = "The model is not an added model, so its files are never removed", body = ErrorResponse),
@@ -1952,7 +1952,7 @@ mod document {
 
     #[derive(OpenApi)]
     #[openapi(
-        info(title = "Magnitude Inference Control Node", version = "0.1.0"),
+        info(title = "Edge Inference Control Node", version = "0.1.0"),
         paths(
             health,
             hardware,

@@ -62,8 +62,8 @@ const build = Effect.gen(function* () {
     return Effect.sync(() => { if (child.exitCode === null) child.kill() })
   })
   const helpers = [
-    { name: "magnitude-command", source: "owned-command.c", libraries: [] as string[] },
-    ...(process.platform === "darwin" ? [{ name: "magnitude-extract", source: "mac-update-extract.c", libraries: ["-larchive"] }] : []),
+    { name: "edge-command", source: "owned-command.c", libraries: [] as string[] },
+    ...(process.platform === "darwin" ? [{ name: "edge-extract", source: "mac-update-extract.c", libraries: ["-larchive"] }] : []),
   ]
   for (const specification of helpers) {
     const helper = resolve(output, "..", specification.name)

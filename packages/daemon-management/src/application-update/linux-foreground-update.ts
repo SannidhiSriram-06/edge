@@ -14,14 +14,14 @@ const ForegroundFailureReason = Schema.Literal("authorization", "verify", "insta
 export type LinuxUpdateInvoker = "Terminal" | "Unattended" | "Server"
 const ForegroundInvoker = Schema.Literal("Terminal", "Unattended", "Server")
 const terminalMessage: Record<typeof ForegroundFailureReason.Type, string> = {
-  authorization: "System authorization was refused or unavailable. Retry `magnitude update install` from a terminal.",
-  verify: "The downloaded update failed verification. Run `magnitude update download` to download it again.",
-  install: "The package manager could not install the update. Check the package manager status before retrying `magnitude update install`.",
+  authorization: "System authorization was refused or unavailable. Retry `edge update install` from a terminal.",
+  verify: "The downloaded update failed verification. Run `edge update download` to download it again.",
+  install: "The package manager could not install the update. Check the package manager status before retrying `edge update install`.",
 }
 const serverMessage: Record<typeof ForegroundFailureReason.Type, string> = {
-  authorization: "The server's permission to run the update installer was refused. Stop the server and run `magnitude update install` as an administrator.",
-  verify: "The downloaded update failed verification. Run `magnitude update download` to download it again.",
-  install: "The package manager could not install the update. Check the package manager status, then run `magnitude update download` to retry; the server installs it once it is idle.",
+  authorization: "The server's permission to run the update installer was refused. Stop the server and run `edge update install` as an administrator.",
+  verify: "The downloaded update failed verification. Run `edge update download` to download it again.",
+  install: "The package manager could not install the update. Check the package manager status, then run `edge update download` to retry; the server installs it once it is idle.",
 }
 class LinuxForegroundUpdateFailed extends Schema.TaggedError<LinuxForegroundUpdateFailed>()("LinuxForegroundUpdateFailed", {
   reason: ForegroundFailureReason,

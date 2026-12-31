@@ -1770,7 +1770,7 @@ pub(crate) fn require_non_empty(value: &str, field: &str) -> Result<(), ApiError
 #[utoipa::path(post, path = "/v1/chat/completions", operation_id = "createChatCompletion", tag = "chat",
     request_body = ChatCompletionRequest,
     params(
-        ("Magnitude-Include-Progress" = Option<bool>, Header, nullable = false, description = "Include Magnitude loading and inference progress events")
+        ("Magnitude-Include-Progress" = Option<bool>, Header, nullable = false, description = "Include Edge loading and inference progress events")
     ),
     responses(
         (status = 200, description = "OpenAI-compatible completion or event stream", content(

@@ -504,7 +504,7 @@ describe("application-owned updates", () => {
       )
       const linuxRefused = yield* linuxDesktop.installVersion("0.3.16").pipe(Effect.flip)
       expect(linuxRefused.message).toContain("terminal with sudo")
-      expect(linuxRefused.message).toContain("magnitude update install 0.3.16")
+      expect(linuxRefused.message).toContain("edge update install 0.3.16")
     })))
 
     it("refresh re-reads hand-edited config.json preferences, auto-stages a differing pinned version, and loads available versions", () => run(Effect.gen(function* () {

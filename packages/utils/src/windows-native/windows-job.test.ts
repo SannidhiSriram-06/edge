@@ -4,7 +4,7 @@ import { encodeWindowsCommand } from "./windows-command"
 import { WindowsJobOwner, windowsJobOwnerLayer, type WindowsJobBindings, type WindowsOwnedJob } from "./windows-job"
 import { WindowsPipeName } from "./windows-pipe"
 
-const command = Effect.runSync(encodeWindowsCommand({ executable: "C:\\Magnitude\\service.exe", arguments: [], environment: {} }))
+const command = Effect.runSync(encodeWindowsCommand({ executable: "C:\\Edge\\service.exe", arguments: [], environment: {} }))
 const output = { _tag: "Diagnostics" as const, output: WindowsPipeName.make("\\\\.\\pipe\\magnitude-job-output-fixture") }
 const fixture = (overrides: Partial<WindowsJobBindings> = {}) => {
   const observed = { spawned: 0, closed: 0, terminated: 0, exit: null as number | null, active: 1 }

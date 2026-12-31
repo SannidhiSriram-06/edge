@@ -127,7 +127,7 @@ export const versionSwitchInstruction = (
   if (mode === "LinuxTerminal" && runningVersion !== undefined && compareSemver(targetVersion, runningVersion) < 0) {
     return Option.some({
       hint: "Downgrading the Linux desktop package requires sudo in a terminal. Stop Edge first, then run:",
-      command: `magnitude update install ${targetVersion}`,
+      command: `edge update install ${targetVersion}`,
       label: "Copy install command",
     })
   }

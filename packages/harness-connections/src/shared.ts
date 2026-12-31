@@ -30,12 +30,12 @@ export const harnessEndpoints = (origin?: string) => {
     anthropic: atOrigin(ANTHROPIC_BASE_URL),
   }
 }
-export const LOCAL_TOKEN = "magnitude-local"
+export const LOCAL_TOKEN = "edge-local"
 export const CHAT_COMPLETIONS_API = "openai-completions" as const
 export const OPENAI_COMPATIBLE_PACKAGE = "@ai-sdk/openai-compatible" as const
 export const LOCAL_ANTHROPIC_MODEL_PREFIX = "anthropic-local/"
-export const LOCAL_CODEX_MODEL_PREFIX = "magnitude-local/"
-export const LOCAL_HERMES_MODEL_PREFIX = "magnitude-local/"
+export const LOCAL_CODEX_MODEL_PREFIX = "edge-local/"
+export const LOCAL_HERMES_MODEL_PREFIX = "edge-local/"
 
 export const anthropicLocalModelId = (modelId: string): string =>
   `${LOCAL_ANTHROPIC_MODEL_PREFIX}${modelId}`

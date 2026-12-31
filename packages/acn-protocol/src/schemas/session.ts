@@ -78,7 +78,7 @@ const invalidRequests: { readonly [Reason in InvalidSessionReason]: string } = {
   title_changed: "This conversation was renamed meanwhile. Rename it again from its current title.",
   blob_rejected: "A file could not be added to this message.",
   no_such_output: "This saved output is unavailable.",
-  invalid_working_directory: "Choose an existing folder that Magnitude can access.",
+  invalid_working_directory: "Choose an existing folder that Edge can access.",
 }
 
 export class InvalidSessionRequest extends Schema.TaggedError<InvalidSessionRequest>()("InvalidSessionRequest", {
@@ -94,11 +94,11 @@ export const SessionStorageFailure = Schema.Literal("unavailable", "unreadable",
 export type SessionStorageFailure = typeof SessionStorageFailure.Type
 
 const storageFailures: { readonly [Failure in SessionStorageFailure]: string } = {
-  unavailable: "Conversation history could not be read or saved. Check access to the Magnitude data folder.",
+  unavailable: "Conversation history could not be read or saved. Check access to the Edge data folder.",
   unreadable: "Conversation history could not be read.",
   unwritable: "This change could not be saved to conversation history.",
-  newer_version: "This conversation was saved by a newer Magnitude version. Update Magnitude to open it.",
-  unrecognized_format: "This conversation's file is not in a format Magnitude recognizes.",
+  newer_version: "This conversation was saved by a newer Edge version. Update Edge to open it.",
+  unrecognized_format: "This conversation's file is not in a format Edge recognizes.",
 }
 
 export class SessionStorageFailed extends Schema.TaggedError<SessionStorageFailed>()("SessionStorageFailed", {
@@ -113,8 +113,8 @@ export const ModelDefaultsFailure = Schema.Literal("unreadable", "unwritable")
 export type ModelDefaultsFailure = typeof ModelDefaultsFailure.Type
 
 const modelDefaultsFailures: { readonly [Failure in ModelDefaultsFailure]: string } = {
-  unreadable: "Saved model defaults could not be read. Check access to the Magnitude configuration.",
-  unwritable: "Model defaults could not be saved. Check access to the Magnitude configuration and try again.",
+  unreadable: "Saved model defaults could not be read. Check access to the Edge configuration.",
+  unwritable: "Model defaults could not be saved. Check access to the Edge configuration and try again.",
 }
 
 export class ModelDefaultsFailed extends Schema.TaggedError<ModelDefaultsFailed>()("ModelDefaultsFailed", {

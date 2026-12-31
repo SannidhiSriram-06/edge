@@ -77,7 +77,7 @@ export const runMacInstallerCommand = (payload: string, version: string) => Effe
     return yield* new ApplicationUpdateFailed({ message })
   }
   if (request.continuation._tag === "Foreground") return yield* continuation.replace(join(request.bundle, "Contents/Resources/magnitude"), request.continuation.arguments, process.env)
-  if (request.continuation._tag === "Desktop") return yield* continuation.replace(join(request.bundle, "Contents/MacOS/Magnitude"),
+  if (request.continuation._tag === "Desktop") return yield* continuation.replace(join(request.bundle, "Contents/MacOS/Edge"),
     request.continuation.showWindow ? [] : ["--background"], process.env)
-  yield* Effect.sync(() => { process.stdout.write(result._tag === "Installed" ? "The Magnitude update was installed.\n" : "Application update recovery completed.\n") })
+  yield* Effect.sync(() => { process.stdout.write(result._tag === "Installed" ? "The Edge update was installed.\n" : "Application update recovery completed.\n") })
 }).pipe(Effect.mapError(error => new ApplicationUpdateFailed({ message: error.message })))

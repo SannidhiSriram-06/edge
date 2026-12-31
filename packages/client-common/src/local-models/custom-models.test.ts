@@ -175,7 +175,7 @@ const candidate = (overrides: Partial<DrafterCandidate>): DrafterCandidate => ({
     commit: "main",
     path: HuggingFaceArtifactSelectorSchema.make("Setup-Model-DFlash.gguf"),
   },
-  name: "Edge DFlash for Setup Model",
+  name: "Magnitude DFlash for Setup Model",
   label: "Trained for Setup Model",
   sizeBytes: 900_000_000,
   lineage: "Lineage",

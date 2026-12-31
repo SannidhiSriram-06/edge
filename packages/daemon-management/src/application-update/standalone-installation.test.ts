@@ -273,7 +273,7 @@ describe.skipIf(process.platform === "win32")("standalone installation", () => {
     expect(result._tag).toBe("Left")
     if (result._tag === "Left") {
       expect(result.left.message).toContain("currently running")
-      expect(result.left.message).toContain("magnitude update")
+      expect(result.left.message).toContain("edge update")
     }
     expect((await readdir(installation)).sort()).toEqual(["1.0.0", "current"])
   })
@@ -318,9 +318,9 @@ describe("Windows standalone staging lock handling", () => {
       fileOps: h.fileOps,
     }).pipe(Effect.flip))
     expect(h.getRenameAttempts()).toBe(4)
-    expect(error.message).toContain("running Magnitude process")
+    expect(error.message).toContain("running Edge process")
     expect(error.message).toContain("antivirus")
-    expect(error.message).toContain("magnitude update")
+    expect(error.message).toContain("edge update")
     expect(error.message).toContain("EPERM")
     expect(error.message.length).toBeLessThanOrEqual(500)
     // Best-effort cleanup attempted on staging after rename failure.
@@ -368,7 +368,7 @@ describe("Windows standalone staging lock handling", () => {
     // Never proceeded to rename after target removal failed.
     expect(h.getRenameAttempts()).toBe(0)
     expect(error.message).toContain(h.target)
-    expect(error.message).toContain("running Magnitude process")
+    expect(error.message).toContain("running Edge process")
     expect(error.message).toContain("EPERM")
   })
 

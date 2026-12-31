@@ -54,9 +54,9 @@ const installationError = (
 export const acquisitionError = (baseUrl: string) => (cause: ReleaseAcquisitionError) => {
   if (cause.stage !== "download") return installationError("acquire", cause.message)
   const explanation = explainRequestFailure(cause, baseUrl, /endpoint returned HTTP (404|410)$/.test(cause.message)
-    ? "This release isn't available for download. Update Magnitude, or try again later." : undefined)
+    ? "This release isn't available for download. Update Edge, or try again later." : undefined)
   // The download already retried what was transient; what remains won't change on a restart.
-  return installationError("acquire", `Magnitude couldn't download its inference engine ${explanation}`, !cause.transient)
+  return installationError("acquire", `Edge couldn't download its inference engine ${explanation}`, !cause.transient)
 }
 
 const executableName = () =>

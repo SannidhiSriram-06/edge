@@ -70,7 +70,7 @@ try {
     if (process.platform !== 'darwin') {
       const nativeImage = await app.evaluate(async ({desktopCapturer}) => {
         const sources=await desktopCapturer.getSources({types:['window'],thumbnailSize:{width:1280,height:900}})
-        return sources.find(source=>source.name==='Magnitude')?.thumbnail.toPNG().toString('base64')
+        return sources.find(source=>source.name==='Edge')?.thumbnail.toPNG().toString('base64')
       })
       if (nativeImage) await writeFile(join(output,`${theme}-native.png`),Buffer.from(nativeImage,'base64'))
     }

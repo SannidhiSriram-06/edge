@@ -39,6 +39,6 @@ const run = Effect.scoped(Effect.gen(function* () {
   }, catch: () => new ReleasePublicationFailed({ stage: "database" }) }), pool => Effect.promise(() => pool.end()))
   const envelopes = yield* publishHostedRelease({ artifacts: manifests, keyId: PublisherKeyId.make("magnitude-2026-01"), privateKey,
   }).pipe(Effect.provideService(ReleasePublicationStore, postgresReleasePublicationStore(pool, "magnitude_distribution", new Map([["magnitude-2026-01", publicKey]]))))
-  yield* Effect.logInfo("Accepted desktop release published to Magnitude", { version, artifacts: envelopes.length })
+  yield* Effect.logInfo("Accepted desktop release published to Edge", { version, artifacts: envelopes.length })
 }))
 BunRuntime.runMain(run.pipe(Effect.provide([BunContext.layer, FetchHttpClient.layer])))

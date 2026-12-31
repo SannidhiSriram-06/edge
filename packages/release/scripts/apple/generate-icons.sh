@@ -8,5 +8,5 @@ resources=packages/release/resources/macos
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$resources"
-/usr/bin/swift packages/release/scripts/apple/render-iconset.swift assets/brand/icon-tile.svg "$scratch/Magnitude.iconset"
-/usr/bin/iconutil -c icns "$scratch/Magnitude.iconset" -o "$resources/Magnitude.icns"
+/usr/bin/swift packages/release/scripts/apple/render-iconset.swift assets/brand/icon-tile.svg "$scratch/Edge.iconset"
+/usr/bin/iconutil -c icns "$scratch/Edge.iconset" -o "$resources/Edge.icns"

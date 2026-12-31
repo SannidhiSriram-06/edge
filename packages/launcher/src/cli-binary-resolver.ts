@@ -27,18 +27,18 @@ export const cliBinaryResolverLayer = (location: DesktopLocation) => Layer.effec
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const unavailable = () => new CliBinaryUnavailable({
-    reason: "Magnitude desktop is not installed or its bundled CLI is unavailable. Download and install Magnitude from https://magnitude.dev, then run this command again.",
+    reason: "Edge desktop is not installed or its bundled CLI is unavailable. Download and install Edge from https://magnitude.dev, then run this command again.",
   })
   const resolve = Effect.gen(function* () {
     if (!["darwin", "linux", "win32"].includes(location.platform)) return yield* unavailable()
     const applications = Option.match(location.application, {
       onSome: application => [application],
       onNone: () => location.platform === "darwin"
-        ? ["/Applications/Magnitude.app", path.join(location.home, "Applications", "Magnitude.app")]
+        ? ["/Applications/Edge.app", path.join(location.home, "Applications", "Edge.app")]
         : location.platform === "linux" ? ["/usr/bin/magnitude-desktop"]
         : Option.match(location.localAppData, {
           onNone: () => [],
-          onSome: directory => [path.join(directory, "Programs", "Magnitude", "Magnitude.exe")],
+          onSome: directory => [path.join(directory, "Programs", "Edge", "Edge.exe")],
         }),
     })
     for (const application of applications) {
@@ -48,7 +48,7 @@ export const cliBinaryResolverLayer = (location: DesktopLocation) => Layer.effec
         : location.platform === "linux" && application === "/usr/bin/magnitude-desktop"
         ? "/usr/lib/magnitude-desktop/resources/magnitude"
         : path.join(path.dirname(application), "resources", location.platform === "win32" ? "magnitude.exe" : "magnitude")
-      const appExecutable = location.platform === "darwin" ? path.join(application, "Contents", "MacOS", "Magnitude") : application
+      const appExecutable = location.platform === "darwin" ? path.join(application, "Contents", "MacOS", "Edge") : application
       const usable = yield* Effect.forEach([appExecutable, executable], file => fs.stat(file).pipe(
         Effect.flatMap(info => info.type === "File" && (location.platform === "win32" || (info.mode & 0o111) !== 0) ? fs.access(file).pipe(Effect.as(true)) : Effect.succeed(false)),
         Effect.catchAll(() => Effect.succeed(false)),

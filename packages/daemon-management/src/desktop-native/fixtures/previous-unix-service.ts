@@ -1,4 +1,4 @@
-/** Compile as magnitude-service inside an isolated releases/acn tree for hung-service acceptance. */
+/** Compile as edge-service inside an isolated releases/acn tree for hung-service acceptance. */
 import { Database } from "bun:sqlite"
 import { mkdir, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"

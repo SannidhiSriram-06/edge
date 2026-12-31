@@ -44,7 +44,7 @@ describe("loading models again across updates and Headless <-> Desktop handoffs"
       readModels: () => Effect.succeed([resident]),
     }).pipe(Effect.provide(BunContext.layer)))
 
-    // 2. Waiting `magnitude serve` polls Desktop before Desktop finishes resuming — must NOT clobber the pending Headless handoff!
+    // 2. Waiting `edge serve` polls Desktop before Desktop finishes resuming — must NOT clobber the pending Headless handoff!
     await Effect.runPromise(recordResidentModels("http://127.0.0.1:1", directory, "Desktop", {
       preservePendingHandoff: true,
       readModels: () => Effect.succeed([]),

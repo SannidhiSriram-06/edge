@@ -43,14 +43,14 @@ describe("Edge app distribution", () => {
     const names = [...MACOS_REQUIRED_FILES.map((name) => `Edge.app/${name}`), "Edge.app/Contents/CodeResources"]
     await makeArchive(names.map((name) => ({ name })))
     for (const name of names) expect(await readFile(join(root, "extracted", name), "utf8")).toBe(name)
-    expect((await stat(join(root, "extracted/Edge.app/Contents/MacOS/magnitude-service"))).mode & 0o777).toBe(0o755)
+    expect((await stat(join(root, "extracted/Edge.app/Contents/MacOS/edge-service"))).mode & 0o777).toBe(0o755)
   })
   it.each([
     [[{ name: "../escape" }]],
     [[{ name: "Edge.app/Contents/link", type: "symlink" as const }]],
     [[{ name: "Edge.app/Contents/A" }, { name: "Edge.app/Contents/a" }]],
     [[{ name: "Edge.app/Contents/é" }, { name: "Edge.app/Contents/é" }]],
-    [[{ name: "bin/magnitude-service" }]],
+    [[{ name: "bin/edge-service" }]],
   ])("rejects unsafe or obsolete app archives: %j", async (entries) => {
     await expect(makeArchive(entries)).rejects.toThrow()
   })

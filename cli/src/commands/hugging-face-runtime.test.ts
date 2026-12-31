@@ -13,8 +13,8 @@ describe("models show with a named version that doesn't run here", () => {
   it("explains a too-large version, how to force it, and the recommended version", () => {
     const inspection = makeInspection({ selectedVersion: Option.some("Q8_K_P") })
     expect(acquisitionHint(inspection)).toBe([
-      `Q8_K_P needs 8.6 GB more memory than this computer can provide. Download it anyway with: magnitude models pull ${TEST_REPOSITORY}:Q8_K_P --force`,
-      `The recommended version is Q4_K_P. Download: magnitude models pull ${TEST_REPOSITORY}:Q4_K_P`,
+      `Q8_K_P needs 8.6 GB more memory than this computer can provide. Download it anyway with: edge models pull ${TEST_REPOSITORY}:Q8_K_P --force`,
+      `The recommended version is Q4_K_P. Download: edge models pull ${TEST_REPOSITORY}:Q4_K_P`,
     ].join("\n"))
     expect(renderInspection({ inspection, drafters: [], models: [], memory: "Device" })).not.toContain("No version of this model runs")
   })
@@ -22,8 +22,8 @@ describe("models show with a named version that doesn't run here", () => {
   it("explains an unsupported version with its reasons and points to the recommended version", () => {
     const hint = acquisitionHint(makeInspection({ selectedVersion: Option.some("Q2_K_P") }))
     expect(hint).toBe([
-      "Magnitude can't run Q2_K_P: Uses Q2_K weights, which Magnitude doesn't support yet.",
-      `The recommended version is Q4_K_P. Download: magnitude models pull ${TEST_REPOSITORY}:Q4_K_P`,
+      "Edge can't run Q2_K_P: Uses Q2_K weights, which Edge doesn't support yet.",
+      `The recommended version is Q4_K_P. Download: edge models pull ${TEST_REPOSITORY}:Q4_K_P`,
     ].join("\n"))
   })
 
@@ -35,7 +35,7 @@ describe("models show with a named version that doesn't run here", () => {
     expect(acquisitionHint(withoutRecommendation).split("\n").at(-1)).toBe("Other versions run here; see the table above.")
     const nothingRuns = makeInspection({ selectedVersion: Option.some("Q8_K_P"), versions: [tooLarge!, unsupported!] })
     expect(acquisitionHint(nothingRuns).split("\n")).toEqual([
-      `Q8_K_P needs 8.6 GB more memory than this computer can provide. Download it anyway with: magnitude models pull ${TEST_REPOSITORY}:Q8_K_P --force`,
+      `Q8_K_P needs 8.6 GB more memory than this computer can provide. Download it anyway with: edge models pull ${TEST_REPOSITORY}:Q8_K_P --force`,
       "No version of this model runs on this computer.",
     ])
   })
@@ -52,7 +52,7 @@ describe("models show with a named version that doesn't run here", () => {
 
   it("keeps the download hint for a named version that fits", () => {
     expect(acquisitionHint(makeInspection({ selectedVersion: Option.some("Q6_K_P") })))
-      .toBe(`Download: magnitude models pull ${TEST_REPOSITORY}:Q6_K_P`)
+      .toBe(`Download: edge models pull ${TEST_REPOSITORY}:Q6_K_P`)
   })
 
   it("reports that assessment couldn't complete instead of claiming nothing runs when versions are unassessed", () => {
@@ -65,7 +65,7 @@ describe("models show with a named version that doesn't run here", () => {
     })
     const allHint = acquisitionHint(allUnassessed)
     expect(allHint).toBe(
-      `Magnitude couldn't assess any version of this model on this computer. Download a version anyway with: magnitude models pull ${TEST_REPOSITORY}:<VERSION> --force`,
+      `Edge couldn't assess any version of this model on this computer. Download a version anyway with: edge models pull ${TEST_REPOSITORY}:<VERSION> --force`,
     )
     expect(allHint).not.toContain("No version of this model runs")
     expect(renderInspection({ inspection: allUnassessed, drafters: [], models: [], memory: "Device" }))
@@ -76,7 +76,7 @@ describe("models show with a named version that doesn't run here", () => {
       versions: [unassessedQ4, tooLarge!],
     })
     expect(acquisitionHint(partialUnassessed)).toBe(
-      `Magnitude couldn't assess some versions of this model on this computer. Download a version anyway with: magnitude models pull ${TEST_REPOSITORY}:<VERSION> --force`,
+      `Edge couldn't assess some versions of this model on this computer. Download a version anyway with: edge models pull ${TEST_REPOSITORY}:<VERSION> --force`,
     )
 
     const selectedUnassessed = makeInspection({
@@ -84,7 +84,7 @@ describe("models show with a named version that doesn't run here", () => {
       versions: [unassessedQ4, unassessedQ8],
     })
     expect(acquisitionHint(selectedUnassessed)).toBe(
-      `Magnitude couldn't assess Q4_K_P on this computer. Download it anyway with: magnitude models pull ${TEST_REPOSITORY}:Q4_K_P --force`,
+      `Edge couldn't assess Q4_K_P on this computer. Download it anyway with: edge models pull ${TEST_REPOSITORY}:Q4_K_P --force`,
     )
 
     const selectedTooLargeWithUnassessedPeer = makeInspection({
@@ -92,8 +92,8 @@ describe("models show with a named version that doesn't run here", () => {
       versions: [unassessedQ4, tooLarge!],
     })
     expect(acquisitionHint(selectedTooLargeWithUnassessedPeer).split("\n")).toEqual([
-      `Q8_K_P needs 8.6 GB more memory than this computer can provide. Download it anyway with: magnitude models pull ${TEST_REPOSITORY}:Q8_K_P --force`,
-      "Magnitude couldn't assess other versions of this model on this computer.",
+      `Q8_K_P needs 8.6 GB more memory than this computer can provide. Download it anyway with: edge models pull ${TEST_REPOSITORY}:Q8_K_P --force`,
+      "Edge couldn't assess other versions of this model on this computer.",
     ])
   })
 })
@@ -104,7 +104,7 @@ describe("adding a Hugging Face version through pull", () => {
       versions: [{ ...recommended!, assessment: Option.some(fitsAssessment()) }],
     })
     expect(acquisitionHint(inspection))
-      .toBe(`Download: magnitude models pull ${TEST_REPOSITORY}:Q4_K_P`)
+      .toBe(`Download: edge models pull ${TEST_REPOSITORY}:Q4_K_P`)
   })
 
   const addedResult = (outcome: "Started" | "AlreadyOnThisComputer", versionRequested = false): PullResult => ({
@@ -125,21 +125,21 @@ describe("adding a Hugging Face version through pull", () => {
       `Downloading ${TEST_REPOSITORY}:Q4_K_P (the recommended version)`,
       "Drafter: none",
       `Model ID: ${catalogModel}`,
-      `Check progress: magnitude models show ${catalogModel}`,
+      `Check progress: edge models show ${catalogModel}`,
       "",
     ].join("\n"))
     expect(renderPull(addedResult("Started", true))).toBe([
       `Downloading ${TEST_REPOSITORY}:Q4_K_P`,
       "Drafter: none",
       `Model ID: ${catalogModel}`,
-      `Check progress: magnitude models show ${catalogModel}`,
+      `Check progress: edge models show ${catalogModel}`,
       "",
     ].join("\n"))
     expect(renderPull(addedResult("AlreadyOnThisComputer"))).toBe([
       `${TEST_REPOSITORY}:Q4_K_P (the recommended version) is already on this computer. Nothing to download.`,
       "Drafter: none",
       `Model ID: ${catalogModel}`,
-      `Load it: magnitude models load ${catalogModel}`,
+      `Load it: edge models load ${catalogModel}`,
       "",
     ].join("\n"))
   })
@@ -178,7 +178,7 @@ describe("downloading one model part", () => {
     expect(syncLocalModel).not.toHaveBeenCalled()
     expect(renderPull(result)).toBe([
       `Downloading only the image input for ${catalogModel}`,
-      `Check progress: magnitude models show ${catalogModel}`,
+      `Check progress: edge models show ${catalogModel}`,
       "",
     ].join("\n"))
     expect(await Effect.runPromise(pullJson.encode(result)))
@@ -261,7 +261,7 @@ describe("Hugging Face search sort and filter", () => {
       filter: { fitsOnly: true, minSpeed: 40 },
     }))
     expect(sorted.response.results.map(result => result.repository)).toEqual(["org/fast-gguf"])
-    const nextPage = "More results: magnitude models search --more page-2 --limit 10 --sort speed --fits --min-speed 40 -- 'qwen test'"
+    const nextPage = "More results: edge models search --more page-2 --limit 10 --sort speed --fits --min-speed 40 -- 'qwen test'"
     expect(renderSearch(sorted).trimEnd().split("\n").at(-1)).toBe(nextPage)
 
     const empty = await Effect.runPromise(readSearch(client, "qwen test", Option.some(10), Option.none(), {
@@ -269,7 +269,7 @@ describe("Hugging Face search sort and filter", () => {
     }))
     expect(renderSearch(empty)).toBe([
       "No models on this page match the selected filters.",
-      "More results: magnitude models search --more page-2 --limit 10 --min-speed 100 -- 'qwen test'",
+      "More results: edge models search --more page-2 --limit 10 --min-speed 100 -- 'qwen test'",
       "",
     ].join("\n"))
   })
@@ -298,7 +298,7 @@ describe("Hugging Face search sort and filter", () => {
     ))
     expect(exit._tag).toBe("Failure")
     if (exit._tag === "Failure") {
-      expect(String(exit.cause)).toContain(`Magnitude couldn't find a drafter at ${reference}`)
+      expect(String(exit.cause)).toContain(`Edge couldn't find a drafter at ${reference}`)
       expect(String(exit.cause)).not.toContain("URIError")
     }
   })

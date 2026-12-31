@@ -79,7 +79,7 @@ describe.skipIf(process.platform === "win32")("owned service child", () => {
   it("reports spawn failure as a typed outcome", async () => {
     await run(Effect.scoped(Effect.gen(function* () {
       const spawner = yield* makeUnixOwnedChildSpawner
-      const result = yield* spawner.spawn({ output: "DiagnosticTail" as const, logFile: Option.none(), executable: "/missing/magnitude-service", arguments: [], environment: {} }).pipe(Effect.either)
+      const result = yield* spawner.spawn({ output: "DiagnosticTail" as const, logFile: Option.none(), executable: "/missing/edge-service", arguments: [], environment: {} }).pipe(Effect.either)
       expect(result._tag === "Left" && result.left._tag).toBe("OwnedChildSpawnFailed")
     })))
   })

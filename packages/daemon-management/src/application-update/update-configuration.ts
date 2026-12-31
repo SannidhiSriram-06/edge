@@ -28,5 +28,5 @@ export const readInstalledUpdateConfiguration = (resources: string) => Effect.ge
   return yield* decodeApplicationUpdateConfiguration(input)
 }).pipe(Effect.mapError(() => new InstalledUpdateConfigurationFailed()))
 export class InstalledUpdateConfigurationFailed extends Schema.TaggedError<InstalledUpdateConfigurationFailed>()("InstalledUpdateConfigurationFailed", {}) {
-  override get message() { return "The installed application update configuration could not be read. Reinstall Magnitude." }
+  override get message() { return "The installed application update configuration could not be read. Reinstall Edge." }
 }

@@ -136,7 +136,7 @@ describe("version selector helpers", () => {
     expect(Option.isNone(versionSwitchInstruction(Option.some("InPlace"), "0.3.19", "0.3.16"))).toBe(true)
     expect(Option.isNone(versionSwitchInstruction(Option.some("LinuxTerminal"), "0.3.19", "0.3.20"))).toBe(true)
     const linuxDowngrade = versionSwitchInstruction(Option.some("LinuxTerminal"), "0.3.19", "0.3.16")
-    expect(Option.isSome(linuxDowngrade) && linuxDowngrade.value.command).toBe("magnitude update install 0.3.16")
+    expect(Option.isSome(linuxDowngrade) && linuxDowngrade.value.command).toBe("edge update install 0.3.16")
     const dockerSwitch = versionSwitchInstruction(Option.some("Docker"), "0.3.19", "0.3.16")
     expect(Option.isSome(dockerSwitch) && dockerSwitch.value.command).toBe("docker pull magnitudedev/magnitude:0.3.16")
   })

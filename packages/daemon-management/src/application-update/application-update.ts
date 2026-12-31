@@ -82,10 +82,10 @@ export interface ApplicationUpdate {
 export const ApplicationUpdate = Context.GenericTag<ApplicationUpdate>("@magnitudedev/daemon-management/ApplicationUpdate")
 
 export const pinnedUpdateRefusal = (version: string) =>
-  `Magnitude is pinned to ${version}. Run \`magnitude update unpin\` to resume updates, or \`magnitude update install <version>\` to switch versions.`
+  `Edge is pinned to ${version}. Run \`edge update unpin\` to resume updates, or \`edge update install <version>\` to switch versions.`
 
 export const linuxDesktopDowngradeRefusal = (version: string) =>
-  `Downgrading the Linux desktop package requires a terminal with sudo. Stop Magnitude and run \`magnitude update install ${version}\` (or \`curl -fsSL https://magnitude.dev/install.sh | sh -s -- --desktop --version ${version}\`).`
+  `Downgrading the Linux desktop package requires a terminal with sudo. Stop Edge and run \`edge update install ${version}\` (or \`curl -fsSL https://magnitude.dev/install.sh | sh -s -- --desktop --version ${version}\`).`
 
 /** Why `version` is held back from unattended updates, if it failed here; holds saved without a reason were failed installs. */
 export const heldUpdateFailure = (store: PreparedUpdateStore, version: string) => store.hold.pipe(
@@ -139,7 +139,7 @@ export const makeApplicationUpdate = (
   })
   const gate = yield* Effect.makeSemaphore(1)
   let transferWorker: Option.Option<Fiber.RuntimeFiber<void, never>> = Option.none()
-  const closed = new ApplicationUpdateFailed({ message: "Magnitude is quitting." })
+  const closed = new ApplicationUpdateFailed({ message: "Edge is quitting." })
   const pinnedVersionOf = (current: State): Option.Option<string> =>
     current.preference._tag === "Known" ? current.preference.pinnedVersion : Option.none()
   const isPinned = (current: State) => Option.isSome(pinnedVersionOf(current))
@@ -235,7 +235,7 @@ export const makeApplicationUpdate = (
       Effect.catchAll(error => gate.withPermits(1)(SubscriptionRef.update(state, (latest): State =>
         latest.transfer._tag === "Closed" ? latest : { ...latest, transfer: { _tag: "Failed", message: error.message } }))),
       Effect.catchAllDefect(() => gate.withPermits(1)(SubscriptionRef.update(state, (latest): State =>
-        latest.transfer._tag === "Closed" ? latest : { ...latest, transfer: { _tag: "Failed", message: `Could not resolve Magnitude ${target.value}.` } }))),
+        latest.transfer._tag === "Closed" ? latest : { ...latest, transfer: { _tag: "Failed", message: `Could not resolve Edge ${target.value}.` } }))),
       Effect.ensuring(Effect.sync(() => { if (Option.contains(reconcilingPinned, target.value)) reconcilingPinned = Option.none() })),
       Effect.interruptible,
       Effect.forkIn(owner),
@@ -318,7 +318,7 @@ export const makeApplicationUpdate = (
     }
     if (downgradeMode === "Docker") {
       return yield* new ApplicationUpdateFailed({
-        message: `Magnitude in a container is updated by its image, not in place. Pull the image (docker pull magnitudedev/magnitude:${version}) and recreate the container.`,
+        message: `Edge in a container is updated by its image, not in place. Pull the image (docker pull magnitudedev/magnitude:${version}) and recreate the container.`,
       })
     }
     if (downgradeMode === "LinuxTerminal" && options.currentVersion !== undefined && !isNewerVersion(version, options.currentVersion)) {

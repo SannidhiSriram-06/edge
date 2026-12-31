@@ -5,13 +5,13 @@ export const MacFileIdentity = Schema.String.pipe(Schema.pattern(/^\d{1,20}:\d{1
 export type MacFileIdentity = typeof MacFileIdentity.Type
 export const MAC_UPDATE_PERMISSION_DENIED_CODE = "MAC_UPDATE_PERMISSION_DENIED"
 export const MAC_UPDATE_PERMISSION_DENIED_MESSAGE =
-  "Permission to replace Magnitude.app was denied by macOS App Management. Open Magnitude Desktop to install the update, or grant your terminal App Management permission in System Settings → Privacy & Security → App Management."
+  "Permission to replace Magnitude.app was denied by macOS App Management. Open Edge Desktop to install the update, or grant your terminal App Management permission in System Settings → Privacy & Security → App Management."
 
 export class MacUpdateFilesystemFailed extends Schema.TaggedError<MacUpdateFilesystemFailed>()("MacUpdateFilesystemFailed", {
   permissionDenied: Schema.optional(Schema.Boolean),
 }) {
   override get message() {
-    return this.permissionDenied ? MAC_UPDATE_PERMISSION_DENIED_MESSAGE : "Magnitude couldn't access its update files."
+    return this.permissionDenied ? MAC_UPDATE_PERMISSION_DENIED_MESSAGE : "Edge couldn't access its update files."
   }
 }
 const handle = Symbol("MacUpdateDirectory")

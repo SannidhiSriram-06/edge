@@ -3,7 +3,7 @@ import { Effect, Option } from "effect"
 import { makeUsageFetch, makeUsageObservation, makeUsageWebSocket } from "./serving-usage-observer"
 import type { ServingUsage, ServingUsageRecord } from "./serving-usage"
 const timings = { cache_n: 40, prompt_n: 60, predicted_n: 20, predicted_ms: 1000, time_to_first_token_ms: 150, parser_ms: 0, prompt_ms: 20, predicted_per_second: 20, predicted_per_token_ms: 50, prompt_per_second: 3000, prompt_per_token_ms: 1, sampler_ms: 0 }
-const chat = { model: "magnitude-local/model-a", usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, prompt_tokens_details: { cached_tokens: 40 } }, timings }
+const chat = { model: "edge-local/model-a", usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, prompt_tokens_details: { cached_tokens: 40 } }, timings }
 const responsesUsage = { input_tokens: 100, input_tokens_details: { cached_tokens: 40 }, output_tokens: 20, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 120 }
 const sink = () => {
   const records: ServingUsageRecord[] = []
@@ -25,9 +25,9 @@ it("does not mistake intermediate timing for terminal evidence", () => {
 it("measures first output rather than response creation", () => {
   let now = 100
   const observation = makeUsageObservation({ streaming: true, startedAt: 0, now: () => now })
-  observation.push({ type: "response.created", response: { model: "magnitude-local/model-a" } })
+  observation.push({ type: "response.created", response: { model: "edge-local/model-a" } })
   now = 200; observation.push({ type: "response.output_text.delta", delta: "hello" })
-  now = 1200; observation.push({ type: "response.completed", response: { model: "magnitude-local/model-a", usage: responsesUsage } })
+  now = 1200; observation.push({ type: "response.completed", response: { model: "edge-local/model-a", usage: responsesUsage } })
   expect(Option.getOrThrow(observation.finish())).toMatchObject({ model: "model-a", input: 100, cached: 40, output: 20, generationMs: 1000, firstTokenMs: 200, complete: true })
 })
 it("counts an Anthropic prompt's cache reads once and does not invent streaming cache evidence", () => {

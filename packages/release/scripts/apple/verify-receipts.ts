@@ -34,7 +34,7 @@ export const verifyAppleReceipts = (root: string, candidate?: string) => Effect.
       const descriptor = resolve(dirname(file), `${artifact.id}.artifact.json`)
       const metadata = yield* fs.readFileString(descriptor).pipe(Effect.flatMap(Schema.decodeUnknown(Schema.parseJson(ReleaseArtifactSchema))))
       if (metadata.id !== artifact.id || metadata.sha256 !== artifact.sha256 || (yield* sha256File(resolve(dirname(file), metadata.filename))) !== artifact.sha256) return yield* fail(`Apple accepted bytes changed for ${artifact.id}`)
-      if ((metadata.kind === "acn" || metadata.kind === "desktop") && !receipt.stapledApp) return yield* fail("Magnitude.app has no validated stapled ticket")
+      if ((metadata.kind === "acn" || metadata.kind === "desktop") && !receipt.stapledApp) return yield* fail("Edge.app has no validated stapled ticket")
       accepted.set(artifact.id, artifact.sha256)
     }
   }

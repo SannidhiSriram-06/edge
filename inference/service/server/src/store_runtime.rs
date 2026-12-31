@@ -1145,7 +1145,7 @@ fn resolve_requested_root(raw: &str) -> Result<PathBuf, InventoryError> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             std::fs::create_dir_all(path).map_err(|create_err| {
                 InventoryError::Io(format!(
-                    "Magnitude can't create {trimmed}: {create_err}. Choose a folder the Magnitude service can write to."
+                    "Edge can't create {trimmed}: {create_err}. Choose a folder the Edge service can write to."
                 ))
             })?;
             std::fs::canonicalize(path).map_err(|canon_err| {
@@ -1153,7 +1153,7 @@ fn resolve_requested_root(raw: &str) -> Result<PathBuf, InventoryError> {
             })
         }
         Err(error) => Err(InventoryError::Io(format!(
-            "Magnitude can't access {trimmed}: {error}. Choose a folder the Magnitude service can write to."
+            "Edge can't access {trimmed}: {error}. Choose a folder the Edge service can write to."
         ))),
     }
 }
@@ -1162,7 +1162,7 @@ fn ensure_writable(root: &Path) -> Result<(), InventoryError> {
     let probe = root.join(format!(".magnitude-write-check-{}", std::process::id()));
     std::fs::write(&probe, b"").map_err(|error| {
         InventoryError::Io(format!(
-            "Magnitude can't create or write files in {}: {error}. Choose a folder the Magnitude service can write to.",
+            "Edge can't create or write files in {}: {error}. Choose a folder the Edge service can write to.",
             root.display()
         ))
     })?;

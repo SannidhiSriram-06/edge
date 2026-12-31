@@ -181,7 +181,7 @@ const reasoningVariants = (model: HarnessConnectionSpec["models"][number]) => Ob
 
 export const openCodeProviderConfig = (models: HarnessConnectionSpec["models"], baseUrl = OPENAI_BASE_URL) => ({
   npm: OPENAI_COMPATIBLE_PACKAGE,
-  name: "Magnitude",
+  name: "Edge",
   options: { baseURL: baseUrl, apiKey: LOCAL_TOKEN },
   models: Object.fromEntries(models.map((model) => [model.id, {
     name: model.name,
@@ -228,14 +228,14 @@ export const makeOpenCodeConnector = (paths: HarnessConnectionPaths, baseUrl = O
   skillInstallationTarget: "shared-agents",
   configurationFiles: openCodeConfigurationFiles(paths),
   selectedModel: readOpenCodeConfiguration(paths).pipe(Effect.map((configuration) =>
-    magnitudeSelection(valueAt(configuration, ["model"]), "magnitude/"))),
+    magnitudeSelection(valueAt(configuration, ["model"]), "edge/"))),
   connect: (spec) => Effect.gen(function* () {
     const source = yield* readOr(paths.opencode, "{}\n")
     const previous = valueAt(yield* readOpenCodeConfiguration(paths), ["model"])
     const changes: Array<readonly [ReadonlyArray<string>, unknown]> = [[
-      ["provider", "magnitude"], openCodeProviderConfig(spec.models, baseUrl),
+      ["provider", "edge"], openCodeProviderConfig(spec.models, baseUrl),
     ]]
-    if (Option.isSome(spec.model)) changes.push([["model"], `magnitude/${spec.model.value}`])
+    if (Option.isSome(spec.model)) changes.push([["model"], `edge/${spec.model.value}`])
     yield* writeIfChanged(paths.opencode, source, updateJsonc(source, changes))
     return Option.map(spec.model, () => ({
       model: typeof previous === "string" ? Option.some(previous) : Option.none(),
@@ -243,15 +243,15 @@ export const makeOpenCodeConnector = (paths: HarnessConnectionPaths, baseUrl = O
   }),
   disconnect: (spec) => Effect.gen(function* () {
     const current = valueAt(yield* readOpenCodeConfiguration(paths), ["model"])
-    const restore = typeof current === "string" && current.startsWith("magnitude/") && Option.isSome(spec.restore)
+    const restore = typeof current === "string" && current.startsWith("edge/") && Option.isSome(spec.restore)
       ? spec.restore : Option.none()
     for (const file of openCodeConfigurationFiles(paths)) {
       const source = yield* readOr(file, "{}\n")
       const document = jsonObject(source)
       const model = valueAt(document, ["model"])
-      let next = valueAt(document, ["provider", "magnitude"]) === undefined
-        ? source : removeJsoncPaths(source, [["provider", "magnitude"]])
-      if (typeof model === "string" && model.startsWith("magnitude/") && Option.isSome(spec.restore)) {
+      let next = valueAt(document, ["provider", "edge"]) === undefined
+        ? source : removeJsoncPaths(source, [["provider", "edge"]])
+      if (typeof model === "string" && model.startsWith("edge/") && Option.isSome(spec.restore)) {
         next = removeJsoncPaths(next, [["model"]])
       }
       if (file === paths.opencode && Option.isSome(restore) && Option.isSome(restore.value.model)) {

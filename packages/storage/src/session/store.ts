@@ -40,9 +40,9 @@ export class SessionStoreIncompatible extends Data.TaggedError("SessionStoreInco
         return `Not a session file of this format or an earlier one: version ${version}, tables ${tables.length === 0 ? "none" : tables.join(", ")}`
       }
       case "NewerConfig":
-        return "Session contains settings from a newer Magnitude version"
+        return "Session contains settings from a newer Edge version"
       case "NewerEvent":
-        return `Session contains an event from a newer Magnitude version: ${this.reason.eventType} v${this.reason.version}`
+        return `Session contains an event from a newer Edge version: ${this.reason.eventType} v${this.reason.version}`
     }
   }
 

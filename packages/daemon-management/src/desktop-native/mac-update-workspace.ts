@@ -14,8 +14,8 @@ export { MacUpdateInstallationBusy }
 /** Staging left by another account can't be recovered or removed by this one; only an administrator can remove it. */
 export class MacUpdateForeignStaging extends Schema.TaggedError<MacUpdateForeignStaging>()("MacUpdateForeignStaging", { staging: Schema.String }) {
   override get message() {
-    return `Another macOS account left an unfinished Magnitude update at ${this.staging}. `
-      + `When nobody is installing Magnitude, an administrator can remove it with: sudo rm -rf '${this.staging}'`
+    return `Another macOS account left an unfinished Edge update at ${this.staging}. `
+      + `When nobody is installing Edge, an administrator can remove it with: sudo rm -rf '${this.staging}'`
   }
 }
 
@@ -35,7 +35,7 @@ export class MacUpdateForeignBundle extends Schema.TaggedError<MacUpdateForeignB
   override get message() {
     const owner = Option.match(this.owner, { onNone: () => "another macOS account", onSome: name => `another macOS account (${name})` })
     const who = Option.getOrElse(this.owner, () => "that account")
-    return `Magnitude at ${this.bundle} belongs to ${owner}, so this account can't update it. Ask ${who} to update Magnitude.`
+    return `Edge at ${this.bundle} belongs to ${owner}, so this account can't update it. Ask ${who} to update Edge.`
   }
 }
 

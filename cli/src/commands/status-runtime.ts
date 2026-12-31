@@ -163,7 +163,7 @@ const listeningAddress = (status: ServiceStatusPresentation) => {
 }
 
 export const renderStatus = (status: ServiceStatusPresentation): string => [
-  "Magnitude service",
+  "Edge service",
   `  Runtime         ${status.status}`,
   ...Option.match(status.retrying, { onNone: () => [], onSome: retry => [
     `  Retrying        ${retry.message} Trying again ${retry.inSeconds === 0 ? "now" : `in ${retry.inSeconds} s`}.`] }),
@@ -191,11 +191,11 @@ export const renderStatus = (status: ServiceStatusPresentation): string => [
   ...Option.match(status.reach, { onNone: () => [], onSome: reach => ["", ...renderServerReach(reach).map(line => `  ${line}`)] }),
   ...Option.match(status.imageNotice, { onNone: () => [], onSome: notice => ["", notice] }),
   ...Option.match(status.elsewhere, { onNone: () => [], onSome: other => other._tag === "OtherAccount" ? ["",
-    `Magnitude is running on this computer for another account (${other.account}). This account can't see or control it;`,
+    `Edge is running on this computer for another account (${other.account}). This account can't see or control it;`,
     "that account can quit it."]
-    : ["", "Another Magnitude is answering on this computer's port, outside this profile. This account can't see or control it."] }),
+    : ["", "Another Edge is answering on this computer's port, outside this profile. This account can't see or control it."] }),
   ...(Option.isNone(status.owner) && Option.isNone(status.elsewhere) ? [
-    "", "Not running", "Run `magnitude serve`, or open the Magnitude desktop app if it's installed.",
+    "", "Not running", "Run `edge serve`, or open the Edge desktop app if it's installed.",
   ] : []),
   "",
 ].join("\n")

@@ -23,7 +23,7 @@ describe("headless CLI entrypoint", () => {
   it("prints help and exits without a terminal", async () => {
     const result = await invoke([])
     expect(result.code).toBe(0)
-    expect(result.stdout).toContain("Usage: magnitude")
+    expect(result.stdout).toContain("Usage: edge")
     expect(result.stdout).toContain("models")
     expect(result.stdout).not.toMatch(/\x1b\[/)
     expect(result.stderr).toBe("")
@@ -69,7 +69,7 @@ describe("headless CLI entrypoint", () => {
       const result = await invoke(args, { MAGNITUDE_DEV_DATA_DIR: profile, MAGNITUDE_DEV_PORT: "11168" })
       expect(result).toEqual({
         code: 1, stdout: "",
-        stderr: "No Magnitude service is running. Run `magnitude serve`, or open the Magnitude desktop app if it's installed.\n",
+        stderr: "No Edge service is running. Run `edge serve`, or open the Edge desktop app if it's installed.\n",
       })
       await expect(stat(profile)).rejects.toMatchObject({ code: "ENOENT" })
     } finally { await rm(root, { recursive: true, force: true }) }

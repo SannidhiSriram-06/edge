@@ -19,7 +19,7 @@ export const makeMacCliLink = (options: {
   const fs = yield* FileSystem.FileSystem
   const lock = yield* Effect.makeSemaphore(1)
   const candidates = [...new Set([options.link, ...(options.path ?? "").split(":").filter(Boolean)
-    .map(directory => resolve(directory, "magnitude")).filter(path => path !== options.target)])]
+    .map(directory => resolve(directory, "edge")).filter(path => path !== options.target)])]
   // lstat also finds dangling links; unlinking a link never touches its former target.
   const readAt = (link: string) => Effect.tryPromise({ try: async (): Promise<CliLinkState> => {
     const info = await lstat(link).catch((error: NodeJS.ErrnoException) => {

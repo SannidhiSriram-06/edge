@@ -314,12 +314,12 @@ export const makeHarnessConnectionService = (options: HarnessConnectionOptions =
     const installation = yield* installed(connector)
     if (Option.isNone(installation)) return yield* failure("connect", `${connector.name} is not installed`, harness)
     const models = uniqueModels(yield* resolveModels)
-    if (models.length === 0) return yield* failure("connect", "No installed Magnitude models are available", harness)
+    if (models.length === 0) return yield* failure("connect", "No installed Edge models are available", harness)
     const requested = Option.isSome(connectOptions.model)
       ? Option.some(yield* canonicalModel(connectOptions.model.value))
       : Option.none<ProviderModelId>()
     if (Option.isSome(requested) && !containsModel(models, requested.value)) {
-      return yield* failure("connect", `Magnitude model is not installed: ${requested.value}`, harness)
+      return yield* failure("connect", `Edge model is not installed: ${requested.value}`, harness)
     }
     const manifest = yield* readManifest
     const existing = manifest.connections.find((entry) => entry.harness === harness)
@@ -427,10 +427,10 @@ export const makeHarnessConnectionService = (options: HarnessConnectionOptions =
       ? manifest.connections
       : manifest.connections.filter((entry) => entry.harness === harness)
     if (harness !== undefined && entries.length === 0) {
-      return yield* failure("sync", `${registry.get(harness).name} has no Magnitude harness connection`, harness)
+      return yield* failure("sync", `${registry.get(harness).name} has no Edge harness connection`, harness)
     }
     const models = uniqueModels(yield* resolveModels)
-    if (models.length === 0) return yield* failure("sync", "No installed Magnitude models are available", harness)
+    if (models.length === 0) return yield* failure("sync", "No installed Edge models are available", harness)
     yield* syncEntries(entries, models)
     return yield* list
   }).pipe(Effect.mapError((error) => error instanceof HarnessConnectionError
@@ -466,7 +466,7 @@ export const makeHarnessConnectionService = (options: HarnessConnectionOptions =
         Effect.orElseSucceed(() => false),
       ))
     if (stale.length === 0) return []
-    if (models.length === 0) return yield* failure("sync", "No installed Magnitude models are available")
+    if (models.length === 0) return yield* failure("sync", "No installed Edge models are available")
     // Each connection syncs on its own: one harness that can't be synced never keeps the others stale.
     const outcomes = yield* Effect.forEach(stale, (entry) => syncEntries([entry], models).pipe(
       Effect.as(entry.harness),
@@ -539,7 +539,7 @@ export const makeHarnessConnectionService = (options: HarnessConnectionOptions =
       const models = uniqueModels(yield* resolveModels)
       const canonical = yield* canonicalModel(target.model)
       const model = models.find(candidate => candidate.id === canonical)
-      if (model === undefined) return yield* failure("describe", `Magnitude model is not installed: ${target.model}`, target.harness)
+      if (model === undefined) return yield* failure("describe", `Edge model is not installed: ${target.model}`, target.harness)
       return describeHarnessSetup({ ...target, models, model, updatedAt: DateTime.formatIso(yield* DateTime.now) })
     })).pipe(Effect.mapError((error) => error instanceof HarnessConnectionError ? error : failure("describe", String(error), target.harness))),
   } satisfies HarnessConnection

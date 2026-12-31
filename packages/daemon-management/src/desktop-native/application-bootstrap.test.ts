@@ -15,10 +15,10 @@ describe("application bootstrap selection", () => {
     try {
       const resourcesDirectory = join(root, "Edge Test.app", "Contents", "Resources")
       await mkdir(resourcesDirectory, { recursive: true })
-      await writeFile(join(resourcesDirectory, "magnitude"), "fixture")
-      await symlink(join(resourcesDirectory, "magnitude"), join(root, "first"))
-      await symlink(join(root, "first"), join(root, "magnitude"))
-      const runtime = await Effect.runPromise(resolveInstalledApplicationRuntime(join(root, "magnitude"), "darwin").pipe(Effect.provide(NodeContext.layer)))
+      await writeFile(join(resourcesDirectory, "edge"), "fixture")
+      await symlink(join(resourcesDirectory, "edge"), join(root, "first"))
+      await symlink(join(root, "first"), join(root, "edge"))
+      const runtime = await Effect.runPromise(resolveInstalledApplicationRuntime(join(root, "edge"), "darwin").pipe(Effect.provide(NodeContext.layer)))
       expect(runtime._tag).toBe("Installed")
       // macOS canonicalizes /var to /private/var when resolving the fixture.
       expect(runtime.resourcesDirectory.endsWith("Edge Test.app/Contents/Resources")).toBe(true)
@@ -34,11 +34,11 @@ describe("application bootstrap selection", () => {
       const version = join(root, "cli", "1.0.0")
       await mkdir(version, { recursive: true })
       await mkdir(join(root, "bin"))
-      await writeFile(join(version, "magnitude"), "")
-      await symlink(join(version, "magnitude"), join(root, "bin", "magnitude"))
-      const resolve = () => Effect.runPromise(resolveInstalledApplicationRuntime(join(root, "bin", "magnitude"), "linux").pipe(Effect.either, Effect.provide(NodeContext.layer)))
+      await writeFile(join(version, "edge"), "")
+      await symlink(join(version, "edge"), join(root, "bin", "edge"))
+      const resolve = () => Effect.runPromise(resolveInstalledApplicationRuntime(join(root, "bin", "edge"), "linux").pipe(Effect.either, Effect.provide(NodeContext.layer)))
       expect((await resolve())._tag).toBe("Left")
-      await writeFile(join(version, "magnitude-service"), "")
+      await writeFile(join(version, "edge-service"), "")
       const resolved = await resolve()
       expect(resolved._tag === "Right" && resolved.right).toEqual({ _tag: "Installed", resourcesDirectory: version, layout: "Standalone" })
     } finally {
@@ -91,9 +91,9 @@ describe("application bootstrap selection", () => {
   })
 
   it.each([
-    ["darwin", "/Applications/Edge.app/Contents/Resources", "/Applications/Edge.app/Contents/Resources/magnitude-service"],
-    ["linux", "/usr/lib/magnitude-desktop/resources", "/usr/lib/magnitude-desktop/resources/magnitude-service"],
-    ["win32", "C:\\Users\\Test User\\Edge\\resources", "C:\\Users\\Test User\\Edge\\resources\\magnitude-service.exe"],
+    ["darwin", "/Applications/Edge.app/Contents/Resources", "/Applications/Edge.app/Contents/Resources/edge-service"],
+    ["linux", "/usr/lib/magnitude-desktop/resources", "/usr/lib/magnitude-desktop/resources/edge-service"],
+    ["win32", "C:\\Users\\Test User\\Edge\\resources", "C:\\Users\\Test User\\Edge\\resources\\edge-service.exe"],
   ])("uses matched installed resources on %s", (platform, resourcesDirectory, executable) => {
     const runtime: ApplicationRuntime = { _tag: "Installed", resourcesDirectory, layout: "Desktop" }
     const environment = Object.freeze({ KEEP: "unchanged", MAGNITUDE_ICN_PATH: "/explicit/engine" })

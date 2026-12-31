@@ -34,14 +34,14 @@ export const resolveInstalledApplicationRuntime = (executable: string, platform:
   const resourcesDirectory = path.dirname(resolved)
   const name = path.basename(resolved)
   const resources = path.basename(resourcesDirectory)
-  const command = platform === "win32" ? "magnitude.exe" : "magnitude"
+  const command = platform === "win32" ? "magnitude.exe" : "edge"
   const desktop = platform === "darwin"
-    ? name === "magnitude" && resources === "Resources" && path.basename(path.dirname(resourcesDirectory)) === "Contents"
+    ? name === "edge" && resources === "Resources" && path.basename(path.dirname(resourcesDirectory)) === "Contents"
       && path.dirname(path.dirname(resourcesDirectory)).endsWith(".app")
     : name === command && resources === "resources"
   if (desktop) return { _tag: "Installed", resourcesDirectory, layout: "Desktop" } satisfies ApplicationRuntime
   const standalone = name === command && path.basename(path.dirname(resourcesDirectory)) === "cli"
-    && (yield* fs.exists(path.join(resourcesDirectory, platform === "win32" ? "magnitude-service.exe" : "magnitude-service")).pipe(Effect.orElseSucceed(() => false)))
+    && (yield* fs.exists(path.join(resourcesDirectory, platform === "win32" ? "edge-service.exe" : "edge-service")).pipe(Effect.orElseSucceed(() => false)))
   if (standalone) return { _tag: "Installed", resourcesDirectory, layout: "Standalone" } satisfies ApplicationRuntime
   return yield* new ApplicationRuntimeUnavailable({ message: "This command is not inside a complete Edge installation. Reinstall Edge." })
 })
@@ -94,7 +94,7 @@ export const applicationServiceCommand = (options: {
     output: options.output,
     logFile: Option.some(path.join(profile.dataDirectory, "logs", "service.log")),
     executable: runtime._tag === "Installed"
-      ? path.join(runtime.resourcesDirectory, platform === "win32" ? "magnitude-service.exe" : "magnitude-service")
+      ? path.join(runtime.resourcesDirectory, platform === "win32" ? "edge-service.exe" : "edge-service")
       : environment.MAGNITUDE_BUN_PATH ?? "bun",
     arguments: [...(runtime._tag === "Installed" ? [] : ["--use-system-ca", path.join(runtime.repository, "packages/acn/src/binary.ts")]),
       "serve", "--data-dir", profile.dataDirectory, "--port", String(profile.port)],

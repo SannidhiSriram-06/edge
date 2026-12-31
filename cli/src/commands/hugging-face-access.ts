@@ -9,7 +9,7 @@ import {
 } from "@magnitudedev/sdk"
 import { Option } from "effect"
 
-export const HUGGING_FACE_LOGIN_COMMAND = "magnitude hf login"
+export const HUGGING_FACE_LOGIN_COMMAND = "edge hf login"
 
 /** What a gated repository needs, with the step that provides it from a terminal. */
 export const huggingFaceAccessText = (access: HuggingFaceAccess, repository: Option.Option<string>): string => {

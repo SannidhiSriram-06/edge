@@ -9,8 +9,8 @@ export const makeMacCliRegistration = (options: {
   readonly resourcesDirectory: string
   readonly environment: Readonly<Record<string, string>>
 }) => Effect.gen(function* () {
-  const link = yield* makeMacCliLink({ link: join(options.home, MAC_CLI_DIRECTORY, "magnitude"),
-    target: join(options.resourcesDirectory, "magnitude"), path: options.environment.PATH ?? "" })
+  const link = yield* makeMacCliLink({ link: join(options.home, MAC_CLI_DIRECTORY, "edge"),
+    target: join(options.resourcesDirectory, "edge"), path: options.environment.PATH ?? "" })
   const path = yield* makeMacCliPath(options.home, options.environment)
   const registration = yield* Effect.makeSemaphore(1)
   return {
@@ -27,5 +27,5 @@ export const makeMacCliRegistration = (options: {
 export const macCliRegistrationWarning = (install: Effect.Effect<void, CliLinkFailed>) => install.pipe(
   Effect.as(Option.none<string>()),
   Effect.catchAll(error => Effect.succeed(Option.some(
-    `Warning: ${error.message}\nTo use the magnitude command in a terminal, add ~/${MAC_CLI_DIRECTORY} to your PATH.`))),
+    `Warning: ${error.message}\nTo use the edge command in a terminal, add ~/${MAC_CLI_DIRECTORY} to your PATH.`))),
 )

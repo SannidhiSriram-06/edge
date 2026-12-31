@@ -538,7 +538,7 @@ fn collect_other_snapshot_blobs(
 }
 
 const EXTERNAL_READ_ONLY: &str =
-    "files outside Magnitude's model store are read-only and are never deleted";
+    "files outside Edge's model store are read-only and are never deleted";
 
 /// The hub a recognized Hugging Face snapshot belongs to: its files may resolve into the blob
 /// store the hub shares between repositories.

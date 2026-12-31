@@ -19,7 +19,7 @@ const browserCommand = (url: string): Effect.Effect<Option.Option<Command.Comman
       : Effect.succeed(process.env.DISPLAY || process.env.WAYLAND_DISPLAY ? Option.some(Command.make("xdg-open", url)) : Option.none())
 
 /**
- * A CLI-only installation has no desktop window to show: its app is the one `magnitude serve` serves to
+ * A CLI-only installation has no desktop window to show: its app is the one `edge serve` serves to
  * browsers, so it is opened in this computer's browser, or its address is printed where there is none.
  */
 const openInBrowser = Effect.gen(function* () {
@@ -28,17 +28,17 @@ const openInBrowser = Effect.gen(function* () {
     Effect.orElseSucceed(() => Option.none()))
   const running = Option.exists(snapshot, current => current.service._tag !== "Stopping" && current.service._tag !== "Stopped")
   const origin = Option.isSome(snapshot) ? snapshot.value.endpoint : desktopServiceOrigin
-  if (!running) return yield* new AppNotServing({ message: `Magnitude isn't running. Start \`magnitude serve\`, then open ${origin} in a browser or run \`magnitude app open\` again.` })
+  if (!running) return yield* new AppNotServing({ message: `Edge isn't running. Start \`edge serve\`, then open ${origin} in a browser or run \`edge app open\` again.` })
   const executor = yield* CommandExecutor.CommandExecutor
   const opened = yield* Option.match(yield* browserCommand(origin), {
     onNone: () => Effect.succeed(false),
     onSome: command => executor.exitCode(command).pipe(Effect.map(code => code === 0), Effect.orElseSucceed(() => false)),
   })
-  return opened ? `Opened Magnitude in your browser at ${origin}.\n`
-    : `Open ${origin} in a browser on this computer. To open it from another computer, see \`magnitude docs remote-access\`.\n`
+  return opened ? `Opened Edge in your browser at ${origin}.\n`
+    : `Open ${origin} in a browser on this computer. To open it from another computer, see \`edge docs remote-access\`.\n`
 }).pipe(Effect.provide(BunContext.layer))
 
-const showDesktopWindow = desktopApplication.ensure("ShowWindow").pipe(Effect.as("Opened Magnitude.\n"))
+const showDesktopWindow = desktopApplication.ensure("ShowWindow").pipe(Effect.as("Opened Edge.\n"))
 
 export const openApplication = () => runCommand({
   effect: isStandaloneInstallation.pipe(Effect.flatMap((cliOnly): Effect.Effect<string, unknown> => cliOnly ? openInBrowser : showDesktopWindow)),

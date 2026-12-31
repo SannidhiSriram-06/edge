@@ -8,7 +8,7 @@ import type { InferenceFetch } from "./inference-gateway"
 const object = (value: unknown): Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
 const count = Schema.decodeUnknownOption(Schema.Number.pipe(Schema.int(), Schema.nonNegative()))
 const json = Schema.decodeUnknownOption(Schema.parseJson(Schema.Unknown))
-const canonicalModel = (value: string) => ServingModelId.make(value.replace(/^(?:magnitude-local|anthropic-local)\//, ""))
+const canonicalModel = (value: string) => ServingModelId.make(value.replace(/^(?:edge-local|anthropic-local)\//, ""))
 
 /** Observes evidence only; never rewrites a request, response, or native counter. */
 export const makeUsageObservation = (options: {

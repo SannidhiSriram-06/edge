@@ -22,7 +22,7 @@ export const runLocalUpdateMaintenance = (options: {
   readonly stateDirectory: string
   readonly isolated: boolean
 }) => Effect.scoped(Effect.gen(function* () {
-  if (isDevelopmentBuild()) return yield* new ApplicationUpdateControlFailed({ message: "Application updates require an installed Magnitude application." })
+  if (isDevelopmentBuild()) return yield* new ApplicationUpdateControlFailed({ message: "Application updates require an installed Edge application." })
   const platform = yield* Schema.decodeUnknown(Schema.Literal("darwin", "linux", "win32"))(process.platform)
   const architecture = yield* Schema.decodeUnknown(Schema.Literal("arm64", "x64"))(process.arch)
   const runtime = yield* resolveInstalledApplicationRuntime(process.execPath, platform)
@@ -30,7 +30,7 @@ export const runLocalUpdateMaintenance = (options: {
   const targetVersion = options.targetVersion ?? Option.none<string>()
   if (container && (options.action === "install" || options.action === "download" || options.action === "discard" || options.action === "pin" || options.action === "unpin")) {
     const message = options.action === "install" && Option.isSome(targetVersion)
-      ? `Magnitude in a container is updated by its image, not in place. Pull the image (docker pull magnitudedev/magnitude:${targetVersion.value}) and recreate the container.`
+      ? `Edge in a container is updated by its image, not in place. Pull the image (docker pull magnitudedev/magnitude:${targetVersion.value}) and recreate the container.`
       : containerUpdateRefusal(containerImage(CLI_VERSION))
     return yield* new ApplicationUpdateControlFailed({ message })
   }
@@ -194,7 +194,7 @@ export const runLocalUpdateMaintenance = (options: {
         const state = yield* readPreparedUpdateState
         // While the installer runs, its record already says it was attempted; that is not yet a failure.
         return (yield* isUpdateInstallationActive(options.stateDirectory))
-          ? { ...state, transfer: { _tag: "Unavailable", kind: "Installing", message: "An update is being installed.\nCheck again when it finishes: magnitude update status" } } as const
+          ? { ...state, transfer: { _tag: "Unavailable", kind: "Installing", message: "An update is being installed.\nCheck again when it finishes: edge update status" } } as const
           : state
       }
       if (options.action === "pin") {

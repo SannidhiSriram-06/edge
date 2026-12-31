@@ -36,7 +36,7 @@ export const MacUpdateRecoveryResult = Schema.Union(
 )
 export type MacUpdateRecoveryResult = typeof MacUpdateRecoveryResult.Type
 export class MacUpdateRepairRequired extends Schema.TaggedError<MacUpdateRepairRequired>()("MacUpdateRepairRequired", {}) {
-  override get message() { return "The application update requires repair before Magnitude can start." }
+  override get message() { return "The application update requires repair before Edge can start." }
 }
 const repair = () => new MacUpdateRepairRequired()
 

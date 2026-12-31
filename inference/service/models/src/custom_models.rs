@@ -725,7 +725,7 @@ impl ModelDomainResolver {
             })
             .collect::<Vec<_>>();
         let Some(package) = managed.first().map(|record| &record.installed.package) else {
-            return Ok(Some("Magnitude holds no copy of it"));
+            return Ok(Some("Edge holds no copy of it"));
         };
         let drafter_only = package
             .files
@@ -5797,7 +5797,7 @@ mod tests {
             let listed = fixture.apply(shown).await;
             assert!(
                 !snapshot.join("Added-Q4_K_M.gguf").exists(),
-                "Magnitude's copy is gone ({source:?})"
+                "Edge's copy is gone ({source:?})"
             );
             assert!(external.exists(), "the other location's file stays ({source:?})");
             assert_eq!(ids(&listed.models), [found_id.to_string()], "{source:?}");
@@ -6225,7 +6225,7 @@ mod tests {
                     .unwrap()
                     .next()
                     .is_none(),
-            "nothing is copied into Magnitude's store"
+            "nothing is copied into Edge's store"
         );
 
         fs::remove_file(&in_lm_studio).unwrap();

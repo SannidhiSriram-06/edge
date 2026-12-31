@@ -83,7 +83,7 @@ export const LoginStartupState = Schema.Union(
 )
 export type LoginStartupState = typeof LoginStartupState.Type
 
-/** The process that owns ACN: the desktop app, or `magnitude serve`. */
+/** The process that owns ACN: the desktop app, or `edge serve`. */
 export const ApplicationOwnerKind = Schema.Literal("Desktop", "Headless")
 export type ApplicationOwnerKind = typeof ApplicationOwnerKind.Type
 export const OwnerCapability = Schema.Literal("Updates", "LaunchAtLogin", "RestartService", "Quit")

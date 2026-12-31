@@ -123,7 +123,7 @@ describe("hf login", () => {
   it.each([
     ["Expired", "The sign-in wasn’t finished in time. Try again.", "hugging_face_sign_in_expired"],
     ["Denied", "Sign-in was declined on Hugging Face.", "hugging_face_sign_in_denied"],
-    ["Failed", "Magnitude couldn’t sign in to Hugging Face. Try again.", "hugging_face_sign_in_failed"],
+    ["Failed", "Edge couldn’t sign in to Hugging Face. Try again.", "hugging_face_sign_in_failed"],
   ] as const)("fails when the sign-in ends %s", async (reason, message, code) => {
     const text = await login([PENDING, failed(reason)])
     expect(text.stdout).toContain("WXYZ-1234")
@@ -155,7 +155,7 @@ describe("hf login", () => {
   })
 
   it("reports a sign-in Hugging Face wouldn't start", async () => {
-    const failure = new HuggingFaceSignInFailed({ message: "Magnitude couldn’t reach Hugging Face. Check your internet connection, then try again." })
+    const failure = new HuggingFaceSignInFailed({ message: "Edge couldn’t reach Hugging Face. Check your internet connection, then try again." })
     const service = fakeService([SUCCEEDED])
     service.huggingFace.startHuggingFaceDeviceSignIn.mockImplementation(() => Effect.fail(failure) as never)
     const { stdout, stderr, exitCode } = await capture(signInToHuggingFace({ json: true }, Duration.zero), service.client)
@@ -196,12 +196,12 @@ describe("hf status", () => {
   it("points a signed-out account at login, with the reason when there is one", () => {
     expect(renderAccount(signedOut())).toBe([
       "Not signed in to Hugging Face. Sign in for gated models, private repositories and higher download limits.",
-      "Sign in: magnitude hf login",
+      "Sign in: edge hf login",
       "",
     ].join("\n"))
     expect(renderAccount(signedOut("SessionExpired"))).toBe([
       "Your Hugging Face sign-in expired. Sign in again.",
-      "Sign in: magnitude hf login",
+      "Sign in: edge hf login",
       "",
     ].join("\n"))
     expect(renderAccount(SIGNING_IN)).toBe("Signing in to Hugging Face. Waiting for the code to be entered…\n")

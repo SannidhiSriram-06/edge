@@ -427,16 +427,16 @@ static napi_value acquire_installation_lease(napi_env env, napi_callback_info in
   (void)info;
   const char *path = "/var/lib/magnitude-desktop/installation.lock";
   int descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-  if (descriptor < 0) return failure(env, "Magnitude installation admission is missing or inaccessible; reinstall Magnitude");
+  if (descriptor < 0) return failure(env, "Edge installation admission is missing or inaccessible; reinstall Edge");
   struct stat opened, installed;
   if (fstat(descriptor, &opened) != 0 || lstat(path, &installed) != 0 ||
       !S_ISREG(opened.st_mode) || opened.st_uid != 0 || (opened.st_mode & 0222) || opened.st_nlink != 1 ||
       opened.st_dev != installed.st_dev || opened.st_ino != installed.st_ino) {
-    close(descriptor); return failure(env, "Magnitude installation admission is unsafe; repair the installation");
+    close(descriptor); return failure(env, "Edge installation admission is unsafe; repair the installation");
   }
   if (flock(descriptor, LOCK_SH | LOCK_NB) != 0 ||
       lstat("/var/lib/magnitude-desktop/installing", &installed) == 0 || errno != ENOENT) {
-    close(descriptor); return failure(env, "Magnitude installation is in progress or needs package-manager repair");
+    close(descriptor); return failure(env, "Edge installation is in progress or needs package-manager repair");
   }
   owner_lock *lease = calloc(1, sizeof(*lease));
   if (!lease) { close(descriptor); return failure(env, "Cannot allocate installation admission"); }
@@ -471,10 +471,10 @@ static napi_value adopt_installation_lease(napi_env env, napi_callback_info info
       lstat("/var/lib/magnitude-desktop/installation.lock", &installed) != 0 ||
       !S_ISREG(inherited.st_mode) || inherited.st_uid != 0 || (inherited.st_mode & 0222) ||
       inherited.st_dev != installed.st_dev || inherited.st_ino != installed.st_ino)
-    return failure(env, "Start Magnitude through its installed desktop launcher");
+    return failure(env, "Start Edge through its installed desktop launcher");
   if (flock(descriptor, LOCK_SH | LOCK_NB) != 0 ||
       lstat("/var/lib/magnitude-desktop/installing", &installed) == 0 || errno != ENOENT)
-    return failure(env, "Magnitude installation is in progress or needs package-manager repair");
+    return failure(env, "Edge installation is in progress or needs package-manager repair");
   int flags = fcntl(descriptor, F_GETFD);
   if (flags < 0 || fcntl(descriptor, F_SETFD, flags | FD_CLOEXEC) != 0)
     return failure(env, "Cannot retain private installation admission");

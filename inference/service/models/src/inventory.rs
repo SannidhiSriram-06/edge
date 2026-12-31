@@ -3779,7 +3779,7 @@ mod tests {
         assert!(!snapshot.join("model.gguf").exists());
         assert!(
             !repository_root.exists(),
-            "a repository folder left without a model is removed from Magnitude's store"
+            "a repository folder left without a model is removed from Edge's store"
         );
         assert!(manager.list().await.unwrap().is_empty());
     }

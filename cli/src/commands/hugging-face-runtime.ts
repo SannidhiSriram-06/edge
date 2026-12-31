@@ -129,7 +129,7 @@ export const renderSearch = ({ query, response, memory, options }: SearchView): 
   }))
   const emptyMessage = isPerformanceFilterActive(filter)
     ? "No models on this page match the selected filters."
-    : `No Hugging Face models that run in Magnitude match ${quoted(query)}.`
+    : `No Hugging Face models that run in Edge match ${quoted(query)}.`
   const supportedSection = supported.length === 0
     ? [unchecked.length === 0 ? emptyMessage : `Hugging Face models matching ${quoted(query)}`]
     : [
@@ -159,7 +159,7 @@ export const renderSearch = ({ query, response, memory, options }: SearchView): 
   ]
   const unsupportedSection = unsupported.length === 0 ? [] : [
     "",
-    "Can't run in Magnitude",
+    "Can't run in Edge",
     "",
     renderTable(unsupported, [
       { heading: "MODEL", value: ({ result }) => result.displayName },
@@ -172,9 +172,9 @@ export const renderSearch = ({ query, response, memory, options }: SearchView): 
     ...supportedSection,
     ...uncheckedSection,
     ...unsupportedSection,
-    ...(supported.length + unchecked.length > 0 ? ["", "See every quant: magnitude models show <repository>"] : []),
+    ...(supported.length + unchecked.length > 0 ? ["", "See every quant: edge models show <repository>"] : []),
     ...Option.toArray(Option.map(response.nextCursor, (cursor) => [
-      "More results: magnitude models search",
+      "More results: edge models search",
       "--more", shellArgument(cursor, process.platform),
       ...(limit === undefined ? [] : ["--limit", String(limit)]),
       ...(sort === "default" ? [] : ["--sort", sort]),
@@ -372,7 +372,7 @@ const inspectionHeader = (inspection: CandidateInspection, models: readonly Loca
 }
 
 const acquireCommand = (repository: string, version: CandidateVersion, force = false): string =>
-  `magnitude models pull ${repository}:${version.label}${force ? " --force" : ""}`
+  `edge models pull ${repository}:${version.label}${force ? " --force" : ""}`
 
 /** The repository a Hugging Face inspection pinned; the CLI inspects nothing else. */
 const inspectedRepository = (inspection: CandidateInspection): string =>
@@ -384,7 +384,7 @@ const acquireLine = (inspection: CandidateInspection, version: CandidateVersion)
 /** Why the version a reference named doesn't run here: its own verdict, never a statement about the whole repository. */
 const selectedVersionVerdict = (inspection: CandidateInspection, version: CandidateVersion): string =>
   Option.match(version.assessment, {
-    onNone: () => `Magnitude couldn't assess ${version.label} on this computer. Download it anyway with: ${acquireCommand(inspectedRepository(inspection), version, true)}`,
+    onNone: () => `Edge couldn't assess ${version.label} on this computer. Download it anyway with: ${acquireCommand(inspectedRepository(inspection), version, true)}`,
     onSome: (assessment) => {
       switch (assessment._tag) {
         case "Fits": return ""
@@ -399,7 +399,7 @@ const selectedVersionVerdict = (inspection: CandidateInspection, version: Candid
           })
           return Option.match(assessment.tightFitContext, {
             onNone: () => `${refusal} Download it anyway with: ${acquireCommand(inspectedRepository(inspection), version, true)}`,
-            onSome: ({ tokens }) => `${refusal} Download with: magnitude models pull ${inspectedRepository(inspection)}:${version.label} --context ${formatContextArgument(tokens)}`,
+            onSome: ({ tokens }) => `${refusal} Download with: edge models pull ${inspectedRepository(inspection)}:${version.label} --context ${formatContextArgument(tokens)}`,
           })
         }
         case "Unsupported":
@@ -424,17 +424,17 @@ export const acquisitionHint = (inspection: CandidateInspection): string => {
           : anyUnassessed
             ? isUnassessed(chosen.value)
               ? []
-              : ["Magnitude couldn't assess other versions of this model on this computer."]
+              : ["Edge couldn't assess other versions of this model on this computer."]
             : ["No version of this model runs on this computer."],
         onSome: (version) => [`The recommended version is ${version.label}. ${acquireLine(inspection, version)}`],
       }),
     ].join("\n")
   }
   if (inspection.versions.some(isRunnable)) {
-    return `Choose a version from the table: magnitude models pull ${repository}:<VERSION>`
+    return `Choose a version from the table: edge models pull ${repository}:<VERSION>`
   }
   if (anyUnassessed) {
-    return `Magnitude couldn't assess ${allUnassessed ? "any version of this model" : "some versions of this model"} on this computer. Download a version anyway with: magnitude models pull ${repository}:<VERSION> --force`
+    return `Edge couldn't assess ${allUnassessed ? "any version of this model" : "some versions of this model"} on this computer. Download a version anyway with: edge models pull ${repository}:<VERSION> --force`
   }
   return ["No version of this model runs on this computer.", ...Option.toArray(noRunnableVersionReason(inspection.versions))].join(" ")
 }
@@ -464,12 +464,12 @@ export const renderInspection = ({ inspection, drafters, models, memory }: Inspe
   if (Option.isSome(inspection.unsupportedArchitecture)) return ensureTrailingNewline([
     ...header,
     "",
-    `Magnitude can't run this model: ${reasonsLine(inspection.unsupportedArchitecture.value)}.`,
+    `Edge can't run this model: ${reasonsLine(inspection.unsupportedArchitecture.value)}.`,
   ].join("\n"))
   if (inspection.versions.length === 0) return ensureTrailingNewline([
     ...header,
     "",
-    "This repository has no GGUF files Magnitude can use.",
+    "This repository has no GGUF files Edge can use.",
   ].join("\n"))
   const chosen = Option.getOrUndefined(chosenVersion(inspection))
   const selectedLabel = Option.getOrUndefined(inspection.selectedVersion)
@@ -613,7 +613,7 @@ const lookUpDrafter = (
     ?? candidates.find(({ category }) => category === "Other")
     ?? candidates.find((candidate) => drafterReferenceMatches(reference, candidate.reference))
   if (found === undefined) {
-    return Effect.fail(new ModelCommandError({ message: `Magnitude couldn't find a drafter at ${reference}` }))
+    return Effect.fail(new ModelCommandError({ message: `Edge couldn't find a drafter at ${reference}` }))
   }
   if (found.verdict._tag === "Rejected") {
     return Effect.fail(new ModelCommandError({
@@ -658,7 +658,7 @@ const syncStarted = (modelId: string, outcome: Exclude<LocalModelSyncOutcome, "A
     Updating: `Updating ${modelId}`,
     DownloadingDrafter: `Downloading the drafter for ${modelId}`,
   }[outcome]
-  return `${started}\nCheck progress: magnitude models show ${modelId}\n`
+  return `${started}\nCheck progress: edge models show ${modelId}\n`
 }
 
 export const renderPull = (result: PullResult): string => {
@@ -668,14 +668,14 @@ export const renderPull = (result: PullResult): string => {
   if (result._tag === "Part") {
     const name = modelPartName(result.part).toLowerCase()
     return result.started
-      ? `Downloading only the ${name} for ${result.modelId}\nCheck progress: magnitude models show ${result.modelId}\n`
+      ? `Downloading only the ${name} for ${result.modelId}\nCheck progress: edge models show ${result.modelId}\n`
       : `${result.modelId} already has its ${name}. Nothing to download.\n`
   }
   const { added } = result
   const name = `${result.repository}:${added.version}`
   const choice = result.versionRequested ? "" : " (the recommended version)"
   const drafter = `Drafter: ${Option.match(added.drafter, { onNone: () => "none", onSome: ({ name }) => name })}`
-  const progress = `Check progress: magnitude models show ${added.modelId}`
+  const progress = `Check progress: edge models show ${added.modelId}`
   if (added.outcome === "Started") return ensureTrailingNewline([
     `Downloading ${name}${choice}`,
     drafter,
@@ -686,7 +686,7 @@ export const renderPull = (result: PullResult): string => {
     `${name}${choice} is already on this computer. ${added.drafterDownloadStarted ? "Downloading only the drafter." : "Nothing to download."}`,
     drafter,
     `Model ID: ${added.modelId}`,
-    added.drafterDownloadStarted ? progress : `Load it: magnitude models load ${added.modelId}`,
+    added.drafterDownloadStarted ? progress : `Load it: edge models load ${added.modelId}`,
   ].join("\n"))
 }
 
@@ -696,8 +696,8 @@ export const pullJson = jsonDocument(PullResultSchema, (result: PullResult) => r
 const versionRefusal = (error: ModelVersionNotRunnable): ModelCommandError => new ModelCommandError({
   message: error.verdict._tag === "DoesNotFit"
     ? Option.match(error.verdict.tightFitContextTokens, {
-        onNone: () => `${modelVersionNotRunnableMessage(error)} Download it anyway with: magnitude models pull ${error.reference} --force`,
-        onSome: (tokens) => `${modelVersionNotRunnableMessage(error)} Download with: magnitude models pull ${error.reference} --context ${formatContextArgument(tokens)}`,
+        onNone: () => `${modelVersionNotRunnableMessage(error)} Download it anyway with: edge models pull ${error.reference} --force`,
+        onSome: (tokens) => `${modelVersionNotRunnableMessage(error)} Download with: edge models pull ${error.reference} --context ${formatContextArgument(tokens)}`,
       })
     : modelVersionNotRunnableMessage(error),
 })
@@ -731,8 +731,8 @@ const addHuggingFaceModel = (
   const version = yield* Option.match(chosenVersion(inspection), {
     onNone: () => Effect.fail(new ModelCommandError({
       message: inspection.versions.some(isUnassessed)
-        ? `Magnitude couldn't assess ${reference.repository} on this computer. Name a version to download it anyway: magnitude models pull ${reference.repository}:<VERSION> --force`
-        : `No version of ${reference.repository} runs on this computer. See: magnitude models show ${reference.repository}`,
+        ? `Edge couldn't assess ${reference.repository} on this computer. Name a version to download it anyway: edge models pull ${reference.repository}:<VERSION> --force`
+        : `No version of ${reference.repository} runs on this computer. See: edge models show ${reference.repository}`,
     })),
     onSome: Effect.succeed,
   })
@@ -845,7 +845,7 @@ export const pullModel = (
           ? reference.alias
           : reference.groupId
       return yield* new ModelCommandError({
-        message: `Change this model's drafter with: magnitude models drafter ${id} <auto | none | drafter>`,
+        message: `Change this model's drafter with: edge models drafter ${id} <auto | none | drafter>`,
       })
     }
     const drafter = yield* parseDrafterArgument(options.drafter ?? "auto")

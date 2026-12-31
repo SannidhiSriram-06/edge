@@ -15,7 +15,7 @@ assert.ok(service && isAbsolute(service), "Requires an absolute compiled service
 assert.ok(addon && isAbsolute(addon), "Requires an absolute native addon path")
 
 const run = Effect.acquireUseRelease(
-  Effect.tryPromise(() => mkdtemp(join(tmpdir(), "Magnitude terminal health "))),
+  Effect.tryPromise(() => mkdtemp(join(tmpdir(), "Edge terminal health "))),
   root => Effect.scoped(Effect.gen(function* () {
     const spawner = yield* makeWindowsOwnedChildSpawner
     const child = yield* spawner.spawn({

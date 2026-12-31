@@ -5,13 +5,13 @@ import { pinnedUpdateRefusal, type ApplicationUpdate } from "./application-updat
 import { makeUpdateSchedule } from "./update-schedule"
 
 /**
- * What an install request does while `magnitude serve` owns updates. A CLI-only installation installs
+ * What an install request does while `edge serve` owns updates. A CLI-only installation installs
  * at the server's next idle point (`WhenIdle`); any other installation explains how it is updated.
  */
 export type HeadlessInstall = { readonly _tag: "WhenIdle" } | { readonly _tag: "Refuse"; readonly message: string }
 
 export const packageInstallRefusal: HeadlessInstall = { _tag: "Refuse",
-  message: "To install the update now, stop `magnitude serve` and run `magnitude update install`." }
+  message: "To install the update now, stop `edge serve` and run `edge update install`." }
 
 const preparing = (state: ApplicationUpdateState) =>
   state.transfer._tag === "Downloading" || state.transfer._tag === "Staging" || state.transfer._tag === "Ready"
@@ -29,7 +29,7 @@ export const makeHeadlessUpdateControl = (
   const schedule = yield* makeUpdateSchedule(updates.check, start.pipe(Effect.zipRight(Deferred.succeed(started, undefined)), Effect.asVoid))
   /** Checks unless an update is already offered or under way, then downloads an offer; the server installs a ready download once idle. */
   const downloadOffer = (action: "download" | "install") => Effect.gen(function* () {
-    if (!(yield* Deferred.isDone(started))) return yield* new ApplicationUpdateControlFailed({ message: `\`magnitude serve\` is still starting. Run \`magnitude update ${action}\` again once it is ready.` })
+    if (!(yield* Deferred.isDone(started))) return yield* new ApplicationUpdateControlFailed({ message: `\`edge serve\` is still starting. Run \`edge update ${action}\` again once it is ready.` })
     const current = yield* updates.state
     const pinned = current.preference._tag === "Known" ? current.preference.pinnedVersion : Option.none<string>()
     if (Option.isSome(pinned)) return yield* new ApplicationUpdateControlFailed({ message: pinnedUpdateRefusal(pinned.value) })
@@ -41,7 +41,7 @@ export const makeHeadlessUpdateControl = (
   return (action: ApplicationUpdateAction, targetVersion: Option.Option<string> = Option.none()) => Effect.gen(function* () {
     if (action === "pin") {
       const target = Option.isSome(targetVersion) ? targetVersion.value : currentVersion
-      if (!target) return yield* new ApplicationUpdateControlFailed({ message: "Could not determine the running Magnitude version to pin." })
+      if (!target) return yield* new ApplicationUpdateControlFailed({ message: "Could not determine the running Edge version to pin." })
       yield* updates.setPinnedVersion(Option.some(target))
       return { state: yield* updates.state, afterReply: Effect.void }
     }
@@ -54,8 +54,8 @@ export const makeHeadlessUpdateControl = (
         if (install._tag === "Refuse") {
           const isContainer = Option.contains((yield* updates.state).downgradeMode, "Docker")
           const message = isContainer
-            ? `Magnitude in a container is updated by its image, not in place. Pull the image (docker pull magnitudedev/magnitude:${targetVersion.value}) and recreate the container.`
-            : `To switch to Magnitude ${targetVersion.value}, stop \`magnitude serve\` and run \`magnitude update install ${targetVersion.value}\`.`
+            ? `Edge in a container is updated by its image, not in place. Pull the image (docker pull magnitudedev/magnitude:${targetVersion.value}) and recreate the container.`
+            : `To switch to Edge ${targetVersion.value}, stop \`edge serve\` and run \`edge update install ${targetVersion.value}\`.`
           return yield* new ApplicationUpdateControlFailed({ message })
         }
         yield* updates.installVersion(targetVersion.value)

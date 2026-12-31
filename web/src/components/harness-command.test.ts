@@ -8,12 +8,12 @@ import { harnessCommand, shellArgument } from "@magnitudedev/sdk"
 
 const model = Schema.decodeUnknownSync(ProviderModelIdSchema)("Qwen3.6-35B-A3B-Q4_K_M")
 it.each([
-  ["pi", `pi --provider magnitude --model ${model}`],
-  ["opencode", `OPENCODE_CONFIG_CONTENT='{"model":"magnitude/${model}"}' opencode --standalone`],
-  ["hermes", `hermes --provider custom:magnitude --model magnitude-local/${model}`],
-  ["codex", `codex -c model_provider=magnitude --model magnitude-local/${model}`],
+  ["pi", `pi --provider edge --model ${model}`],
+  ["opencode", `OPENCODE_CONFIG_CONTENT='{"model":"edge/${model}"}' opencode --standalone`],
+  ["hermes", `hermes --provider custom:edge --model edge-local/${model}`],
+  ["codex", `codex -c model_provider=edge --model edge-local/${model}`],
   ["claude-code", `claude --model anthropic-local/${model}`],
-  ["oh-my-pi", `omp --model magnitude/${model}`],
+  ["oh-my-pi", `omp --model edge/${model}`],
   ["cline", `cline --tui --provider openai-compatible --model ${model}`],
   ["openclaw", "openclaw tui"],
 ])("formats %s using its actual provider/model interface", (id, expected) => {
@@ -32,24 +32,24 @@ it("quotes apostrophes and dollar expressions literally for PowerShell", () => {
 it("reflects changed model IDs while retaining the harness's provider", () => {
   const id = Schema.decodeUnknownSync(HarnessIdSchema)("opencode")
   const next = Schema.decodeUnknownSync(ProviderModelIdSchema)("another-model-Q8")
-  expect(harnessCommand(id, next, "linux", Option.some("1.18.23"))).toBe("opencode --model magnitude/another-model-Q8")
+  expect(harnessCommand(id, next, "linux", Option.some("1.18.23"))).toBe("opencode --model edge/another-model-Q8")
   expect(harnessCommand(id, next, "linux", Option.some("1.18.23"))).not.toContain(model)
 })
 it.each([
-  ["1.18.23", `opencode --model magnitude/${model}`],
-  ["2.2.0", `OPENCODE_CONFIG_CONTENT='{"model":"magnitude/${model}"}' opencode --standalone`],
+  ["1.18.23", `opencode --model edge/${model}`],
+  ["2.2.0", `OPENCODE_CONFIG_CONTENT='{"model":"edge/${model}"}' opencode --standalone`],
 ])("launches OpenCode %s with the interface that version accepts", (version, expected) => {
   const id = Schema.decodeUnknownSync(HarnessIdSchema)("opencode")
   expect(harnessCommand(id, model, "darwin", Option.some(version))).toBe(expected)
 })
 it("pins OpenCode 2's model for PowerShell", () => {
   const id = Schema.decodeUnknownSync(HarnessIdSchema)("opencode")
-  expect(harnessCommand(id, model, "win32", Option.some("2.2.0"))).toBe(`$env:OPENCODE_CONFIG_CONTENT='{"model":"magnitude/${model}"}'; opencode --standalone`)
+  expect(harnessCommand(id, model, "win32", Option.some("2.2.0"))).toBe(`$env:OPENCODE_CONFIG_CONTENT='{"model":"edge/${model}"}'; opencode --standalone`)
 })
 it.skipIf(process.platform === "win32")("pins OpenCode 2's model as configuration a POSIX shell passes through unchanged", async () => {
   const id = Schema.decodeUnknownSync(HarnessIdSchema)("opencode")
   const odd = Schema.decodeUnknownSync(ProviderModelIdSchema)(`hf:org/it's "quoted" $(echo injected).gguf`)
   const command = harnessCommand(id, odd, "darwin", Option.some("2.2.0")).replace(" opencode --standalone", " /usr/bin/printenv OPENCODE_CONFIG_CONTENT")
   const output = await Effect.runPromise(Command.string(Command.make("/bin/sh", "-c", command)).pipe(Effect.provide(NodeContext.layer)))
-  expect(Schema.decodeUnknownSync(Schema.parseJson(Schema.Struct({ model: Schema.String })))(output.trim())).toEqual({ model: `magnitude/${odd}` })
+  expect(Schema.decodeUnknownSync(Schema.parseJson(Schema.Struct({ model: Schema.String })))(output.trim())).toEqual({ model: `edge/${odd}` })
 })
