@@ -38,7 +38,8 @@ import {
 } from "@magnitudedev/client-common"
 import { PlusIcon, XIcon } from "@phosphor-icons/react"
 import { Button } from "./ui/button"
-import { MagnitudeMark } from "./magnitude-mark"
+import { HomeFigure } from "./home-figure"
+import { Orbits } from "./orbits"
 import { ErrorNotice } from "./error-notice"
 import { SkeletonLine } from "./page-skeletons"
 import { errorText, none, number, value } from "./chat/shared"
@@ -434,7 +435,7 @@ function ChatView({
   const loadingConversation = id !== null && Result.isInitial(watched) && opening?.sessionId !== id
 
   return (
-    <section aria-label="Chat" className="flex min-h-0 flex-1 flex-col">
+    <section aria-label="Chat" className="relative flex min-h-0 flex-1 flex-col">
       <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
         {loadingConversation ? (
           <SkeletonLine className="h-7 text-[17px]" width="12rem" />
@@ -461,7 +462,7 @@ function ChatView({
               <ErrorNotice title="Couldn’t open this chat" description={errorText(watched) ?? "Please try again."} />
             ) : !view || view.transcript.entries.length === 0 ? (
               <div className="flex h-full min-h-40 items-center justify-center">
-                <MagnitudeMark className="chat-mark" />
+                <div className="eyebrow chat-mark">Local models, on your machine</div>
                 <h2 className="workspace-welcome">
                   What would you like to work on in{" "}
                   <SessionFolderPicker
@@ -535,8 +536,10 @@ function ChatView({
               }
             />
           </div>
+          {!loadingConversation && !view?.transcript.entries.length && !composerExpanded && activeLocal && <HomeFigure model={activeLocal} />}
         </div>
       </div>
+      {!loadingConversation && !view?.transcript.entries.length && <Orbits home />}
     </section>
   )
 }

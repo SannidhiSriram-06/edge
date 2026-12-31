@@ -31,10 +31,7 @@ import {
   ChatCircleIcon,
   PlusIcon,
   ArrowUpRightIcon,
-  CubeIcon,
-  PlugsIcon,
   ChartBarIcon,
-  GearSixIcon,
   HardDrivesIcon,
   LightningIcon,
   PaletteIcon,
@@ -99,6 +96,7 @@ import { onboardingCompletedHere, recordOnboardingCompleted } from "./components
 import { useRecommendations } from "./components/models/recommendations"
 import { ChatModelSettings, chatSettingsTarget } from "./components/chat/model-settings"
 import { MagnitudeMark } from "./components/magnitude-mark"
+import { Orbits } from "./components/orbits"
 import { ServingStrip } from "./components/serving-strip"
 import { SidebarChats, type SidebarServiceState } from "./components/chat/sidebar-list"
 import { SidebarUpdatePill, SidebarUpdateProvider, automaticUpdates, buildVersionChoices, compareSemver, pinnedVersionOf, updateAlertDescription, useApplicationOwner, useApplicationUpdateActions, useApplicationUpdateObservation, useSidebarUpdate, versionSwitchInstruction, type UpdateTransfer } from "./components/application-update"
@@ -333,10 +331,7 @@ function SidebarThemeToggle() {
   const saving = useAtomValue(saveAppearance)
   useAppearancePreference()
   const dark = getResolvedAppearance() === "dark"
-  const Glyph = dark ? SunIcon : MoonIcon
-  return <button className="workspace-destination workspace-theme" disabled={saving.waiting} onClick={() => save(dark ? "light" : "dark")}>
-    <Glyph size={18} />{dark ? "Light mode" : "Dark mode"}
-  </button>
+  return <button disabled={saving.waiting} onClick={() => save(dark ? "light" : "dark")}>{dark ? "Light mode" : "Dark mode"}</button>
 }
 function ChatWidthRow() {
   const [chatWidth, saveChatWidth] = useChatWidth()
@@ -950,10 +945,10 @@ export function AppShell({ page, chatFontSize = DEFAULT_CHAT_FONT_SIZE, navigate
   const label = hidden ? (pending ? "Expand sidebar, update available" : "Expand sidebar") : "Collapse sidebar"
   const select = useAtomSet(selectedSession)
   const open = (target: ApplicationPage) => { setDrawer(false); navigate?.(target) }
-  const link = (target: ApplicationPage, name: string, Glyph: Icon) => (
+  const link = (target: ApplicationPage, name: string, index: string) => (
     <button aria-label={name} disabled={!navigate} className="workspace-destination"
       aria-current={page === target ? "page" : undefined} onClick={() => open(target)}>
-      <Glyph size={18} weight={page === target ? "fill" : "regular"} />{name}
+      <span aria-hidden="true" className="workspace-index">{index}</span>{name}
     </button>
   )
   return <div
@@ -973,18 +968,21 @@ export function AppShell({ page, chatFontSize = DEFAULT_CHAT_FONT_SIZE, navigate
           onClick={() => { select(null); open("chat") }}>
           <PlusIcon aria-hidden="true" size={16} weight="bold" />New Chat
         </button>
-        {link("chat", "Chat", ChatCircleIcon)}
-        {link("models", "Models", CubeIcon)}
-        {link("connections", "Connections", PlugsIcon)}
+        {link("chat", "Chat", "01")}
+        {link("models", "Models", "02")}
+        {link("connections", "Connections", "03")}
         <SidebarChats page={page} covered={covered || drawer || (panel.open && panel.expanded)} navigate={navigate} onNavigate={() => setDrawer(false)} serviceState={serviceState ?? "unavailable"} />
         <div className="mt-auto empty:hidden"><SidebarUpdatePill navigate={navigate} onNavigate={() => setDrawer(false)} /></div>
-        {themeToggle}
-        {link("settings", "Settings", GearSixIcon)}
+        <div className="workspace-foot">
+          {themeToggle}
+          <button aria-label="Settings" disabled={!navigate} className="ml-auto" onClick={() => open("settings")}>Settings</button>
+        </div>
       </div>
     </nav>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={narrow && drawer}>
       <div className="relative flex min-h-0 flex-1">
-        <main key={page} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        {page !== "chat" && <Orbits />}
+        <main key={page} className="relative min-h-0 min-w-0 flex-1 overflow-y-auto">
           <div data-page-content className={page === "chat" ? "mx-auto flex h-full flex-col" : "mx-auto pb-9"}>
             {children}
           </div>

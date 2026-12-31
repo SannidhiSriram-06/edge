@@ -173,6 +173,7 @@ describe("ChatPage startup loading state", () => {
       Configuration: { GetDefaultChatMode: () => Atom.make({ result: defaultMode }) },
       Models: {
         ListServableModels: () => Atom.make({ result: servable }),
+        GetLocalEnvironment: () => Atom.make({ result: Result.initial() }),
       },
       Files: {
         SearchMentions: () => {

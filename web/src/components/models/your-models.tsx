@@ -460,7 +460,9 @@ export function ExploreKickoutCard({ onExplore }: { onExplore: () => void }) {
  * The user's visible models: one row each, opened in place, with search and filters for this list only. It is shown
  * only while some model is visible, so "No models match." means the search or filters left none.
  */
-export function YourModels({ models, action, onChatSettings, hasChatSettings, onExploreQuants, onHide, onRemove, onDrafter, onDisableDrafter, onContext, onQuickContext, onVision, onDisableVision, onDownloadProjector, onOpenFolders, defaultOpen = null }: {
+export function YourModels({ models, action, onChatSettings, hasChatSettings, onExploreQuants, onHide, onRemove, onDrafter, onDisableDrafter, onContext, onQuickContext, onVision, onDisableVision, onDownloadProjector, onOpenFolders, defaultOpen = null, totalMemoryBytes }: {
+  /** This machine's memory, to draw each model against. */
+  totalMemoryBytes?: number
   models: readonly OwnedModel[]; action: (model: OwnedModel) => ReactNode; onExploreQuants: (model: OwnedModel) => void
   /** Opens a model's chat settings; offered only where hasChatSettings says chat can use the model. */
   onChatSettings?: (model: OwnedModel) => void
@@ -503,23 +505,31 @@ export function YourModels({ models, action, onChatSettings, hasChatSettings, on
     </div>
     <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-slate-750 dark:border-slate-750 dark:bg-slate-850">
       {shown.length === 0 && <p className="px-4 py-3 text-[13px] text-slate-500">No models match.</p>}
-      {shown.map(model => {
+      {shown.map((model, index) => {
         const isOpen = open === model.modelId
         return <div key={model.modelId} className={cn("first:rounded-t-xl last:rounded-b-xl", isOpen && "bg-slate-50 dark:bg-slate-800/40")}>
           {/* The row's opener spans its first columns, so its actions sit beside it rather than inside it. */}
-          <div className="grid grid-cols-[28px_minmax(0,1fr)_64px_96px_auto_28px] items-center gap-4 rounded-[inherit] px-4 py-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 max-lg:grid-cols-[28px_minmax(0,1fr)_64px_auto_28px]">
+          <div className="grid grid-cols-[28px_minmax(0,5fr)_minmax(0,6fr)_auto_28px] items-center gap-4 rounded-[inherit] px-4 py-3">
             <button type="button" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : model.modelId)}
-              className="col-span-4 grid cursor-pointer grid-cols-subgrid items-center rounded-md text-left focus-visible:outline-2 focus-visible:outline-blue-500 max-lg:col-span-3">
-              <LabMark lab={model.lab} className="size-7" />
+              className="col-span-3 grid cursor-pointer grid-cols-subgrid items-center rounded-md text-left focus-visible:outline-2 focus-visible:outline-blue-500">
+              <span aria-hidden="true" className="model-index">{String(index + 1).padStart(2, "0")}</span>
               <span className="min-w-0">
-                <span className="flex items-center gap-2"><span className="truncate text-[13px] font-medium">{model.name}</span></span>
+                <span className="flex items-center gap-2"><span className="model-serif truncate">{model.name}</span></span>
                 <QuantLine model={model} />
                 {model.downloadFailure && <span role="alert" className="mt-0.5 block text-xs text-red-600 dark:text-red-400">{model.downloadFailure}</span>}
                 {model.failure && <span role={model.failure.severity === "info" ? "status" : "alert"} className={cn("mt-0.5 block text-xs", model.failure.severity === "info" ? "text-slate-500" : "text-red-600 dark:text-red-400")}>{model.failure.summary}</span>}
                 <ModelManagementNotices notices={model.managementNotices} />
               </span>
-              <span className="text-right text-[13px] tabular-nums text-slate-700 dark:text-slate-300">{formatStorageSize(model.quant.sizeBytes)}</span>
-              <span className="text-right max-lg:hidden">{model.quant.fits && !model.quant.measuring && <Speed quant={model.quant} />}</span>
+              <span className="model-usage">
+                {totalMemoryBytes !== undefined && <span aria-hidden="true" className="memory-figure">
+                  <span style={{ width: `${Math.min(100, model.quant.sizeBytes / totalMemoryBytes * 100)}%` }} />
+                  <span />
+                </span>}
+                <span className="memory-figure-legend">
+                  <span>{formatStorageSize(model.quant.sizeBytes)}</span>
+                  <span>{model.quant.fits && !model.quant.measuring && <Speed quant={model.quant} />}</span>
+                </span>
+              </span>
             </button>
             <span className="flex justify-end">{action(model)}</span>
             <ModelMenu
