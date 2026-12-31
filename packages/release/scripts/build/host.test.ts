@@ -49,11 +49,11 @@ describe("canExecuteHost", () => {
 })
 
 describe("inferenceArchiveSources", () => {
-  it("places Windows app-local CRT DLLs in bin/ beside edge-inference.exe and keeps NVRTC in runtime/", () => {
+  it("places Windows app-local CRT DLLs in bin/ beside magnitude-inference.exe and keeps NVRTC in runtime/", () => {
     const sources = inferenceArchiveSources(
       hostById("windows-x64-msvc"),
       {
-        binary: "/build/edge-inference.exe",
+        binary: "/build/magnitude-inference.exe",
         identity: {
           version: "0.3.35",
           api_version: 1,
@@ -77,7 +77,7 @@ describe("inferenceArchiveSources", () => {
       "/catalog/model-planner-inputs.bundle",
     )
     expect(sources.map((entry) => entry.path)).toEqual([
-      "bin/edge-inference.exe",
+      "bin/magnitude-inference.exe",
       "bin/msvcp140.dll",
       "bin/vcruntime140.dll",
       "bin/vcruntime140_1.dll",

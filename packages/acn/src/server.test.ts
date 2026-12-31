@@ -45,7 +45,7 @@ describe("ACN startup failure presentation", () => {
     }
   })
   it("preserves the actionable native error without its stack", () => {
-    const error = new IcnBinaryNotFound({ path: "/isolated/bin/edge-inference" })
+    const error = new IcnBinaryNotFound({ path: "/isolated/bin/magnitude-inference" })
     expect(acnStartupFailureDetail(Cause.fail(error))).toBe(error.message)
   })
   it("bounds multiline messages and keeps defects in diagnostics", () => {

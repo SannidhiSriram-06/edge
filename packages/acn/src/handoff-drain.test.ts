@@ -22,7 +22,7 @@ const freePort = () =>
   })
 
 /**
- * Minimal fake `edge-inference` binary written in Bun so `launchAcnServer`
+ * Minimal fake `magnitude-inference` binary written in Bun so `launchAcnServer`
  * exercises its real `UnixIcnChildSpawner`, `BunHttpServer`, `InferenceActivity`,
  * and ordered scope teardown without needing a compiled Rust binary.
  */
@@ -378,7 +378,7 @@ describe.skipIf(process.platform === "win32")("ACN handoff shutdown draining (Is
       yield* triggerShutdown()
       yield* awaitServerExit
       const log = yield* Effect.promise(() => Bun.file(join(dataDir, "logs", "inference.log")).text())
-      expect(log).toContain("edge-inference exited with code 0")
+      expect(log).toContain("magnitude-inference exited with code 0")
       expect(log).not.toContain("SIGKILL")
     }))
   }, 20000)

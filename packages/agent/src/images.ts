@@ -17,7 +17,7 @@ export { isViewableImageMediaType, VIEWABLE_IMAGE_MEDIA_TYPES, type ViewableImag
 export const MAX_PREPARED_IMAGE_BYTES = 512 * 1024 * 1024
 
 /**
- * Conservative per-request prepared pixel budget beneath `edge-inference`'s 512 MiB
+ * Conservative per-request prepared pixel budget beneath `magnitude-inference`'s 512 MiB
  * `MAX_PREPARED_BYTES` ceiling. Leaves 64 MiB headroom for processor metadata tensors,
  * slice overviews, and model-specific alignment differences.
  */
@@ -150,7 +150,7 @@ export const imageInfo = (bytes: Uint8Array): Option.Option<{ readonly mediaType
     header.mediaType !== "image/bmp",
   )
 
-/** An image's sniffed header only when `edge-inference` can decode it (PNG, JPEG, or WebP). */
+/** An image's sniffed header only when `magnitude-inference` can decode it (PNG, JPEG, or WebP). */
 export const viewableImageInfo = (bytes: Uint8Array): Option.Option<{ readonly mediaType: ViewableImageMediaType; readonly width: number; readonly height: number }> =>
   Option.filter(imageInfo(bytes), (header): header is { readonly mediaType: ViewableImageMediaType; readonly width: number; readonly height: number } =>
     isViewableImageMediaType(header.mediaType),
@@ -169,7 +169,7 @@ export const saveImage = (sessionDirectory: string, image: { readonly name?: str
     }),
     onSome: Effect.succeed,
   })
-  // `edge-inference` decodes PNG, JPEG, and WebP only (`image` crate features).
+  // `magnitude-inference` decodes PNG, JPEG, and WebP only (`image` crate features).
   if (info.mediaType === "image/gif") {
     return yield* Effect.fail(failure(`${label} is a GIF, which local models cannot view. Attach PNG, JPEG, or WebP images.`))
   }

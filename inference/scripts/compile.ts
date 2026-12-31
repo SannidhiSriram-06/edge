@@ -4,6 +4,7 @@ import * as FileSystem from "@effect/platform/FileSystem"
 import * as Path from "@effect/platform/Path"
 import { BunContext } from "@effect/platform-bun"
 import { IcnBinaryIdentity } from "@magnitudedev/icn-protocol"
+import { ICN_EXECUTABLE_NAME } from "@magnitudedev/release/executables"
 import { releaseBuildEnvironment, type ReleaseHost } from "@magnitudedev/release/targets"
 import { Effect, Option, Schema, Stream } from "effect"
 import { createHash } from "node:crypto"
@@ -79,9 +80,6 @@ const renderedDiagnostic = (message: CargoMessage): Option.Option<string> =>
     : Option.none()
 
 /** The executables Cargo reports for `name`. */
-/** The service's Cargo target; installations hold it as `ICN_EXECUTABLE_NAME`. */
-const CARGO_BIN = "magnitude-inference"
-
 export const cargoExecutables = (messages: readonly CargoMessage[], name: string): readonly string[] =>
   messages.flatMap((message) =>
     message.reason === "compiler-artifact" && Option.exists(message.target, (target) => target.name === name)
@@ -330,7 +328,7 @@ export const buildInference = ({
       "-p",
       "magnitude-service-server",
       "--bin",
-      CARGO_BIN,
+      ICN_EXECUTABLE_NAME,
       "--message-format",
       "json-render-diagnostics",
     ], release
@@ -342,9 +340,9 @@ export const buildInference = ({
         CARGO_ENCODED_RUSTFLAGS: releaseRustflags.join("\x1f"),
       }
       : {}, diagnostics)
-    const executables = cargoExecutables(messages, CARGO_BIN)
+    const executables = cargoExecutables(messages, ICN_EXECUTABLE_NAME)
     if (executables.length !== 1) {
-      return yield* new InferenceBuildFailed({ message: `Cargo reported ${executables.length} ${CARGO_BIN} executables` })
+      return yield* new InferenceBuildFailed({ message: `Cargo reported ${executables.length} ${ICN_EXECUTABLE_NAME} executables` })
     }
     const binary = executables[0]!
     const buildIdentity = yield* readBuildIdentity(messages)

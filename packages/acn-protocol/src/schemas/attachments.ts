@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 
-/** Image media types `edge-inference` decodes natively (`image` crate features). */
+/** Image media types `magnitude-inference` decodes natively (`image` crate features). */
 export const VIEWABLE_IMAGE_MEDIA_TYPES = [
   "image/png",
   "image/jpeg",
@@ -10,7 +10,7 @@ export type ViewableImageMediaType = (typeof VIEWABLE_IMAGE_MEDIA_TYPES)[number]
 
 const VIEWABLE_IMAGE_MEDIA_TYPE_SET: ReadonlySet<string> = new Set(VIEWABLE_IMAGE_MEDIA_TYPES)
 
-/** Whether `mediaType` is an image format `edge-inference` can decode as vision input. */
+/** Whether `mediaType` is an image format `magnitude-inference` can decode as vision input. */
 export const isViewableImageMediaType = (mediaType: string): mediaType is ViewableImageMediaType =>
   VIEWABLE_IMAGE_MEDIA_TYPE_SET.has(mediaType)
 

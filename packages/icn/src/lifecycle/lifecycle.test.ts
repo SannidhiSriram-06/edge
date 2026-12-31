@@ -122,7 +122,7 @@ describe("ICN managed launch", () => {
   });
 
   it("reports a pinned port already in use with the port to change", () => {
-    const output = "edge-inference failed to bind 127.0.0.1:10101: Address already in use (os error 98)";
+    const output = "magnitude-inference failed to bind 127.0.0.1:10101: Address already in use (os error 98)";
     const failure = enginePortUnavailable(config("127.0.0.1", 10101), output);
     expect(Option.isSome(failure)).toBe(true);
     if (Option.isSome(failure)) {
@@ -136,11 +136,11 @@ describe("ICN managed launch", () => {
 
   it("reports a pinned port already in use from Windows bind stderr output", () => {
     const english =
-      "edge-inference failed to bind 127.0.0.1:10101: Only one usage of each socket address (protocol/network address/port) is normally permitted. (os error 10048)";
+      "magnitude-inference failed to bind 127.0.0.1:10101: Only one usage of each socket address (protocol/network address/port) is normally permitted. (os error 10048)";
     const messageOnly =
-      "edge-inference failed to bind 127.0.0.1:10101: Only one usage of each socket address (protocol/network address/port) is normally permitted.";
+      "magnitude-inference failed to bind 127.0.0.1:10101: Only one usage of each socket address (protocol/network address/port) is normally permitted.";
     const localized =
-      "edge-inference failed to bind 127.0.0.1:10101: Normalerweise darf jede Socketadresse nur jeweils einmal verwendet werden. (os error 10048)";
+      "magnitude-inference failed to bind 127.0.0.1:10101: Normalerweise darf jede Socketadresse nur jeweils einmal verwendet werden. (os error 10048)";
 
     for (const output of [english, messageOnly, localized]) {
       const failure = enginePortUnavailable(config("127.0.0.1", 10101), output);
@@ -154,7 +154,7 @@ describe("ICN managed launch", () => {
   });
 
   it("brackets IPv6 hosts when reporting a pinned port already in use", () => {
-    const output = "edge-inference failed to bind [::1]:10102: Address already in use (os error 48)";
+    const output = "magnitude-inference failed to bind [::1]:10102: Address already in use (os error 48)";
     const failure = enginePortUnavailable(config("::1", 10102), output);
     expect(Option.isSome(failure)).toBe(true);
     if (Option.isSome(failure)) {

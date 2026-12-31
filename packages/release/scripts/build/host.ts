@@ -144,7 +144,7 @@ export const smokeHostArchives = async (
         requireSigned,
         requireVersionInfo: true,
         requireManifest: true,
-        expectedOriginalFilename: "edge-inference.exe",
+        expectedOriginalFilename: "magnitude-inference.exe",
       })
     }
 
