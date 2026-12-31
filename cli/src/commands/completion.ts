@@ -2,7 +2,7 @@ import { Argument, type Command, type CommandUnknownOpts } from "@commander-js/e
 import { Data, Effect } from "effect"
 import { runCommand } from "./output"
 
-/** Shells `magnitude completion` generates scripts for. */
+/** Shells `edge completion` generates scripts for. */
 export const completionShells = ["bash", "zsh", "fish", "powershell"] as const
 export type CompletionShell = (typeof completionShells)[number]
 

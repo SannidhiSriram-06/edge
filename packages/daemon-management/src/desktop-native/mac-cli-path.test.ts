@@ -65,7 +65,7 @@ describe("user-owned Mac command PATH", () => {
 
   it.skipIf(process.platform !== "darwin")("real fresh login and interactive shells prefer the bundled CLI", () => fixture((home, fs) => Effect.gen(function* () {
     const bin = join(home, ".edge/bin")
-    const target = join(home, "Edge.app/Contents/Resources/magnitude")
+    const target = join(home, "Edge.app/Contents/Resources/edge")
     yield* fs.makeDirectory(join(target, ".."), { recursive: true })
     yield* fs.writeFileString(target, '#!/bin/sh\nprintf "bundled-cli\\n"\n')
     yield* fs.chmod(target, 0o755)
@@ -75,15 +75,15 @@ describe("user-owned Mac command PATH", () => {
     yield* registration.install
     for (const shell of ["/bin/zsh", "/bin/bash"]) {
       for (const mode of ["-lc", "-ic"]) {
-        const output = execFileSync(shell, [mode, 'command -v magnitude; magnitude'], {
+        const output = execFileSync(shell, [mode, 'command -v edge; edge'], {
           cwd: home, env: { HOME: home, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", ZDOTDIR: home, TERM: "dumb" },
           encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
         })
-        expect(output.trim().split("\n")).toEqual([join(bin, "magnitude"), "bundled-cli"])
+        expect(output.trim().split("\n")).toEqual([join(bin, "edge"), "bundled-cli"])
       }
     }
     yield* registration.remove
-    expect(yield* fs.exists(join(bin, "magnitude"))).toBe(false)
+    expect(yield* fs.exists(join(bin, "edge"))).toBe(false)
   })))
 
   it.skipIf(process.getuid?.() === 0)("an unwritable shell profile leaves installation finished, with a warning", () => fixture((home, fs) => Effect.gen(function* () {
@@ -94,7 +94,7 @@ describe("user-owned Mac command PATH", () => {
     const registration = yield* makeMacCliRegistration({ home, resourcesDirectory: join(home, "Edge.app/Contents/Resources"), environment: {} })
     const warning = yield* macCliRegistrationWarning(registration.install)
     expect(Option.getOrThrow(warning)).toContain(`Warning: Could not update shell PATH in ${zshrc}:`)
-    expect(Option.getOrThrow(warning)).toContain("To use the magnitude command in a terminal, add ~/.edge/bin to your PATH.")
+    expect(Option.getOrThrow(warning)).toContain("To use the edge command in a terminal, add ~/.edge/bin to your PATH.")
     expect(yield* fs.readFileString(zshrc)).toBe("# managed elsewhere\n")
     expect(yield* fs.readFileString(join(home, ".bash_profile"))).toContain("# >>> Edge CLI PATH >>>")
     expect(yield* fs.readFileString(join(home, ".bashrc"))).toContain("# >>> Edge CLI PATH >>>")

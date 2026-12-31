@@ -94,7 +94,7 @@ export const packageDesktopDmg = (app: string, output: string) => Effect.scoped(
   const stage = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-dmg-" })
   const contents = join(stage, "contents")
   yield* fs.makeDirectory(join(contents, ".background"), { recursive: true })
-  yield* appleCommand("/usr/bin/ditto", app, join(contents, "Magnitude.app"))
+  yield* appleCommand("/usr/bin/ditto", app, join(contents, "Edge.app"))
   yield* fs.symlink("/Applications", join(contents, "Applications"))
   // Spotlight indexing the mounted writable image holds it busy at detach.
   yield* fs.writeFileString(join(contents, ".metadata_never_index"), "")
@@ -103,7 +103,7 @@ export const packageDesktopDmg = (app: string, output: string) => Effect.scoped(
   const mount = join(stage, "mounted")
   yield* fs.makeDirectory(mount)
   yield* retryHdiutilBusy(
-    appleCommand("/usr/bin/hdiutil", "create", "-volname", "Install Magnitude", "-srcfolder", contents, "-format", "UDRW", writable),
+    appleCommand("/usr/bin/hdiutil", "create", "-volname", "Install Edge", "-srcfolder", contents, "-format", "UDRW", writable),
     { cleanupOutput: writable },
   )
   yield* Effect.scoped(Effect.gen(function* () {
@@ -145,13 +145,13 @@ export const validateDesktopDistribution = (options: {
   const extracted = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-update-consumer-" })
   yield* appleCommand("/usr/bin/ditto", "-x", "-k", options.updateArchive, extracted)
   // Both distributions must carry the same signed app, including framework symlinks.
-  yield* appleCommand("/usr/bin/diff", "-qr", join(mount, "Magnitude.app"), join(extracted, "Magnitude.app"))
+  yield* appleCommand("/usr/bin/diff", "-qr", join(mount, "Edge.app"), join(extracted, "Edge.app"))
   // A mounted DMG is read-only; the installed app needs a writable sibling for its native lease.
   const installed = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-dmg-installed-consumer-" })
-  const installedApp = join(installed, "Magnitude.app")
-  yield* appleCommand("/usr/bin/ditto", join(mount, "Magnitude.app"), installedApp)
-  yield* appleCommand("/usr/bin/diff", "-qr", join(mount, "Magnitude.app"), installedApp)
-  for (const app of [installedApp, join(extracted, "Magnitude.app")]) {
+  const installedApp = join(installed, "Edge.app")
+  yield* appleCommand("/usr/bin/ditto", join(mount, "Edge.app"), installedApp)
+  yield* appleCommand("/usr/bin/diff", "-qr", join(mount, "Edge.app"), installedApp)
+  for (const app of [installedApp, join(extracted, "Edge.app")]) {
     yield* appleCommand("/usr/bin/codesign", "--verify", "--deep", "--strict", "-R", `=${appleRequirement("dev.magnitude.desktop", signing.team)}`, app)
     if (signing.mode === "developer-id") yield* appleCommand("/usr/bin/xcrun", "stapler", "validate", app)
     const version = yield* appleCommand(join(app, "Contents/Resources", ACN_EXECUTABLE_NAME), "version")
@@ -161,7 +161,7 @@ export const validateDesktopDistribution = (options: {
   // so running the full Electron lifecycle once covers both distributions.
   if (!options.skipLifecycle) {
     const code = yield* Command.make(process.env.MAGNITUDE_TEST_NODE ?? "node", resolve(import.meta.dirname, "../../../../desktop/src/fixtures/packaged-lifecycle.mjs")).pipe(
-      Command.env({ MAGNITUDE_TEST_DESKTOP_EXECUTABLE: join(installedApp, "Contents/MacOS/Magnitude"), MAGNITUDE_ICN_PATH: options.inferenceInstallation,
+      Command.env({ MAGNITUDE_TEST_DESKTOP_EXECUTABLE: join(installedApp, "Contents/MacOS/Edge"), MAGNITUDE_ICN_PATH: options.inferenceInstallation,
         MAGNITUDE_TEST_EXPECT_VERSION: options.version, MAGNITUDE_TEST_EXPECT_REVISION: String(options.revision), MAGNITUDE_TEST_EXPECT_RPC_VERSION: String(options.rpcVersion),
       }),
       Command.stdout("inherit"), Command.stderr("inherit"), Command.exitCode,
@@ -206,7 +206,7 @@ export const signDesktopApplication = (app: string) => withCodesignLock(Effect.g
         ...(signing.mode === "adhoc" ? { timestamp: "none" } : {}),
         entitlements: join(resources, file.endsWith(`/${ACN_EXECUTABLE_NAME}`) || file.endsWith("/resources/magnitude") || file.endsWith("/Resources/magnitude")
           ? "bun.entitlements.plist"
-          : (/\.(node|dylib|framework)$/.test(file) || file.endsWith("/magnitude-command") || file.endsWith("/magnitude-extract")) ? "library.entitlements.plist" : "electron.entitlements.plist"),
+          : (/\.(node|dylib|framework)$/.test(file) || file.endsWith("/edge-command") || file.endsWith("/edge-extract")) ? "library.entitlements.plist" : "electron.entitlements.plist"),
       }),
     }),
     catch: error => new AppleDistributionFailed({ message: `Could not sign desktop application: ${String(error)}` }),

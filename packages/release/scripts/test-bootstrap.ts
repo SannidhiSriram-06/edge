@@ -187,7 +187,7 @@ const program = Effect.gen(function* () {
   }).pipe(
     Effect.mapError((cause) =>
       failure(
-        `unable to create an isolated Magnitude home: ${String(cause)}`,
+        `unable to create an isolated Edge home: ${String(cause)}`,
       )
     ),
   )
@@ -227,7 +227,7 @@ const program = Effect.gen(function* () {
         yield* fs.makeDirectory(desktopRoot)
         const extracted = yield* Command.make("/usr/bin/ditto", "-x", "-k", archive, desktopRoot).pipe(Command.exitCode)
         if (extracted !== 0) return yield* failure(`desktop update archive extraction exited ${extracted}`)
-        const resources = resolve(desktopRoot, "Magnitude.app/Contents/Resources")
+        const resources = resolve(desktopRoot, "Edge.app/Contents/Resources")
         const acceptanceRoot = yield* fs.makeTempDirectory({ prefix: "mag-headless-", directory: "/tmp" })
         for (const [offline, endpoint] of [[false, baseUrl], [true, "http://127.0.0.1:1"]] as const) {
           const acceptance = yield* Command.make(process.execPath, "run", resolve(import.meta.dir, "acceptance/test-installed-headless.ts")).pipe(

@@ -130,7 +130,7 @@ const program = Effect.scoped(Effect.gen(function* () {
   const owner = yield* acquireApplicationOwner(stateDir, { _tag: "Desktop", intent: background ? "EnsureRunning" : "ShowWindow" })
   if (owner._tag === "Forwarded") { exiting = true; app.quit(); return }
   if (yield* isUpdateInstallationActive(stateDir)) return "Quit" as const
-  const harnessEnvironment = yield* resolveHarnessEnvironment().pipe(Effect.provide(guardedCommandLayer(join(dirname(addonPath), "magnitude-command"))), Effect.forkScoped)
+  const harnessEnvironment = yield* resolveHarnessEnvironment().pipe(Effect.provide(guardedCommandLayer(join(dirname(addonPath), "edge-command"))), Effect.forkScoped)
   if (app.isPackaged && !isolatedProfile) yield* absorbStandaloneInstallation({ home: homedir(), platform: process.platform }).pipe(Effect.provide(NodeContext.layer))
   let macInstallationLease: MacInstallationLeaseStatus = { _tag: "Writable" }
   if (process.platform === "darwin" && app.isPackaged) {
@@ -802,7 +802,7 @@ const program = Effect.scoped(Effect.gen(function* () {
   if (wantsWindow) yield* show()
   if (cliLink && wantsWindow && !startupUpdateDeferred) yield* Fiber.join(cliLink).pipe(
     Effect.flatMap(link => link.install),
-    Effect.catchAll(error => Effect.logWarning("Could not install the magnitude command", error.message)),
+    Effect.catchAll(error => Effect.logWarning("Could not install the edge command", error.message)),
     Effect.forkScoped,
   )
   const intent = yield* waitForDesktopQuit(quit, {

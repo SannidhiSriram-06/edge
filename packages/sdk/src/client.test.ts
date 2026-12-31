@@ -461,7 +461,7 @@ describe("MagnitudeClient", () => {
         expect(result._tag).toBe("Left");
         if (result._tag === "Left") {
           expect(result.left._tag).toBe("ServiceUnavailable");
-          expect(result.left).toMatchObject({ message: "Magnitude service health timed out" });
+          expect(result.left).toMatchObject({ message: "Edge service health timed out" });
         }
         expect(hung.health).toHaveLength(3);
       }).pipe(Effect.provide(live.pipe(Layer.provideMerge(TestContext.TestContext))))

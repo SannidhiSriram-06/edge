@@ -12,11 +12,11 @@ const plist = (version: string, revision: number) => `<?xml version="1.0" encodi
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>${MACOS_BUNDLE_ID}</string>
-<key>CFBundleName</key><string>Magnitude</string>
-<key>CFBundleDisplayName</key><string>Magnitude</string>
+<key>CFBundleName</key><string>Edge</string>
+<key>CFBundleDisplayName</key><string>Edge</string>
 <key>CFBundleExecutable</key><string>${ACN_EXECUTABLE_NAME}</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleIconFile</key><string>Magnitude.icns</string>
+<key>CFBundleIconFile</key><string>Edge.icns</string>
 <key>CFBundleShortVersionString</key><string>${version.split("-")[0]}</string>
 <key>CFBundleVersion</key><string>${revision}</string>
 <key>MagnitudeReleaseVersion</key><string>${version}</string>
@@ -37,7 +37,7 @@ export const buildMacApp = (directory: string, acn: string, version: string, rev
   yield* fs.writeFileString(resolve(contents, "Info.plist"), plist(version, revision))
   yield* fs.copyFile(acn, resolve(contents, "MacOS", ACN_EXECUTABLE_NAME))
   yield* fs.chmod(resolve(contents, "MacOS", ACN_EXECUTABLE_NAME), 0o755)
-  yield* fs.copyFile(resolve(resources, "Magnitude.icns"), resolve(contents, "Resources/Magnitude.icns"))
+  yield* fs.copyFile(resolve(resources, "Edge.icns"), resolve(contents, "Resources/Edge.icns"))
   yield* signAppleCode(app, MACOS_BUNDLE_ID, "bun")
   yield* appleCommand("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
   return app

@@ -14,8 +14,8 @@ export const containerImage = (version: string) => {
   return channel === "beta" || channel === "alpha" ? `magnitudedev/magnitude:${channel}` : "magnitudedev/magnitude"
 }
 const instruction = (image: string) => `Pull the new image (docker pull ${image}) and recreate the container.`
-export const containerUpdateNotice = (version: string, image: string) => `Magnitude ${version} is available. ${instruction(image)}`
-export const containerUpdateRefusal = (image: string) => `Magnitude in a container is updated by its image, not in place. ${instruction(image)}`
+export const containerUpdateNotice = (version: string, image: string) => `Edge ${version} is available. ${instruction(image)}`
+export const containerUpdateRefusal = (image: string) => `Edge in a container is updated by its image, not in place. ${instruction(image)}`
 
 const LastRun = Schema.parseJson(Schema.Struct({ version: Version }))
 
@@ -62,7 +62,7 @@ export const makeContainerApplicationUpdate = (image: string) => Effect.gen(func
     SubscriptionRef.update(state, current => current.transfer._tag === "Closed" ? current : f(current))
   const check = (reason: UpdateCheckReason) => gate.withPermits(1)(Effect.gen(function* () {
     const current = yield* SubscriptionRef.get(state)
-    if (current.transfer._tag === "Closed") return yield* new ApplicationUpdateFailed({ message: "Magnitude is quitting." })
+    if (current.transfer._tag === "Closed") return yield* new ApplicationUpdateFailed({ message: "Edge is quitting." })
     if (current.check._tag === "Checking") return
     yield* SubscriptionRef.set(state, { ...current, check: { _tag: "Checking" } })
     yield* source.check(reason).pipe(
@@ -94,7 +94,7 @@ export const makeContainerApplicationUpdate = (image: string) => Effect.gen(func
     state: SubscriptionRef.get(state), changes: state.changes, check, close, refresh,
     download: refused, discard: refused, setAutoDownload: () => refused, setPinnedVersion: () => refused,
     installVersion: version => new ApplicationUpdateFailed({
-      message: `Magnitude in a container is updated by its image, not in place. Pull the image (docker pull magnitudedev/magnitude:${version}) and recreate the container.`,
+      message: `Edge in a container is updated by its image, not in place. Pull the image (docker pull magnitudedev/magnitude:${version}) and recreate the container.`,
     }),
     requireReady: refused,
     prepareInstall: refused,

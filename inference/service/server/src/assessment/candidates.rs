@@ -7118,7 +7118,7 @@ fn hugging_face_drafter_content(
 /// The name Magnitude gives the drafter it ships for a catalog model, such as "Magnitude DFlash
 /// for Qwen3.5 4B".
 fn catalog_drafter_name(method: &SpeculativeMethod, model: &str) -> String {
-    format!("Magnitude {} for {model}", method_name(method))
+    format!("Edge {} for {model}", method_name(method))
 }
 
 fn embedded_drafter_name(method: Option<&SpeculativeMethod>) -> String {
@@ -7548,7 +7548,7 @@ fn build_context_candidates_response(
 ) -> Result<ContextCandidatesResponse, InventoryError> {
     let Some((native_limit, plain_rungs)) = plain else {
         return Err(InventoryError::ModelUnsupported {
-            message: "Magnitude can't run this model on this computer".to_owned(),
+            message: "Edge can't run this model on this computer".to_owned(),
             reasons: Vec::new(),
         });
     };

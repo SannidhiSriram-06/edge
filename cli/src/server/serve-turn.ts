@@ -28,9 +28,9 @@ const isOwnershipContentionError = (error: unknown): boolean =>
   typeof error === "object" && error !== null && "_tag" in error && error._tag === "ApplicationOwnershipFailed"
 
 /**
- * Coordinates `magnitude serve`'s turn-taking and restart loop: waits while the desktop app, an update installation,
+ * Coordinates `edge serve`'s turn-taking and restart loop: waits while the desktop app, an update installation,
  * or another Magnitude serves; retries cleanly when an exiting owner is still releasing `application.lock` or its
- * TCP port; and still fails immediately when two `magnitude serve` commands contend directly.
+ * TCP port; and still fails immediately when two `edge serve` commands contend directly.
  */
 export const runServeLoop = <E, R = never>(options: ServeLoopOptions<E, R>): Effect.Effect<void, E, R> => Effect.gen(function* () {
   const {
@@ -65,8 +65,8 @@ export const runServeLoop = <E, R = never>(options: ServeLoopOptions<E, R>): Eff
     let announced = false
     for (let current = yield* blocker; Option.isSome(current); current = yield* blocker) {
       if (!announced) yield* notify(current.value === "UpdateInstallation"
-        ? "A Magnitude update is being installed; this server will resume when it finishes."
-        : "Another Magnitude app is serving on this machine; this server will resume when it stops.")
+        ? "A Edge update is being installed; this server will resume when it finishes."
+        : "Another Edge app is serving on this machine; this server will resume when it stops.")
       announced = true
       yield* Ref.set(waited, true)
       if (yield* Deferred.isDone(stopped)) return false

@@ -144,7 +144,7 @@ export const smokeHostArchives = async (
         requireSigned,
         requireVersionInfo: true,
         requireManifest: true,
-        expectedOriginalFilename: "magnitude-inference.exe",
+        expectedOriginalFilename: "edge-inference.exe",
       })
     }
 
@@ -196,11 +196,11 @@ export const smokeHostArchives = async (
           skipLifecycle: options?.skipDesktopLifecycle,
         }))
         await run([resolve(cliRoot, "bin/magnitude-cli"), "native-runtime-check"])
-        const app = resolve(acnRoot, "Magnitude.app")
+        const app = resolve(acnRoot, "Edge.app")
         const signing = await runAppleBuild(appleSigning)
         await run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "-R", `=${appleRequirement("dev.magnitude.service", signing.team)}`, app])
         await run(["/usr/bin/codesign", "--verify", "--strict", "-R", `=${appleRequirement("dev.magnitude.cli", signing.team)}`, resolve(cliRoot, "bin/magnitude-cli")])
-        for (const [file, identifier] of [["magnitude", "dev.magnitude.cli"], [ACN_EXECUTABLE_NAME, "dev.magnitude.service"], ["desktop-host.node", "dev.magnitude.desktop-host"], ["magnitude-command", "dev.magnitude.command"]] as const) {
+        for (const [file, identifier] of [["edge", "dev.magnitude.cli"], [ACN_EXECUTABLE_NAME, "dev.magnitude.service"], ["desktop-host.node", "dev.magnitude.desktop-host"], ["edge-command", "dev.magnitude.command"]] as const) {
           await run(["/usr/bin/codesign", "--verify", "--strict", "-R", `=${appleRequirement(identifier, signing.team)}`, resolve(cliOnlyRoot, file)])
         }
         if (signing.mode === "developer-id") await runAppleBuild(appleCommand("/usr/bin/xcrun", "stapler", "validate", app))
@@ -392,7 +392,7 @@ export const buildHostArtifacts = async (
             await runAppleBuild(appleCommand("/usr/bin/xcrun", "stapler", "staple", app))
             await runAppleBuild(appleCommand("/usr/bin/xcrun", "stapler", "validate", app))
           }
-          const acnSources = (await runAppleBuild(regularAppleFiles(app))).map((file) => ({ ...file, path: `Magnitude.app/${file.path}` }))
+          const acnSources = (await runAppleBuild(regularAppleFiles(app))).map((file) => ({ ...file, path: `Edge.app/${file.path}` }))
           const artifact = await buildAcnArtifact(acnSources)
           return { artifact, notarization }
         })(),
@@ -402,7 +402,7 @@ export const buildHostArtifacts = async (
             version, revision: ACN_COORDINATION_REVISION, target: { platform: "darwin", arch },
           }))
           if (packages.length !== 1) throw new Error("Desktop packaging did not produce exactly one host application")
-          return runAppleBuild(buildDesktopDmg({ app: resolve(packages[0]!, "Magnitude.app"), output, host: darwinHost }))
+          return runAppleBuild(buildDesktopDmg({ app: resolve(packages[0]!, "Edge.app"), output, host: darwinHost }))
         })(),
         (async () => {
           const cliOnly = await runAppleBuild(stageCliOnlyPayload({ host, cli, service: acn, stage: resolve(output, ".cli-only"), output }))

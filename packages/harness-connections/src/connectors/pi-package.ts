@@ -170,7 +170,7 @@ export const makePiCompanion = (paths: HarnessConnectionPaths, desiredSource: st
       let current = find(document.settings, desired, true).pipe(
         Option.orElse(() => Option.flatMap(previous, (state) => find(document.settings, state.source))),
       )
-      let owned = Option.isSome(previous) && previous.value.ownership === "magnitude"
+      let owned = Option.isSome(previous) && previous.value.ownership === "edge"
         && (Option.isNone(current) || sameSource(current.value.source, previous.value.source, paths.piSettings))
       let installed = false
       if (owned && Option.isSome(current) && !sameSource(current.value.source, desired, paths.piSettings)) {
@@ -182,7 +182,7 @@ export const makePiCompanion = (paths: HarnessConnectionPaths, desiredSource: st
       if (Option.isNone(current) || !(yield* inspect(source))) {
         if (Option.isNone(current)) owned = true
         yield* mutate(installation.executable, "install", source)
-        if (!(yield* inspect(source))) return yield* new PiPackageError({ message: `Pi did not install a usable Magnitude extension at ${rootFor(source)}.` })
+        if (!(yield* inspect(source))) return yield* new PiPackageError({ message: `Pi did not install a usable Edge extension at ${rootFor(source)}.` })
         installed = true
         document = yield* readSettings
         current = find(document.settings, source)
@@ -200,7 +200,7 @@ export const makePiCompanion = (paths: HarnessConnectionPaths, desiredSource: st
         yield* writeIfChanged(paths.piSettings, document.text, updateJsonc(document.text, [[["packages", index, "extensions"], after]]))
       }
       const state: HarnessCompanionState = owned
-        ? { identity: PI_COMPANION_PACKAGE_IDENTITY, source, ownership: "magnitude" }
+        ? { identity: PI_COMPANION_PACKAGE_IDENTITY, source, ownership: "edge" }
         : { identity: PI_COMPANION_PACKAGE_IDENTITY, source, ownership: "pre-existing", enablement }
       return { state, status: installed ? "installed" : enabled ? "already-installed" : "enabled" }
     }),
@@ -208,7 +208,7 @@ export const makePiCompanion = (paths: HarnessConnectionPaths, desiredSource: st
       const document = yield* readSettings
       const current = find(document.settings, state.source)
       if (Option.isNone(current)) return
-      if (state.ownership === "magnitude") { yield* verifyHost(installation.executable); yield* mutate(installation.executable, "remove", state.source); return }
+      if (state.ownership === "edge") { yield* verifyHost(installation.executable); yield* mutate(installation.executable, "remove", state.source); return }
       if (Option.isNone(state.enablement)) return
       const { before, after } = state.enablement.value
       if (!Option.containsWith(isDeepStrictEqual)(piPackageFilters(current.value.entry), after)) return

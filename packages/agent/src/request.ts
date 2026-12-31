@@ -68,7 +68,7 @@ const MAX_IMAGES = 16
 const IMAGES_AFTER_DROP = 8
 /**
  * Cap total raw image bytes carried in a single inference request (~26.7 MiB base64) so the
- * JSON body stays safely beneath `magnitude-inference`'s 32 MiB `MAX_HTTP_BODY_BYTES` ceiling.
+ * JSON body stays safely beneath `edge-inference`'s 32 MiB `MAX_HTTP_BODY_BYTES` ceiling.
  */
 export const MAX_REQUEST_IMAGE_BYTES = 20 * 1024 * 1024
 

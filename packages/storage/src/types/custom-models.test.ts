@@ -120,7 +120,7 @@ describe('custom models configuration', () => {
     expect(decoded.hidden).toEqual([local])
   })
 
-  it('mounts under models in the Magnitude configuration', () => {
+  it('mounts under models in the Edge configuration', () => {
     const decoded = Schema.decodeUnknownSync(MagnitudeConfigSchema)({ models: { paths: ['/Volumes/models'] } })
     expect(Option.map(decoded.models, ({ paths }) => paths)).toEqual(Option.some(['/Volumes/models']))
     expect(Schema.decodeUnknownSync(MagnitudeConfigSchema)({}).models).toEqual(Option.none())

@@ -190,7 +190,7 @@ const makeClient = (
       Effect.mapError((error) =>
         error instanceof HealthUnanswered
           ? error
-          : unavailable("Magnitude service is unavailable")
+          : unavailable("Edge service is unavailable")
       ),
       Effect.flatMap((response) =>
         response.status !== 200 && response.status !== 503
@@ -210,7 +210,7 @@ const makeClient = (
                 () =>
                   new InvalidServiceResponse({
                     origin,
-                    message: "Invalid Magnitude health response",
+                    message: "Invalid Edge health response",
                   })
               )
             )
@@ -224,7 +224,7 @@ const makeClient = (
         while: (error) => error instanceof HealthUnanswered,
       }),
       Effect.catchTag("HealthUnanswered", () =>
-        Effect.fail(unavailable("Magnitude service health timed out"))
+        Effect.fail(unavailable("Edge service health timed out"))
       )
     );
     const report = (activity: typeof ServiceStartProgressSchema.Type) =>
@@ -317,7 +317,7 @@ const makeClient = (
         duration: options.connectTimeout ?? "10 minutes",
         onTimeout: () =>
           unavailable(
-            "Magnitude service did not become ready before the connection deadline"
+            "Edge service did not become ready before the connection deadline"
           ),
       })
     );
@@ -381,7 +381,7 @@ const makeClient = (
                           Cause.failureOption(result.cause),
                           () =>
                             unavailable(
-                              "Magnitude connection attempt was interrupted"
+                              "Edge connection attempt was interrupted"
                             )
                         );
                         yield* SubscriptionRef.set(

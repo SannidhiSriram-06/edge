@@ -11,10 +11,10 @@ import { registerHuggingFaceCommand } from "./commands/hugging-face-account"
 
 export const createProgram = (): Command => {
   const program = new Command()
-    .name("magnitude")
+    .name("edge")
     // Keep root `-v, --version` from consuming options passed to subcommands (e.g. `_verify-windows-installation --version <semver>`).
     .enablePositionalOptions()
-    .option("-v, --version", "Print the Magnitude version")
+    .option("-v, --version", "Print the Edge version")
 
   registerApplicationCommand(program)
   registerStatusCommand(program)

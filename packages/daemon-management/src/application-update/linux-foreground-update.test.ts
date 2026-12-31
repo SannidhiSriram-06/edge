@@ -172,7 +172,7 @@ describe("foreground Linux update completion", () => {
     const f = fixture("installer", false, 4)
     const error = await Effect.runPromise(completeLinuxForegroundUpdate("/profile", invoker).pipe(
       Effect.provideService(PreparedUpdateStore, f.store), Effect.provideService(CommandExecutor.CommandExecutor, f.executor), Effect.provideService(TerminalCommand, f.terminal), Effect.flip))
-    expect(error.message.includes("magnitude update install")).toBe(named)
+    expect(error.message.includes("edge update install")).toBe(named)
   })
   it("does not clear the attempted record or continue after cancellation", async () => {
     const f = fixture("success")

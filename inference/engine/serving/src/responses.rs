@@ -1879,7 +1879,7 @@ fn function_output(output: &FunctionCallOutput) -> Result<Vec<ToolResultPart>, A
 #[utoipa::path(post, path = "/v1/responses", operation_id = "createResponse", tag = "inference",
     request_body(content = ResponseCreateRequest, content_type = "application/json"),
     params(
-        ("Magnitude-Include-Progress" = Option<bool>, Header, nullable = false, description = "Include Magnitude loading and inference progress events")
+        ("Magnitude-Include-Progress" = Option<bool>, Header, nullable = false, description = "Include Edge loading and inference progress events")
     ),
     responses(
         (status = 200, description = "OpenAI-compatible response or event stream", content(

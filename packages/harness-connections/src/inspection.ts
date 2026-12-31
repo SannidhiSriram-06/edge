@@ -56,17 +56,17 @@ export const inspectHarnessConnection = (
     read(path, format).pipe(Effect.map((document) => includesFields(owned(valueAt(document, segments)), expected)))
   let valid = false
   switch (connector.id) {
-    case "pi": valid = yield* provider(paths.piModels, ["providers", "magnitude"], piProviderConfig(models, endpoints.openai)); break
+    case "pi": valid = yield* provider(paths.piModels, ["providers", "edge"], piProviderConfig(models, endpoints.openai)); break
     case "opencode": {
       const document = yield* readOpenCodeConfiguration(paths).pipe(
         Effect.catchTag("UnknownException", () => Effect.fail<ConnectionInspection>({ _tag: "Unavailable", reason: "Fix invalid OpenCode configuration before reconnecting or disconnecting" })),
       )
-      valid = includesFields(owned(valueAt(document, ["provider", "magnitude"])), openCodeProviderConfig(models, endpoints.openai))
+      valid = includesFields(owned(valueAt(document, ["provider", "edge"])), openCodeProviderConfig(models, endpoints.openai))
       break
     }
-    case "hermes": valid = yield* provider(paths.hermes, ["providers", "magnitude"], hermesProviderConfig(models, endpoints.hermes), "yaml"); break
-    case "openclaw": valid = yield* provider(paths.openclaw, ["models", "providers", "magnitude"], openClawProviderConfig(models, endpoints.openai), "json5"); break
-    case "oh-my-pi": valid = yield* provider(paths.ompModels, ["providers", "magnitude"], ohMyPiProviderConfig(models, endpoints.openai), "yaml"); break
+    case "hermes": valid = yield* provider(paths.hermes, ["providers", "edge"], hermesProviderConfig(models, endpoints.hermes), "yaml"); break
+    case "openclaw": valid = yield* provider(paths.openclaw, ["models", "providers", "edge"], openClawProviderConfig(models, endpoints.openai), "json5"); break
+    case "oh-my-pi": valid = yield* provider(paths.ompModels, ["providers", "edge"], ohMyPiProviderConfig(models, endpoints.openai), "yaml"); break
     case "claude-code": {
       const settings = yield* read(paths.claude)
       owned(valueAt(settings, ["env", "ANTHROPIC_BASE_URL"]) === endpoints.anthropic ? true : undefined)
@@ -82,24 +82,24 @@ export const inspectHarnessConnection = (
       break
     case "codex": {
       const document = yield* read(paths.codexUser, "toml")
-      valid = includesFields(owned(valueAt(document, ["model_providers", "magnitude"])), {
+      valid = includesFields(owned(valueAt(document, ["model_providers", "edge"])), {
         base_url: endpoints.codex, wire_api: "responses", requires_openai_auth: true, supports_websockets: true,
       }) && valueAt(document, ["model_catalog_json"]) === paths.codexModels
       if (valid) {
         const catalog = yield* read(paths.codexModels)
         const entries = valueAt(catalog, ["models"])
-        valid = Array.isArray(entries) && models.every((model) => entries.some((entry) => valueAt(entry, ["slug"]) === `magnitude-local/${model.id}`))
+        valid = Array.isArray(entries) && models.every((model) => entries.some((entry) => valueAt(entry, ["slug"]) === `edge-local/${model.id}`))
       }
       break
     }
   }
-  if (!valid) return disconnected(present ? "Magnitude configuration has changed" : "Not connected")
+  if (!valid) return disconnected(present ? "Edge configuration has changed" : "Not connected")
   if (Option.isSome(requiredSkill)) {
     const path = paths.skillInstallations[connector.skillInstallationTarget].skillFile
-    if (skillText(yield* readOr(path, "")) !== skillText(requiredSkill.value)) return disconnected("Magnitude skill is missing or has changed")
+    if (skillText(yield* readOr(path, "")) !== skillText(requiredSkill.value)) return disconnected("Edge skill is missing or has changed")
   }
   if (connector.companion !== undefined && !(yield* connector.companion.inspect)) {
-    return disconnected("Magnitude plugin is missing, disabled, or incompatible")
+    return disconnected("Edge plugin is missing, disabled, or incompatible")
   }
   return connected
 }).pipe(

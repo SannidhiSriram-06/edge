@@ -32,8 +32,8 @@ const extract = async (host: HostId, paths: readonly string[]) => {
 
 const linuxNvrtc = ["runtime/libnvrtc.so.12", "runtime/libnvrtc-builtins.so.12.9", "runtime/NVRTC-LICENSE.txt"]
 const windowsArm64Nvrtc = ["runtime/nvrtc64_130_0.dll", "runtime/nvrtc-builtins64_135.dll", "runtime/NVRTC-LICENSE.txt"]
-const layout = ["bin/magnitude-inference", "catalog/model-planner-inputs.bundle"]
-const windowsLayout = ["bin/magnitude-inference.exe", "catalog/model-planner-inputs.bundle"]
+const layout = ["bin/edge-inference", "catalog/model-planner-inputs.bundle"]
+const windowsLayout = ["bin/edge-inference.exe", "catalog/model-planner-inputs.bundle"]
 
 describe("inference artifact layout", () => {
   it("accepts a Linux artifact carrying NVRTC in runtime/", async () => {

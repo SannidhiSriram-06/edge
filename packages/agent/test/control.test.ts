@@ -975,7 +975,7 @@ describe("turn control", () => {
     expect(step?._tag === "step" && Option.exists(step.end, (end) => end.outcome._tag === "completed")).toBe(true)
     const sent = Effect.runSync(Ref.get(requests))[0]!
     expect(Option.isNone(sent.tools)).toBe(true)
-    expect(JSON.stringify(sent.messages[0])).toContain("You are Magnitude, a helpful assistant")
+    expect(JSON.stringify(sent.messages[0])).toContain("You are Edge, a helpful assistant")
   })
 
   it("lets an idle queued follow-up surviving a service restart be withdrawn, edited, and resent with its attachment", async () => {

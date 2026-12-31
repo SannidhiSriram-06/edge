@@ -12,7 +12,7 @@ export const resolveMacApplicationPath = (executable: string, home: string, over
       const resources = dirname(resolved)
       const contents = dirname(resources)
       const bundle = dirname(contents)
-      if (basename(resolved) === "magnitude" && basename(resources) === "Resources" &&
+      if (basename(resolved) === "edge" && basename(resources) === "Resources" &&
           basename(contents) === "Contents" && bundle.endsWith(".app")) return bundle
       // Standalone diagnostic builds retain the standard desktop discovery locations.
       for (const candidate of ["/Applications/Edge.app", join(home, "Applications/Edge.app")]) {

@@ -25,7 +25,7 @@ import {
 import { parseDocument } from "yaml"
 import type { HarnessConnectionSpec } from "../contract"
 
-const HERMES_PROVIDER_ID = "custom:magnitude"
+const HERMES_PROVIDER_ID = "custom:edge"
 
 // Local Hermes Desktop product display names from NousResearch/hermes-agent `apps/desktop/product-identity.cjs`
 // (excluding remote-only "Hermes Light", which carries no local agent or config).
@@ -212,7 +212,7 @@ export const hermesProviderConfig = (
   models: HarnessConnectionSpec["models"] = [],
   baseUrl = HERMES_PROXY_BASE_URL,
 ) => ({
-  name: "Magnitude",
+  name: "Edge",
   base_url: baseUrl,
   api_key: LOCAL_TOKEN,
   transport: "chat_completions",
@@ -260,7 +260,7 @@ export const makeHermesConnector = (paths: HarnessConnectionPaths, baseUrl = HER
     const source = removeOwnedYaml(original, ownedReasoningOverrides(spec.previousModels ?? []))
     const existing = parseDocument(source.trim() === "" ? "{}\n" : source).toJS()
     const changes: Array<readonly [ReadonlyArray<string>, unknown]> = [[
-      ["providers", "magnitude"], hermesProviderConfig(spec.models, baseUrl),
+      ["providers", "edge"], hermesProviderConfig(spec.models, baseUrl),
     ]]
     const restore = Option.map(spec.model, () => captureProviderSelection(
       valueAt(existing, ["model", "provider"]),
@@ -296,7 +296,7 @@ export const makeHermesConnector = (paths: HarnessConnectionPaths, baseUrl = HER
         }
       }
     }
-    const withoutProvider = removeYamlPaths(withoutOverrides, [["providers", "magnitude"]])
+    const withoutProvider = removeYamlPaths(withoutOverrides, [["providers", "edge"]])
     if (valueAt(current, ["model", "provider"]) !== HERMES_PROVIDER_ID || Option.isNone(spec.restore)) {
       return writeIfChanged(paths.hermes, source, withoutProvider)
     }

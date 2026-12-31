@@ -11,7 +11,7 @@ import { makeXdgLoginStartup, renderXdgLoginStartup } from "./login-startup"
 const setup = Effect.acquireRelease(Effect.promise(() => mkdtemp(join(tmpdir(), "magnitude-login-"))), root => Effect.promise(() => rm(root, { recursive: true, force: true })))
 const run = <A, E>(effect: Effect.Effect<A, E, import("effect").Scope.Scope>) => Effect.runPromise(Effect.scoped(effect))
 const installation = mkdtempSync(join(tmpdir(), "magnitude-login-app-"))
-const executable = join(installation, "magnitude")
+const executable = join(installation, "edge")
 writeFileSync(executable, "#!/bin/sh\n", { mode: 0o755 })
 afterAll(() => rmSync(installation, { recursive: true, force: true }))
 describe("graphical-session login startup", () => {
@@ -25,7 +25,7 @@ describe("graphical-session login startup", () => {
     const entry = yield* Effect.promise(() => readFile(join(configHome, "autostart/dev.edge.desktop"), "utf8"))
     expect(entry).toContain(`Exec=/usr/bin/env "${executable}" --background`)
     expect(entry).toContain(`TryExec=${executable}`)
-    expect(entry).not.toContain("magnitude-service")
+    expect(entry).not.toContain("edge-service")
     expect((yield* startup.set(false))._tag).toBe("Disabled")
   })))
   it("disabling overrides a system entry rather than exposing it again", () => run(Effect.gen(function* () {

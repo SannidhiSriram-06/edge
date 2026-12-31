@@ -6,7 +6,7 @@ import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import { GuardedCommand, guardedCommandLayer } from "@magnitudedev/utils/guarded-command"
 
-const helper = fileURLToPath(new URL(`../../daemon-management/dist/native/${process.platform}-${process.arch}/magnitude-command`, import.meta.url))
+const helper = fileURLToPath(new URL(`../../daemon-management/dist/native/${process.platform}-${process.arch}/edge-command`, import.meta.url))
 
 describe.skipIf(process.platform === "win32")("Protected command lifetime", () => {
   it("keeps reused descriptors open when retired helpers are garbage collected", async () => {
@@ -25,7 +25,7 @@ describe.skipIf(process.platform === "win32")("Protected command lifetime", () =
     const result = await Effect.runPromise(Effect.either(Effect.gen(function* () {
       const command = yield* GuardedCommand
       return yield* command.run("/bin/sh", ["-c", "exit 0"], {})
-    }).pipe(Effect.provide(guardedCommandLayer("/nonexistent-magnitude-command-helper")))))
+    }).pipe(Effect.provide(guardedCommandLayer("/nonexistent-edge-command-helper")))))
     expect(result._tag).toBe("Left")
     if (result._tag === "Left") {
       expect(result.left._tag).toBe("GuardedCommandFailed")

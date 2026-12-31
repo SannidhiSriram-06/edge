@@ -131,8 +131,8 @@ describe("model mutations accept hf: and local: IDs", () => {
   })
 
   it.each([
-    ["hf:owner/repo/selector", makeAddedModel(), `Removed ${ADDED_MODEL_ID}\nMagnitude deleted only its own copy; files other apps manage are untouched.\n`],
-    ["local:<label>:<hash>", makeFolderModel(), `Hid ${FOLDER_MODEL_ID} from Magnitude. Its files are untouched.\nUnhide it: magnitude models unhide ${FOLDER_MODEL_ID}\n`],
+    ["hf:owner/repo/selector", makeAddedModel(), `Removed ${ADDED_MODEL_ID}\nEdge deleted only its own copy; files other apps manage are untouched.\n`],
+    ["local:<label>:<hash>", makeFolderModel(), `Hid ${FOLDER_MODEL_ID} from Edge. Its files are untouched.\nUnhide it: edge models unhide ${FOLDER_MODEL_ID}\n`],
   ] as const)("models rm with a %s ID", async (_, model, expected) => {
     const { text, json, models } = await runBoth({
       getCatalog: succeed(catalogState([model])),
@@ -146,7 +146,7 @@ describe("model mutations accept hf: and local: IDs", () => {
   it.each(MODEL_IDS)("models load with a %s ID", async (_, modelId) => {
     const { text, json, models } = await runBoth({ load: succeed() }, (options) => loadInstance(modelId, options))
     expect(models.load).toHaveBeenCalledWith({ modelId })
-    expect(text).toBe(`Load requested for ${modelId}\nCheck progress: magnitude models show ${modelId}\n`)
+    expect(text).toBe(`Load requested for ${modelId}\nCheck progress: edge models show ${modelId}\n`)
     expect(json).toEqual({ modelId })
   })
 
@@ -186,7 +186,7 @@ describe("model mutations accept hf: and local: IDs", () => {
     expect(removed.models.removeLocalModel).toHaveBeenCalledWith({ modelId: installed.modelId })
     expect(removed.text).toBe([
       `Removed ${installed.modelId} from this computer.`,
-      `You can download it again with \`magnitude models pull ${installed.modelId}\`.`,
+      `You can download it again with \`edge models pull ${installed.modelId}\`.`,
       "",
     ].join("\n"))
     expect(removed.json).toEqual({ modelId: installed.modelId })
@@ -209,8 +209,8 @@ describe("model mutations accept hf: and local: IDs", () => {
       removeLocalModel: succeed(),
     }, (options) => removeModel(found.modelId, options))
     expect(hidden.text).toBe([
-      `Hid ${found.modelId} from Magnitude. Its files are untouched.`,
-      `Unhide it: magnitude models unhide ${found.modelId}`,
+      `Hid ${found.modelId} from Edge. Its files are untouched.`,
+      `Unhide it: edge models unhide ${found.modelId}`,
       "",
     ].join("\n"))
     expect(hidden.json).toEqual({ modelId: found.modelId })
@@ -230,14 +230,14 @@ describe("model mutations accept hf: and local: IDs", () => {
   it.each(MODEL_IDS)("models hide with a %s ID", async (_, modelId) => {
     const { text, json, models } = await runBoth({ hideModel: succeed() }, (options) => hideModel(modelId, options))
     expect(models.hideModel).toHaveBeenCalledWith({ modelId })
-    expect(text).toBe(`Hid ${modelId} from Magnitude. Its files are untouched.\nUnhide it: magnitude models unhide ${modelId}\n`)
+    expect(text).toBe(`Hid ${modelId} from Edge. Its files are untouched.\nUnhide it: edge models unhide ${modelId}\n`)
     expect(json).toEqual({ modelId })
   })
 
   it.each(MODEL_IDS)("models unhide with a %s ID", async (_, modelId) => {
     const { text, json, models } = await runBoth({ unhideModel: succeed() }, (options) => unhideModel(modelId, options))
     expect(models.unhideModel).toHaveBeenCalledWith({ modelId })
-    expect(text).toBe(`${modelId} is visible in Magnitude again.\n`)
+    expect(text).toBe(`${modelId} is visible in Edge again.\n`)
     expect(json).toEqual({ modelId })
   })
 
@@ -259,7 +259,7 @@ describe("model mutations accept hf: and local: IDs", () => {
     expect(text).toBe([
       `Drafter for ${modelId}: ${drafter.name}`,
       "Downloading the drafter.",
-      `Check progress: magnitude models show ${modelId}`,
+      `Check progress: edge models show ${modelId}`,
       "",
     ].join("\n"))
     expect(json).toMatchObject({ modelId, drafter: { name: drafter.name, reference: { _tag: "HuggingFace" } }, drafterDownloadStarted: true })
@@ -270,24 +270,24 @@ describe("model folders", () => {
   it("adds and removes a folder", async () => {
     const added = await runBoth({ addModelFolder: succeed() }, (options) => addModelFolder("/Volumes/External/models", options))
     expect(added.models.addModelFolder).toHaveBeenCalledWith({ path: "/Volumes/External/models" })
-    expect(added.text).toBe("Added /Volumes/External/models. Magnitude watches it for GGUF files.\nSee them: magnitude models list\n")
+    expect(added.text).toBe("Added /Volumes/External/models. Edge watches it for GGUF files.\nSee them: edge models list\n")
     expect(added.json).toEqual({ path: "/Volumes/External/models" })
 
     const removed = await runBoth({ removeModelFolder: succeed() }, (options) => removeModelFolder("/Volumes/External/models", options))
     expect(removed.models.removeModelFolder).toHaveBeenCalledWith({ path: "/Volumes/External/models" })
-    expect(removed.text).toBe("Removed /Volumes/External/models from Magnitude's folders. Its files are untouched.\n")
+    expect(removed.text).toBe("Removed /Volumes/External/models from Edge's folders. Its files are untouched.\n")
     expect(removed.json).toEqual({ path: "/Volumes/External/models" })
   })
 
   it("turns an automatic location off and on", async () => {
     const disabled = await runBoth({ setModelLocationEnabled: succeed() }, (options) => setModelLocationEnabled("lm-studio", false, options))
     expect(disabled.models.setModelLocationEnabled).toHaveBeenCalledWith({ kind: "LmStudio", enabled: false })
-    expect(disabled.text).toBe("Magnitude no longer scans LM Studio. Its files are untouched.\n")
+    expect(disabled.text).toBe("Edge no longer scans LM Studio. Its files are untouched.\n")
     expect(disabled.json).toEqual({ location: "LmStudio", enabled: false })
 
     const enabled = await runBoth({ setModelLocationEnabled: succeed() }, (options) => setModelLocationEnabled("ollama", true, options))
     expect(enabled.models.setModelLocationEnabled).toHaveBeenCalledWith({ kind: "Ollama", enabled: true })
-    expect(enabled.text).toBe("Magnitude scans Ollama again.\n")
+    expect(enabled.text).toBe("Edge scans Ollama again.\n")
     expect(enabled.json).toEqual({ location: "Ollama", enabled: true })
   })
 
@@ -310,7 +310,7 @@ describe("model folders", () => {
     expect(models.listModelLocations).toHaveBeenCalledWith({})
     expect(text).toMatch(/^Ollama\s+Found\s+\/home\/ada\/\.ollama\/models$/m)
     expect(text).toMatch(/^Ollama\s+Can't read\s+\/usr\/share\/ollama\/\.ollama\/models$/m)
-    expect(text).toContain("Can't read /usr/share/ollama/.ollama/models. Magnitude doesn’t have permission to read this folder. A system Ollama service keeps its models in a folder that belongs to the ollama user: give your account read access to it, or set OLLAMA_MODELS to a folder you can read (Magnitude also scans the default folders).")
+    expect(text).toContain("Can't read /usr/share/ollama/.ollama/models. Edge doesn’t have permission to read this folder. A system Ollama service keeps its models in a folder that belongs to the ollama user: give your account read access to it, or set OLLAMA_MODELS to a folder you can read (Edge also scans the default folders).")
     expect(json).toEqual({ locations: [{ kind: "Ollama", paths: locations[0]!.paths, enabled: true, automatic: true, state: "Found" }] })
   })
 
@@ -381,7 +381,7 @@ describe("adding models with a drafter", () => {
       other: Option.none(),
     })
     expect(text.split("\n")[0]).toBe("Qwen Test Uncensored")
-    expect(text.trimEnd().split("\n").at(-1)).toBe(`Download: magnitude models pull ${TEST_REPOSITORY}:Q4_K_P`)
+    expect(text.trimEnd().split("\n").at(-1)).toBe(`Download: edge models pull ${TEST_REPOSITORY}:Q4_K_P`)
     expect(json).toMatchObject({ inspection: { displayName: "Qwen Test Uncensored", versions: expect.any(Array) }, drafters: expect.any(Array) })
   })
 })
@@ -397,7 +397,7 @@ describe("hidden models are addressable", () => {
     }, (options) => showModel(hidden.modelId, options))
     expect(models.listDrafterCandidates).toHaveBeenCalledWith({ target: { _tag: "Model", modelId: hidden.modelId }, other: Option.none() })
     expect(text).toMatch(new RegExp(`Model ID\\s+${hidden.modelId}`))
-    expect(text).toMatch(new RegExp(`Hidden\\s+Yes - unhide it: magnitude models unhide ${hidden.modelId}`))
+    expect(text).toMatch(new RegExp(`Hidden\\s+Yes - unhide it: edge models unhide ${hidden.modelId}`))
     expect(json).toMatchObject({ model: { modelId: hidden.modelId }, hidden: true })
   })
 
@@ -416,7 +416,7 @@ describe("hidden models are addressable", () => {
       removeLocalModel: succeed(),
     }, (options) => removeModel(hidden.modelId, options))
     expect(models.removeLocalModel).toHaveBeenCalledWith({ modelId: hidden.modelId })
-    expect(text).toContain(`Hid ${hidden.modelId} from Magnitude. Its files are untouched.`)
+    expect(text).toContain(`Hid ${hidden.modelId} from Edge. Its files are untouched.`)
   })
 
   it("shows a hidden Explore model's details", async () => {
@@ -456,10 +456,10 @@ describe("models list and model details", () => {
       models: [catalog, makeAddedModel(), makeFoundModel(), makeFolderModel(), turnedOff],
     }))
     expect(output).toMatch(/^MODEL\s+QUANT\s+SIZE\s+SPEED\s+CONTEXT\s+SOURCE\s+STATUS\s+MODEL ID$/m)
-    expect(rowOf(output, ADDED_MODEL_ID)).toMatch(/\sMagnitude\s/)
+    expect(rowOf(output, ADDED_MODEL_ID)).toMatch(/\sEdge\s/)
     expect(rowOf(output, FOUND_MODEL_ID)).toMatch(/\sHF cache\s/)
     expect(rowOf(output, FOLDER_MODEL_ID)).toMatch(/\sfolder\s/)
-    expect(rowOf(output, catalog.modelId)).toMatch(/\sMagnitude\s/)
+    expect(rowOf(output, catalog.modelId)).toMatch(/\sEdge\s/)
     expect(output.trimEnd().split("\n").at(-1)).toBe("Assessment: Complete - 1 of 1 model assessed")
   })
 

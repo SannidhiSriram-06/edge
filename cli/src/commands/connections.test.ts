@@ -91,7 +91,7 @@ describe("connections command contract", () => {
       },
     })
 
-    expect(output).toContain("Connected pi to Magnitude.")
+    expect(output).toContain("Connected pi to Edge.")
     expect(output).toContain("Magnitude for Pi  Installed")
     expect(output).toContain("Skill             Installed")
     expect(output).not.toContain("pi --model")

@@ -10,7 +10,7 @@ const visibleCommandTree = (command: CommandUnknownOpts): readonly CommandUnknow
 }
 
 const createFixtureProgram = (): Command => {
-  const program = new Command().name("magnitude").option("-v, --version", "Print the Magnitude version")
+  const program = new Command().name("edge").option("-v, --version", "Print the Edge version")
   program.command("status").description("Show status: summary").option("--json", "Print JSON")
   program.command("report")
     .description("Emit a report")
@@ -33,7 +33,7 @@ describe("shell completion generation", () => {
   it.each(completionShells)("covers every visible command and long flag of the real CLI for %s", (shell) => {
     const program = createProgram()
     const script = generateCompletion(program, shell)
-    expect(script).toContain("magnitude")
+    expect(script).toContain("edge")
     for (const command of visibleCommandTree(program)) {
       const help = command.createHelp()
       expect(script).toContain(command.name())
@@ -75,9 +75,9 @@ describe("shell completion generation", () => {
 
   it("supports eval/source and _describe with escaped colons in zsh", () => {
     const script = generateCompletion(createProgram(), "zsh")
-    expect(script).toContain('if [ "$funcstack[1]" = "_magnitude" ]; then')
-    expect(script).toContain('_magnitude "$@"')
-    expect(script).toContain("compdef _magnitude magnitude")
+    expect(script).toContain('if [ "$funcstack[1]" = "_edge" ]; then')
+    expect(script).toContain('_edge "$@"')
+    expect(script).toContain("compdef _edge edge")
     expect(script).toContain("_describe")
     expect(script).toContain("\\:")
   })
@@ -87,13 +87,13 @@ describe("shell completion generation", () => {
     const completeLines = script.split("\n").filter((line) => line.startsWith("complete "))
     expect(completeLines.length).toBeGreaterThan(0)
     for (const line of completeLines) {
-      expect(line).toMatch(/^complete -c magnitude -f /)
+      expect(line).toMatch(/^complete -c edge -f /)
     }
   })
 
   it("generates a native PowerShell argument completer", () => {
     const script = generateCompletion(createProgram(), "powershell")
-    expect(script).toContain("Register-ArgumentCompleter -Native -CommandName magnitude -ScriptBlock")
+    expect(script).toContain("Register-ArgumentCompleter -Native -CommandName edge -ScriptBlock")
     expect(script).toContain("[System.Management.Automation.CompletionResult]::new(")
   })
 

@@ -48,7 +48,7 @@ export const completeWindowsForegroundUpdate = (options: {
     if (code !== 0) {
       const detail = Option.getOrUndefined(yield* readLastWindowsInstallerDetail(options.dataDirectory, release.version))
       return yield* new ApplicationUpdateFailed({
-        message: windowsInstallerFailureMessage(code, "The Windows installer could not finish. Retry with `magnitude update install`.", detail),
+        message: windowsInstallerFailureMessage(code, "The Windows installer could not finish. Retry with `edge update install`.", detail),
       })
     }
     const version = (yield* Command.make(join(options.resources, "magnitude.exe"), "--version").pipe(Command.string, Effect.timeout("10 seconds"))).trim()

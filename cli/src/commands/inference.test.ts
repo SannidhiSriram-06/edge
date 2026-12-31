@@ -165,7 +165,7 @@ describe("inference argument validation", () => {
     [() => pullModel(""), "Expected a model ID, a Hugging Face link, or owner/repo[:QUANT]: "],
     [() => pullModel("not a model"), "Expected a model ID, a Hugging Face link, or owner/repo[:QUANT]: not a model"],
     [() => pullModel("https://example.com/owner/repo"), "Expected a model ID, a Hugging Face link, or owner/repo[:QUANT]: https://example.com/owner/repo"],
-    [() => pullModel("test:gguf:q4", { drafter: "none" }), "Change this model's drafter with: magnitude models drafter test:gguf:q4 <auto | none | drafter>"],
+    [() => pullModel("test:gguf:q4", { drafter: "none" }), "Change this model's drafter with: edge models drafter test:gguf:q4 <auto | none | drafter>"],
     [() => pullModel("owner/repo", { drafter: " " }), "Drafter must be auto, none, built-in, a Hugging Face reference, or a GGUF path"],
     [() => cancelDownload(""), "Invalid model ID: "],
     [() => removeModel("nonsense"), "Invalid model ID: nonsense"],
@@ -220,7 +220,7 @@ describe("inference command surface", () => {
       },
     ]))
     expect(shape).toEqual({
-      "magnitude hardware": { arguments: [], options: [] },
+      "edge hardware": { arguments: [], options: [] },
       "devices list": { arguments: [], options: [] },
       "devices set": { arguments: ["<selection>"], options: [] },
       "memory show": { arguments: [], options: [] },
@@ -311,7 +311,7 @@ describe("recommendations, families, and assessment progress", () => {
     expect(renderRecommendations({ ...view, recommended: [model].map(recommendedModel), unmeasured: 3 }))
       .toContain("Measuring 3 more quants; recommendations may change.")
     const empty = renderRecommendations({ ...view, recommended: [], unmeasured: 1 }).split("\n")
-    expect(empty[0]).toBe("Magnitude is still measuring how models run on this computer.")
+    expect(empty[0]).toBe("Edge is still measuring how models run on this computer.")
     expect(empty[1]).toBe("Measuring 1 more quant; recommendations may change.")
     expect(renderRecommendations({ ...view, recommended: [], unmeasured: 0 }).split("\n")[0]).toBe("No models run on this computer.")
   })
@@ -329,13 +329,13 @@ describe("recommendations, families, and assessment progress", () => {
     ])
   })
 
-  it("lists the families Magnitude runs", () => {
+  it("lists the families Edge runs", () => {
     const families = [
       { name: "Qwen", developer: { lab: LabIdSchema.make("qwen"), name: "Alibaba", country: CountryCodeSchema.make("CN") }, architectures: ["qwen3", "qwen3moe"] as const, status: "Supported" as const },
       { name: "DeepSeek", developer: { lab: LabIdSchema.make("deepseek"), name: "DeepSeek", country: CountryCodeSchema.make("CN") }, architectures: ["deepseek4"] as const, status: "ComingSoon" as const },
     ]
     expect(renderFamilies(families)).toBe([
-      "Model families Magnitude runs; their finetunes run too",
+      "Model families Edge runs; their finetunes run too",
       "",
       "FAMILY    DEVELOPER  COUNTRY  ARCHITECTURES    STATUS",
       "Qwen      Alibaba    CN       qwen3, qwen3moe  Supported",
@@ -349,9 +349,9 @@ describe("recommendations, families, and assessment progress", () => {
     const model = makeCatalogModel()
     const view = { catalog: catalogState([model]), models: [model], hardware: makeHardware(), developerCountry: Option.none() }
     const lines = renderRecommendations({ ...view, recommended: [model].map(recommendedModel), unmeasured: 0 }).trimEnd().split("\n")
-    expect(lines.at(-2)).toBe("Learn more: magnitude docs recommendations")
-    expect(lines.at(-1)).toBe("Looking for a specific version, finetune, or uncensored model? magnitude models search \"<model name>\"")
-    expect(renderRecommendations({ ...view, recommended: [], unmeasured: 0 }).trimEnd().split("\n").at(-1)).toContain("magnitude models search")
+    expect(lines.at(-2)).toBe("Learn more: edge docs recommendations")
+    expect(lines.at(-1)).toBe("Looking for a specific version, finetune, or uncensored model? edge models search \"<model name>\"")
+    expect(renderRecommendations({ ...view, recommended: [], unmeasured: 0 }).trimEnd().split("\n").at(-1)).toContain("edge models search")
   })
 
   it("heads recommendations with the machine, and lists the device in use before available ones", () => {
@@ -416,7 +416,7 @@ describe("recommendations, families, and assessment progress", () => {
   it("prints the search command for other versions in catalog details", () => {
     const model = makeCatalogModel()
     expect(renderModelDetail({ model, models: [model], hardware: makeHardware(), drafters: { _tag: "NotApplicable" }, hidden: false }).trimEnd().split("\n").at(-1))
-      .toBe("Other versions: magnitude models search \"Qwen Test\"")
+      .toBe("Other versions: edge models search \"Qwen Test\"")
   })
 })
 
@@ -443,7 +443,7 @@ describe("Hugging Face search", () => {
       "MODEL                  BASE MODEL  DOWNLOADS  REPOSITORY",
       "Qwen Test abliterated  —           912        huihui-ai/Qwen-Test-abliterated-GGUF",
       "",
-      "See every quant: magnitude models show <repository>",
+      "See every quant: edge models show <repository>",
       "",
     ].join("\n"))
   })
@@ -454,18 +454,18 @@ describe("Hugging Face search", () => {
     expect(output).toContain("Qwen Test Uncensored · Requires access on Hugging Face")
   })
 
-  it("lists results of architectures Magnitude doesn't run apart, with why", () => {
+  it("lists results of architectures Edge doesn't run apart, with why", () => {
     const response = makeSearchResponse({ results: [...makeSearchResponse().results, makeUnsupportedSearchResult()] })
     const output = renderSearch({ query: "qwen test", response, memory: "Device" })
     expect(output).toContain([
-      "Can't run in Magnitude",
+      "Can't run in Edge",
       "",
-      "MODEL              ARCHITECTURE  REASON                               REPOSITORY",
-      "DeepSeek V4 Flash  deepseek4     Magnitude doesn't run deepseek4 yet  unsloth/DeepSeek-V4-Flash-GGUF",
+      "MODEL              ARCHITECTURE  REASON                          REPOSITORY",
+      "DeepSeek V4 Flash  deepseek4     Edge doesn't run deepseek4 yet  unsloth/DeepSeek-V4-Flash-GGUF",
     ].join("\n"))
-    expect(output.split("Can't run in Magnitude")[0]).not.toContain("DeepSeek")
+    expect(output.split("Can't run in Edge")[0]).not.toContain("DeepSeek")
     const only = renderSearch({ query: "deepseek", response: makeSearchResponse({ results: [makeUnsupportedSearchResult()] }), memory: "Device" })
-    expect(only).toContain("No Hugging Face models that run in Magnitude match \"deepseek\".")
+    expect(only).toContain("No Hugging Face models that run in Edge match \"deepseek\".")
     expect(only).not.toContain("See every quant")
   })
 })
@@ -502,7 +502,7 @@ describe("candidate inspection", () => {
     expect(lines[23]).toMatch(/^ {2}MTP heads\s+Included\s+Works · MTP\s+Built into this model\s+built-in$/)
     expect(lines[24]).toMatch(/^ {2}None\s+—\s+—\s+Run without a drafter\s+none$/)
     expect(lines.at(-3)).toBe("Download size: 24.3 GB (model 23.4 GB + drafter 900 MB)")
-    expect(lines.at(-2)).toBe(`Download: magnitude models pull ${TEST_REPOSITORY}:Q4_K_P`)
+    expect(lines.at(-2)).toBe(`Download: edge models pull ${TEST_REPOSITORY}:Q4_K_P`)
   })
 
   it("totals the download with the projector and the preselected drafter, omitting what is already here", () => {
@@ -525,7 +525,7 @@ describe("candidate inspection", () => {
     const inspection = makeInspection({ selectedVersion: Option.some("Q6_K_P") })
     const output = renderInspection({ inspection, drafters: [], models: [], memory: "Device" })
     expect(output).toContain("Fits (selected) · already on this computer")
-    expect(output.trimEnd().split("\n").at(-1)).toBe(`Download: magnitude models pull ${TEST_REPOSITORY}:Q6_K_P`)
+    expect(output.trimEnd().split("\n").at(-1)).toBe(`Download: edge models pull ${TEST_REPOSITORY}:Q6_K_P`)
   })
 
   it("explains an unsupported architecture instead of listing versions", () => {
@@ -535,7 +535,7 @@ describe("candidate inspection", () => {
       models: [],
       memory: "Device",
     })
-    expect(output).toContain("Magnitude can't run this model: No kernels for the deepseek4 architecture.")
+    expect(output).toContain("Edge can't run this model: No kernels for the deepseek4 architecture.")
     expect(output).not.toContain("VERSION")
     expect(output).not.toContain("Download:")
   })
@@ -547,7 +547,7 @@ describe("candidate inspection", () => {
     expect(renderInspection({ inspection: tooLarge, drafters: [], models: [], memory: "Device" })).toContain("No version of this model runs on this computer. Every version is too large for this machine.")
     const nothingRuns = makeInspection({ versions: [makeInspection().versions[0]!, makeInspection().versions[3]!] })
     expect(renderInspection({ inspection: nothingRuns, drafters: [], models: [], memory: "Device" })).toContain(
-      "No version of this model runs on this computer. Some versions are too large for this machine, and Magnitude can't run the others: Uses Q2_K weights, which Magnitude doesn't support yet.",
+      "No version of this model runs on this computer. Some versions are too large for this machine, and Edge can't run the others: Uses Q2_K weights, which Edge doesn't support yet.",
     )
   })
 
@@ -560,7 +560,7 @@ describe("candidate inspection", () => {
     const tensors = Array.from({ length: 60 }, (_, index) => ({ _tag: "UnrecognizedTensor" as const, name: `blk.${index}.attn_k` }))
     expect(versionVerdict({ ...large!, assessment: Option.some({
       _tag: "Unsupported", environmentId: "environment", profile: { contextLength: 32_768 }, reasons: tensors, detail: "",
-    } as never) }, false)).toBe("Unsupported: Has parts Magnitude doesn't recognize (60 tensors)")
+    } as never) }, false)).toBe("Unsupported: Has parts Edge doesn't recognize (60 tensors)")
   })
 })
 
@@ -578,7 +578,7 @@ describe("pull and model mutations", () => {
       `Downloading ${TEST_REPOSITORY}:Q4_K_P (the recommended version)`,
       "Drafter: Magnitude DFlash for Qwen Test",
       `Model ID: ${ADDED_MODEL_ID}`,
-      `Check progress: magnitude models show ${ADDED_MODEL_ID}`,
+      `Check progress: edge models show ${ADDED_MODEL_ID}`,
       "",
     ].join("\n"))
   })
@@ -590,20 +590,20 @@ describe("pull and model mutations", () => {
     const nothing = renderPull({ _tag: "HuggingFace", repository: TEST_REPOSITORY, versionRequested: true, added: added("AlreadyOnThisComputer", Option.none()) })
     expect(nothing).toContain("Nothing to download.")
     expect(nothing).toContain("Drafter: none")
-    expect(nothing).toContain(`Load it: magnitude models load ${ADDED_MODEL_ID}`)
+    expect(nothing).toContain(`Load it: edge models load ${ADDED_MODEL_ID}`)
   })
 
   it("says whether a pull downloads, resumes, or updates a model", () => {
     const modelId = makeCatalogModel().modelId
     expect(renderPull({ _tag: "Model", modelId, outcome: "AlreadyCurrent" })).toBe(`${modelId} is already installed and up to date.\n`)
     expect(renderPull({ _tag: "Model", modelId, outcome: "Installing" }))
-      .toBe(`Downloading ${modelId}\nCheck progress: magnitude models show ${modelId}\n`)
+      .toBe(`Downloading ${modelId}\nCheck progress: edge models show ${modelId}\n`)
     expect(renderPull({ _tag: "Model", modelId, outcome: "Updating" }))
-      .toBe(`Updating ${modelId}\nCheck progress: magnitude models show ${modelId}\n`)
+      .toBe(`Updating ${modelId}\nCheck progress: edge models show ${modelId}\n`)
     expect(renderPull({ _tag: "Model", modelId: ADDED_MODEL_ID, outcome: "Installing" }))
-      .toBe(`Downloading ${ADDED_MODEL_ID}\nCheck progress: magnitude models show ${ADDED_MODEL_ID}\n`)
+      .toBe(`Downloading ${ADDED_MODEL_ID}\nCheck progress: edge models show ${ADDED_MODEL_ID}\n`)
     expect(renderPull({ _tag: "Model", modelId: ADDED_MODEL_ID, outcome: "DownloadingDrafter" }))
-      .toBe(`Downloading the drafter for ${ADDED_MODEL_ID}\nCheck progress: magnitude models show ${ADDED_MODEL_ID}\n`)
+      .toBe(`Downloading the drafter for ${ADDED_MODEL_ID}\nCheck progress: edge models show ${ADDED_MODEL_ID}\n`)
     expect(renderPull({ _tag: "Model", modelId: ADDED_MODEL_ID, outcome: "AlreadyCurrent" }))
       .toBe(`${ADDED_MODEL_ID} is already installed and up to date.\n`)
   })
@@ -630,13 +630,13 @@ describe("pull and model mutations", () => {
     expect(renderDrafterChoices([unfittingCandidate], Option.none())).toContain("Doesn't fit · DFlash2")
     expect(renderDrafterChoices([unfittingCandidate], Option.none())).not.toContain("Works · DFlash2")
     expect(renderRemoval(modelId, Option.some("hide")))
-      .toBe(`Hid ${modelId} from Magnitude. Its files are untouched.\nUnhide it: magnitude models unhide ${modelId}\n`)
+      .toBe(`Hid ${modelId} from Edge. Its files are untouched.\nUnhide it: edge models unhide ${modelId}\n`)
     expect(renderRemoval(FOUND_MODEL_ID, Option.some("hide")))
-      .toContain(`Hid ${FOUND_MODEL_ID} from Magnitude. Its files are untouched.`)
+      .toContain(`Hid ${FOUND_MODEL_ID} from Edge. Its files are untouched.`)
     expect(renderRemoval(ADDED_MODEL_ID, Option.some("delete")))
-      .toBe(`Removed ${ADDED_MODEL_ID}\nMagnitude deleted only its own copy; files other apps manage are untouched.\n`)
+      .toBe(`Removed ${ADDED_MODEL_ID}\nEdge deleted only its own copy; files other apps manage are untouched.\n`)
     expect(renderSetDrafter({ modelId, drafter: Option.some(makeDrafterCandidate()), drafterDownloadStarted: true }))
-      .toContain(`Downloading the drafter.\nCheck progress: magnitude models show ${modelId}`)
+      .toContain(`Downloading the drafter.\nCheck progress: edge models show ${modelId}`)
     const onDisk = renderSetDrafter({ modelId, drafter: Option.some(makeDrafterCandidate({ onThisComputer: false })), drafterDownloadStarted: false })
     expect(onDisk).toBe(`Drafter for ${modelId}: ${makeDrafterCandidate().name}\n`)
     expect(onDisk).not.toContain("Downloading")
@@ -672,7 +672,7 @@ describe("pull and model mutations", () => {
     })
     const refused = await run(pull(tooLarge.client, reference, pullReference(reference), drafterArgument("auto")))
     expect(refused._tag === "Left" && (refused.left as { message: string }).message).toBe(
-      `Q8_0 needs 6.5 GB more memory than this computer can provide. Download it anyway with: magnitude models pull ${reference} --force`,
+      `Q8_0 needs 6.5 GB more memory than this computer can provide. Download it anyway with: edge models pull ${reference} --force`,
     )
     const unsupported = fakeClient({
       addHuggingFaceModel: () => Effect.fail(new ModelVersionNotRunnable({
@@ -682,7 +682,7 @@ describe("pull and model mutations", () => {
     })
     const cannot = await run(pull(unsupported.client, reference, pullReference(reference), drafterArgument("auto"), true))
     expect(cannot._tag === "Left" && (cannot.left as { message: string }).message)
-      .toBe("Magnitude can't run Q2_K: Uses Q2_K weights, which Magnitude doesn't support yet.")
+      .toBe("Edge can't run Q2_K: Uses Q2_K weights, which Edge doesn't support yet.")
   })
 
   it("keeps models pull of an Explore model on sync", async () => {
@@ -848,7 +848,7 @@ describe("pull and model mutations", () => {
     const result = await run(setDrafter(client, FOUND_MODEL_ID, drafterArgument("z-lab/Missing-DFlash/d.gguf")))
     expect(result).toMatchObject({
       _tag: "Left",
-      left: { message: "Magnitude couldn't find a drafter at z-lab/Missing-DFlash/d.gguf" },
+      left: { message: "Edge couldn't find a drafter at z-lab/Missing-DFlash/d.gguf" },
     })
     expect(models.setModelDrafter).not.toHaveBeenCalled()
   })
@@ -880,7 +880,7 @@ describe("models list and show", () => {
     if (installed.servingState._tag !== "Assessed") throw new Error("Expected an assessed fixture")
     const tooLarge = { ...installed, servingState: { ...installed.servingState, assessment: { ...doesNotFitAssessment(), totalRequiredBytes: 11.8e9 } } } as typeof installed
     const row = renderModelsList(statusView({ models: [tooLarge] })).split("\n").find((line) => line.includes(tooLarge.modelId))
-    expect(row).toMatch(/Doesn't fit\s+—\s+Magnitude\s+Doesn't fit - needs 8\.6 GB more, even at 32K/)
+    expect(row).toMatch(/Doesn't fit\s+—\s+Edge\s+Doesn't fit - needs 8\.6 GB more, even at 32K/)
     const detail = renderModelDetail({ model: tooLarge, models: [tooLarge], hardware: makeHardware(), drafters: { _tag: "NotApplicable" }, hidden: false })
     expect(detail).toMatch(/Fit\s+Doesn't fit - needs 8\.6 GB more, even at 32K/)
     expect(detail).toMatch(/Memory\s+11\.8 GB at 32K/)
@@ -900,16 +900,16 @@ describe("models list and show", () => {
     expect(output).toContain("Unavailable - The file was moved or deleted")
     expect(output).not.toContain("hf:a/b/c.gguf")
     expect(output.trimEnd().split("\n").slice(-4)).toEqual([
-      "2 other models on this computer can't run in Magnitude.",
+      "2 other models on this computer can't run in Edge.",
       "1 hidden model.",
-      "List them: magnitude models list --all",
+      "List them: edge models list --all",
       "Assessment: Complete - 1 of 1 model assessed",
     ])
   })
 
   it("reports a projector a found target lacks as image input, never as an update, with the command that downloads only it", () => {
     const lacking = makeInstalledCatalogModel({ missingProjectorBytes: Option.some(1_034_945_421) })
-    const command = `magnitude models pull ${lacking.modelId} --only projector`
+    const command = `edge models pull ${lacking.modelId} --only projector`
     const list = renderModelsList(statusView({ models: [lacking] }))
     expect(list).not.toContain("Update available")
     expect(list).toContain(`Image input for Qwen Test (UD-Q4_K_XL) isn't downloaded (1.03 GB): ${command}`)
@@ -934,7 +934,7 @@ describe("models list and show", () => {
     }))
     expect(output).toMatch(new RegExp(`Hidden\\s+${hiddenId}`))
     expect(output).toMatch(/DeepSeek V4 Flash\s+Ollama\s+No kernels for the deepseek4 architecture/)
-    expect(output).toContain("Unhide a model: magnitude models unhide <model-id>")
+    expect(output).toContain("Unhide a model: edge models unhide <model-id>")
     expect(output).not.toContain("List them")
   })
 
@@ -947,10 +947,10 @@ describe("models list and show", () => {
       showHidden: true,
     }))
     expect(output).toMatch(new RegExp(`Hidden\\s+${hiddenDownloaded.modelId}`))
-    expect(output).not.toContain("Can't run in Magnitude")
-    expect(output).toContain("1 other model on this computer can't run in Magnitude.")
+    expect(output).not.toContain("Can't run in Edge")
+    expect(output).toContain("1 other model on this computer can't run in Edge.")
     expect(output).not.toContain("1 hidden model.")
-    expect(output).toContain("Unhide a model: magnitude models unhide <model-id>")
+    expect(output).toContain("Unhide a model: edge models unhide <model-id>")
   })
 
   it("lists a hidden catalog model found in an external location under --all", () => {
@@ -961,9 +961,9 @@ describe("models list and show", () => {
   })
 
   it("renders explicit empty states", () => {
-    expect(renderModelsList(statusView())).toBe("No local models are on this computer.\nFind one: magnitude models recommend\n\nAssessment: Complete - 1 of 1 model assessed\n")
+    expect(renderModelsList(statusView())).toBe("No local models are on this computer.\nFind one: edge models recommend\n\nAssessment: Complete - 1 of 1 model assessed\n")
     expect(renderModelsList(statusView({ unsupported: [makeUnsupportedLocalModel()] })))
-      .toContain("1 other model on this computer can't run in Magnitude.")
+      .toContain("1 other model on this computer can't run in Edge.")
   })
 
   it("shows source, variant, drafter, and drafter choices for a custom model", () => {
@@ -979,7 +979,7 @@ describe("models list and show", () => {
     expect(output).toMatch(/^DRAFTER\s+SIZE\s+VERDICT\s+NOTE\s+USE$/m)
     expect(output).toMatch(/\* Magnitude DFlash for Qwen Test/)
     expect(output).toMatch(/ {2}None\s+—/)
-    expect(output).toContain(`Change: magnitude models drafter ${model.modelId} <auto | none | drafter>`)
+    expect(output).toContain(`Change: edge models drafter ${model.modelId} <auto | none | drafter>`)
   })
 
   it("marks a drafter entered by hand, listed as Other with its verdict, as the one in use", () => {
@@ -1012,7 +1012,7 @@ describe("models list and show", () => {
     })
     expect(output).toContain("Drafter     None · Faster with a drafter · Add (900 MB)")
     expect(output).toContain("Drafter choices are unavailable: Hugging Face is unreachable")
-    expect(output).toContain("Files       On this computer, managed outside Magnitude")
+    expect(output).toContain("Files       On this computer, managed outside Edge")
   })
 
   it("renders exactly one Drafter row on installed models when withheld or drafting with MTP", () => {
@@ -1131,7 +1131,7 @@ describe("models list and show", () => {
       },
     })
     const output = renderModelDetail({ model: unsupported, models: [], hardware: makeHardware(), drafters: { _tag:"NotApplicable" }, hidden: false })
-    expect(output).toContain("Can't run     Uses IQ1_M weights, which Magnitude doesn't support yet")
+    expect(output).toContain("Can't run     Uses IQ1_M weights, which Edge doesn't support yet")
     expect(renderModelsList(statusView({ models: [unsupported] }))).toContain("Can't run - Uses IQ1_M weights")
   })
 
@@ -1218,7 +1218,7 @@ describe("model locations", () => {
       "/Volumes/External/models  Found",
       "",
     ].join("\n"))
-    expect(renderModelLocations(makeLocations().slice(0, 1))).toContain("No folders added. Add one: magnitude models folders add <path>")
+    expect(renderModelLocations(makeLocations().slice(0, 1))).toContain("No folders added. Add one: edge models folders add <path>")
   })
 
   it("says which locations it can't read and how to grant access", () => {
@@ -1233,9 +1233,9 @@ describe("model locations", () => {
     expect(rendered).toContain("Ollama    Found       /home/ada/.ollama/models")
     expect(rendered).toContain("Ollama    Can't read  /usr/share/ollama/.ollama/models")
     expect(rendered).not.toContain("/var/lib/ollama")
-    expect(rendered).toContain("Can't read /usr/share/ollama/.ollama/models. Magnitude doesn’t have permission to read this folder. A system Ollama service keeps its models in a folder that belongs to the ollama user: give your account read access to it, or set OLLAMA_MODELS to a folder you can read (Magnitude also scans the default folders).")
+    expect(rendered).toContain("Can't read /usr/share/ollama/.ollama/models. Edge doesn’t have permission to read this folder. A system Ollama service keeps its models in a folder that belongs to the ollama user: give your account read access to it, or set OLLAMA_MODELS to a folder you can read (Edge also scans the default folders).")
     expect(rendered).toContain("/srv/models  Can't read")
-    expect(rendered).toContain("Can't read /srv/models. Magnitude doesn’t have permission to read this folder. Give your account read access to it.")
+    expect(rendered).toContain("Can't read /srv/models. Edge doesn’t have permission to read this folder. Give your account read access to it.")
     expect(renderModelLocations([{ kind: "Ollama", paths: [{ path: "/o", state: "Unreadable" }], enabled: false, automatic: true, state: "Unreadable" }]))
       .not.toContain("permission")
   })
@@ -1273,7 +1273,7 @@ describe("--json output", () => {
       versions: [recommended!, { ...recommended!, label: "Q3_K_M", recommended: false, assessment: Option.some(unreadableAssessment()) }],
     })
     const output = renderInspection({ inspection, drafters: [], models: [], memory: "Device" })
-    expect(output).toMatch(/Q3_K_M.*Unsupported: Magnitude can't read this file/)
+    expect(output).toMatch(/Q3_K_M.*Unsupported: Edge can't read this file/)
     const document = encode(inspectionJson, { inspection, drafters: [], models: [], memory: "Device" })
     const unreadable = (document.inspection as { versions: Record<string, unknown>[] }).versions[1]!.assessment
     expect(unreadable).toMatchObject({ _tag: "Unsupported", reasons: [{ _tag: "Unreadable" }] })
@@ -1407,7 +1407,7 @@ describe("drafter updates", () => {
     const found = makeFoundModel({ recommendedDrafter: Option.none(), drafter: Option.some({ ...drafter, updateAvailable: true }) })
     expect(renderModelsList(statusView({ models: [found] }))).toContain("Update available")
     expect(renderModelDetail({ model: found, models: [], hardware: makeHardware(), drafters: { _tag:"NotApplicable" }, hidden: false }))
-      .toContain(`Update      A newer drafter is available - magnitude models pull ${FOUND_MODEL_ID}`)
+      .toContain(`Update      A newer drafter is available - edge models pull ${FOUND_MODEL_ID}`)
     const downloading = makeFoundModel({ drafter: Option.some({ ...drafter, updateAvailable: true, availability: { _tag: "Downloading", progress: { stage: "downloading", completedBytes: 1, totalBytes: 4, bytesPerSecond: Option.none() } } }) })
     expect(renderModelsList(statusView({ models: [downloading] }))).not.toContain("Update available")
     expect(renderModelsList(statusView({ models: [base] }))).not.toContain("Update available")
@@ -1423,7 +1423,7 @@ describe("drafter updates", () => {
     expect(models.syncLocalModel).toHaveBeenCalledWith({ modelId: FOUND_MODEL_ID, context: Option.none() })
     expect(result).toMatchObject({ _tag: "Right", right: { _tag: "Model", modelId: FOUND_MODEL_ID, outcome: "Updating" } })
     expect(renderPull({ _tag: "Model", modelId: FOUND_MODEL_ID, outcome: "Updating" }))
-      .toBe(`Updating ${FOUND_MODEL_ID}\nCheck progress: magnitude models show ${FOUND_MODEL_ID}\n`)
+      .toBe(`Updating ${FOUND_MODEL_ID}\nCheck progress: edge models show ${FOUND_MODEL_ID}\n`)
     expect(renderPull({ _tag: "Model", modelId: FOUND_MODEL_ID, outcome: "AlreadyCurrent" }))
       .toBe(`${FOUND_MODEL_ID} is already installed and up to date.\n`)
     expect(encode(pullJson, { _tag: "Model", modelId: FOUND_MODEL_ID, outcome: "AlreadyCurrent" }))
@@ -1432,7 +1432,7 @@ describe("drafter updates", () => {
 
   it("points --drafter on a model ID at models drafter", async () => {
     const result = await capture(() => pullModel(FOUND_MODEL_ID, { drafter: "none" }))
-    expect(result.stderr).toBe(`Change this model's drafter with: magnitude models drafter ${FOUND_MODEL_ID} <auto | none | drafter>\n`)
+    expect(result.stderr).toBe(`Change this model's drafter with: edge models drafter ${FOUND_MODEL_ID} <auto | none | drafter>\n`)
     expect(result.exitCode).toBe(1)
   })
 })
@@ -1824,7 +1824,7 @@ describe("hardware output", () => {
     expect(showRes.stdout).toMatch(/NVIDIA GeForce RTX 4060 Ti · GPU 1\s+16 GB\s+8 GB\s+8 GB\s+Auto\s+Device override/)
     expect(showRes.stdout).toMatch(/NVIDIA GeForce RTX 4060 Ti · GPU 2\s+16 GB\s+12 GB\s+12 GB\s+Auto\s+VRAM default/)
     expect(showRes.stdout).toContain(
-      "Global VRAM default: max 12 GB (overridden on GPU 1 — run 'magnitude memory reset --device 1' to inherit)",
+      "Global VRAM default: max 12 GB (overridden on GPU 1 — run 'edge memory reset --device 1' to inherit)",
     )
 
     const showJsonRes = await capture(() =>
@@ -1857,7 +1857,7 @@ describe("hardware output", () => {
       ),
     )
     expect(bothOverriddenRes.stdout).toContain(
-      "Global VRAM default: max 12 GB (overridden on GPUs 1, 2 — run 'magnitude memory reset --device <n>' to inherit)",
+      "Global VRAM default: max 12 GB (overridden on GPUs 1, 2 — run 'edge memory reset --device <n>' to inherit)",
     )
 
     const resetGpu1Res = await capture(() =>
@@ -1951,10 +1951,10 @@ describe("hardware output", () => {
     expect(showSingle.stderr).toBe("")
     expect(showSingle.stdout).toMatch(/NVIDIA GeForce RTX 4060 Ti · GPU 1\s+16 GB\s+8 GB\s+8 GB\s+1 GB\s+Device override/)
     expect(showSingle.stdout).toContain(
-      "Global VRAM default: max 11 GB (overridden on GPU 1 — run 'magnitude memory reset --device 1' to inherit)",
+      "Global VRAM default: max 11 GB (overridden on GPU 1 — run 'edge memory reset --device 1' to inherit)",
     )
     expect(showSingle.stdout).toContain(
-      `Unused device override: ${staleUuid} (max 6 GB; GPU not currently detected — run 'magnitude memory reset --device ${staleUuid}' to remove)`,
+      `Unused device override: ${staleUuid} (max 6 GB; GPU not currently detected — run 'edge memory reset --device ${staleUuid}' to remove)`,
     )
 
     // Removing the stale physical ID works cleanly without affecting active limits.
@@ -2017,7 +2017,7 @@ describe("hardware output", () => {
     expect(unifiedShow.stdout).toContain("Memory limits: Custom")
     expect(unifiedShow.stdout).toMatch(/Unified memory\s+64 GB\s+64 GB\s+Auto\s+Auto\s+Auto/)
     expect(unifiedShow.stdout).toContain(
-      "Global VRAM default: max 11 GB (applies to discrete GPUs only; none detected — run 'magnitude memory set --vram-max auto' to clear)",
+      "Global VRAM default: max 11 GB (applies to discrete GPUs only; none detected — run 'edge memory set --vram-max auto' to clear)",
     )
   })
 
@@ -2269,7 +2269,7 @@ describe("hardware output", () => {
     })
     // Table keeps readable shorthand while copy-pasteable command uses exact 131000.
     expect(output).toContain("131K *")
-    expect(output).toContain(`Change: magnitude models context ${FOUND_MODEL_ID} <auto | 131000 | ...>`)
+    expect(output).toContain(`Change: edge models context ${FOUND_MODEL_ID} <auto | 131000 | ...>`)
     expect(output).not.toContain("<auto | 131k |")
 
     // Round-trip the printed suggestion through manageModelContext -> setModelContext.
@@ -2310,7 +2310,7 @@ describe("hardware output", () => {
         drafterEffect: Option.none(),
       }],
     })
-    expect(binaryOutput).toContain(`Change: magnitude models context ${FOUND_MODEL_ID} <auto | 128k | ...>`)
+    expect(binaryOutput).toContain(`Change: edge models context ${FOUND_MODEL_ID} <auto | 128k | ...>`)
 
     // Model detail tightFitContext suggestion and HF pull refusal suggestion also use exact tokens.
     const baseDoesNotFit = doesNotFitAssessment()
@@ -2332,8 +2332,8 @@ describe("hardware output", () => {
       drafters: { _tag: "NotApplicable" },
       hidden: false,
     })
-    expect(tightDetail).toContain(`Fits at 100K - magnitude models context ${FOUND_MODEL_ID} 100000`)
-    expect(tightDetail).not.toContain(`magnitude models context ${FOUND_MODEL_ID} 100k`)
+    expect(tightDetail).toContain(`Fits at 100K - edge models context ${FOUND_MODEL_ID} 100000`)
+    expect(tightDetail).not.toContain(`edge models context ${FOUND_MODEL_ID} 100k`)
 
     const refusalClient = {
       models: {
@@ -2350,7 +2350,7 @@ describe("hardware output", () => {
       ),
     )
     expect(pullErr.exitCode).toBe(1)
-    expect(pullErr.stderr).toContain(`Fits at 131K context. Download with: magnitude models pull ${TEST_REPOSITORY}:Q4_K_M --context 131000`)
+    expect(pullErr.stderr).toContain(`Fits at 131K context. Download with: edge models pull ${TEST_REPOSITORY}:Q4_K_M --context 131000`)
     expect(pullErr.stderr).not.toContain("--context 131k")
   })
 

@@ -1,10 +1,10 @@
 # Headless use
 
-Run Magnitude without the desktop app: on a server, over SSH, or to serve other apps on this computer.
+Run Edge without the desktop app: on a server, over SSH, or to serve other apps on this computer.
 
 ## Installs
 
-Magnitude installs in one of two ways:
+Edge installs in one of two ways:
 
 - **Desktop app**, for a laptop or desktop where a person uses the app. It includes the CLI. Download it
   from https://magnitude.dev/download, or install it from a terminal:
@@ -28,10 +28,10 @@ Magnitude installs in one of two ways:
   ```
 
 The CLI-only install needs no root or administrator rights. On macOS and Linux it installs into
-`~/.magnitude/cli/<version>/` and puts the `magnitude` command at `~/.magnitude/bin/magnitude`, adding
+`~/.magnitude/cli/<version>/` and puts the `edge` command at `~/.magnitude/bin/magnitude`, adding
 `~/.magnitude/bin` to PATH in the shell startup files; open a new shell to use it. On Windows it
 installs into `%USERPROFILE%\.magnitude\cli\<version>\` and the command is
-`%LOCALAPPDATA%\Programs\Magnitude CLI\magnitude.exe`, added to the user PATH.
+`%LOCALAPPDATA%\Programs\Edge CLI\magnitude.exe`, added to the user PATH.
 
 If the desktop app is already installed, the CLI-only installer says so and changes nothing: the app
 already includes the CLI.
@@ -39,39 +39,39 @@ already includes the CLI.
 ## Serving
 
 ```sh
-magnitude serve
+edge serve
 ```
 
-`magnitude serve` runs the Magnitude service in the foreground until Ctrl+C. It serves the inference
-API and the Magnitude app on `http://127.0.0.1:10100`, so by default only this computer can reach it:
+`edge serve` runs the Edge service in the foreground until Ctrl+C. It serves the inference
+API and the Edge app on `http://127.0.0.1:10100`, so by default only this computer can reach it:
 
 - OpenAI-compatible: `http://127.0.0.1:10100/inference/v1`
 - Anthropic-compatible: `http://127.0.0.1:10100/inference/anthropic`
 
 Set `MAGNITUDE_PORT` or `network.port` in `config.json` to change the port (default `10100`). Set `MAGNITUDE_ENGINE_PORT` or `inference.enginePort` to pin the internal engine's loopback port.
 
-While it serves, `magnitude app open` opens the Magnitude app in this computer's browser at
+While it serves, `edge app open` opens the Edge app in this computer's browser at
 `http://127.0.0.1:10100`, or prints that address where there is no browser. It is the same app as the
 desktop app, without one-click Connect in Connections.
 
 A loaded model is unloaded after an hour without requests, or when the system runs short of memory;
-the next request, or `magnitude models load`, loads it again. Change **Unload idle models** under
+the next request, or `edge models load`, loads it again. Change **Unload idle models** under
 **Settings → General** (applies immediately), or set `modelIdleTimeoutMinutes` (`1`–`65535`, or
 `null` to disable) in `config.json` (applies at the next service start).
 
-Run other commands, such as `magnitude status`, `magnitude models recommend` and
-`magnitude models pull <model-id>`, in another shell while it serves. They use the running service
+Run other commands, such as `edge status`, `edge models recommend` and
+`edge models pull <model-id>`, in another shell while it serves. They use the running service
 and never start one.
 
 To reach it from other devices, set `network.enabled`, `network.bind` and `network.apiKey` in
 `~/.magnitude/config.json` (`%USERPROFILE%\.magnitude\config.json` on Windows) and restart `serve`.
-See `magnitude docs remote-access` for the settings, an SSH tunnel alternative, and troubleshooting.
+See `edge docs remote-access` for the settings, an SSH tunnel alternative, and troubleshooting.
 
 ### The desktop app takes over
 
-Only one Magnitude serves on a computer, and the desktop app always wins. While the desktop app is
-open, it serves, and any `magnitude serve`, in a terminal or a background service and in any
-account, prints that another Magnitude app is serving and waits. When the app quits, `serve` takes
+Only one Edge serves on a computer, and the desktop app always wins. While the desktop app is
+open, it serves, and any `edge serve`, in a terminal or a background service and in any
+account, prints that another Edge app is serving and waits. When the app quits, `serve` takes
 over again by itself.
 
 ## Running it in the background
@@ -80,14 +80,14 @@ Ask your user before setting this up. A background service keeps the inference A
 using memory and the GPU while a model is loaded, until it is removed.
 
 Each definition below starts `serve` at boot, with nobody logged in, and runs it as the user with
-their `~/.magnitude`. Every one calls the `magnitude` command (`~/.magnitude/bin/magnitude`, or
-`%LOCALAPPDATA%\Programs\Magnitude CLI\magnitude.exe` on Windows), never a path inside
+their `~/.magnitude`. Every one calls the `edge` command (`~/.magnitude/bin/magnitude`, or
+`%LOCALAPPDATA%\Programs\Edge CLI\magnitude.exe` on Windows), never a path inside
 `~/.magnitude/cli/<version>/`. That keeps it working across updates, and on macOS and Windows a
 later desktop install runs the app's CLI through the same definition (on Linux, see Switching to the
 desktop app). Nothing needs to change when the desktop app is open: the service waits while the app
 serves and resumes when it quits.
 
-Set up only one of these per computer. Check that it serves with `magnitude status`.
+Set up only one of these per computer. Check that it serves with `edge status`.
 
 ### macOS
 
@@ -137,7 +137,7 @@ plist, run the `bootout` command below and then `bootstrap` again.
   sudo rm /Library/LaunchDaemons/dev.magnitude.serve.plist
   ```
 
-A Mac set up as a server by an earlier version of Magnitude has a `dev.magnitude.server`
+A Mac set up as a server by an earlier version of Edge has a `dev.magnitude.server`
 LaunchDaemon. It keeps working. To remove it:
 `sudo launchctl bootout system/dev.magnitude.server && sudo rm /Library/LaunchDaemons/dev.magnitude.server.plist`.
 
@@ -150,7 +150,7 @@ without anyone logged in:
 mkdir -p ~/.config/systemd/user
 cat > ~/.config/systemd/user/magnitude.service <<'EOF'
 [Unit]
-Description=Magnitude
+Description=Edge
 
 [Service]
 ExecStart=%h/.magnitude/bin/magnitude serve
@@ -182,7 +182,7 @@ over SSH directly as the user (not through `su` or `sudo -u`).
 
 ### Windows
 
-A scheduled task runs `serve` as the account that installed Magnitude. From an administrator
+A scheduled task runs `serve` as the account that installed Edge. From an administrator
 PowerShell, set `$account` to that account (`COMPUTERNAME\user`, or `DOMAIN\user`) and `$userProfile`
 to its profile folder:
 
@@ -191,14 +191,14 @@ $account = "$env:COMPUTERNAME\alice"
 $userProfile = "C:\Users\alice"
 # A task that runs before sign-in logs on as a batch job; Performance Log Users holds that right by default.
 Add-LocalGroupMember -Group "Performance Log Users" -Member $account -ErrorAction SilentlyContinue
-$action = New-ScheduledTaskAction -Execute "$userProfile\AppData\Local\Programs\Magnitude CLI\magnitude.exe" -Argument "serve"
+$action = New-ScheduledTaskAction -Execute "$userProfile\AppData\Local\Programs\Edge CLI\magnitude.exe" -Argument "serve"
 $trigger = New-ScheduledTaskTrigger -AtStartup
 # Checks every minute and starts serve again if it has exited; a running serve is left alone.
 $restart = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
 $password = (Get-Credential $account).GetNetworkCredential().Password
-Register-ScheduledTask -TaskName "Magnitude" -Action $action -Trigger $trigger, $restart -Settings $settings -User $account -Password $password -RunLevel Limited
-Start-ScheduledTask -TaskName "Magnitude"
+Register-ScheduledTask -TaskName "Edge" -Action $action -Trigger $trigger, $restart -Settings $settings -User $account -Password $password -RunLevel Limited
+Start-ScheduledTask -TaskName "Edge"
 ```
 
 The task keeps the account's password, entered in a prompt rather than typed on the command line,
@@ -211,23 +211,23 @@ administrator PowerShell. Cloud servers usually have a Public network profile, s
 profile; set `-RemoteAddress` to the addresses of your clients to admit only them:
 
 ```powershell
-New-NetFirewallRule -DisplayName "Magnitude" -Direction Inbound -Protocol TCP -LocalPort 10100 -Action Allow -Profile Any -RemoteAddress Any
+New-NetFirewallRule -DisplayName "Edge" -Direction Inbound -Protocol TCP -LocalPort 10100 -Action Allow -Profile Any -RemoteAddress Any
 ```
 
-- Status: `Get-ScheduledTask -TaskName "Magnitude" | Get-ScheduledTaskInfo`, and `magnitude status`
+- Status: `Get-ScheduledTask -TaskName "Edge" | Get-ScheduledTaskInfo`, and `edge status`
 - Logs: `%USERPROFILE%\.magnitude\logs\service.log`
-- Stop for a while: `Disable-ScheduledTask -TaskName "Magnitude"`, then `Stop-ScheduledTask -TaskName "Magnitude"`;
-  `Enable-ScheduledTask -TaskName "Magnitude"` turns it back on.
+- Stop for a while: `Disable-ScheduledTask -TaskName "Edge"`, then `Stop-ScheduledTask -TaskName "Edge"`;
+  `Enable-ScheduledTask -TaskName "Edge"` turns it back on.
 - Stop and remove, from an administrator PowerShell:
 
   ```powershell
-  Stop-ScheduledTask -TaskName "Magnitude"
-  Unregister-ScheduledTask -TaskName "Magnitude" -Confirm:$false
+  Stop-ScheduledTask -TaskName "Edge"
+  Unregister-ScheduledTask -TaskName "Edge" -Confirm:$false
   ```
 
 ## Updates
 
-A CLI-only install updates itself while `magnitude serve` runs. It downloads a new release in the
+A CLI-only install updates itself while `edge serve` runs. It downloads a new release in the
 background, waits until no inference request is running, installs it beside the current version, and
 restarts in place. Clients reconnect when it is back, and a background service keeps running through
 the update. If a new version fails, it is held back and the current one keeps serving.
@@ -236,23 +236,23 @@ To stop the automatic downloads while staying on the release channel, set `"auto
 `serve` then only prints that an update is available. Install one on demand with:
 
 ```sh
-magnitude update
+edge update
 ```
 
 To pin a specific version (pausing automatic downloads, idle installs, and update notices), install
-with `--version <semver>` (`-Version <semver>` on Windows), run `magnitude update <semver>`
-or `magnitude update pin`, or set `"pinnedVersion": "<semver>"` in `~/.magnitude/config.json`. Run
-`magnitude update unpin` (or clear `pinnedVersion`) to resume normal channel updates.
+with `--version <semver>` (`-Version <semver>` on Windows), run `edge update <semver>`
+or `edge update pin`, or set `"pinnedVersion": "<semver>"` in `~/.magnitude/config.json`. Run
+`edge update unpin` (or clear `pinnedVersion`) to resume normal channel updates.
 
-Without a running `serve`, nothing updates by itself; `magnitude update [version]` still works.
+Without a running `serve`, nothing updates by itself; `edge update [version]` still works.
 
 ## Switching to the desktop app
 
 Install the desktop app from https://magnitude.dev/download, or rerun the installer with `--desktop`
 (`-Desktop` on Windows), as shown in Installs above. The app replaces the CLI-only install: it removes
-`~/.magnitude/cli` and its CLI becomes the `magnitude` command. Models, settings and network access
+`~/.magnitude/cli` and its CLI becomes the `edge` command. Models, settings and network access
 stay, since both use `~/.magnitude`. A background service set up above keeps working on every OS: it
-calls the `magnitude` command, which is now the app's CLI, and it waits while the app is open.
+calls the `edge` command, which is now the app's CLI, and it waits while the app is open.
 
 On Linux the desktop package provides `/usr/bin/magnitude`. With `--desktop`, the installer points
 `~/.magnitude/bin/magnitude` at it straight away. With a downloaded package, the CLI-only copy keeps
@@ -268,17 +268,17 @@ running until the app is first opened; then `~/.magnitude/bin/magnitude` points 
    ```sh
    rm -rf ~/.magnitude/cli ~/.magnitude/bin/magnitude && rmdir ~/.magnitude/bin 2>/dev/null
    for f in "${ZDOTDIR:-$HOME}/.zprofile" "${ZDOTDIR:-$HOME}/.zshrc" ~/.bash_profile ~/.bash_login ~/.profile ~/.bashrc "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"; do
-     if [ -f "$f" ]; then sed -i.bak '/# >>> Magnitude CLI PATH >>>/,/# <<< Magnitude CLI PATH <<</d' "$f"; fi
+     if [ -f "$f" ]; then sed -i.bak '/# >>> Edge CLI PATH >>>/,/# <<< Edge CLI PATH <<</d' "$f"; fi
    done
    ```
 
-   The loop removes the PATH block the installer added, marked by `# >>> Magnitude CLI PATH >>>`, and
+   The loop removes the PATH block the installer added, marked by `# >>> Edge CLI PATH >>>`, and
    leaves a `.bak` copy of each file it changed.
 
    Windows PowerShell:
 
    ```powershell
-   $dir = "$env:LOCALAPPDATA\Programs\Magnitude CLI"
+   $dir = "$env:LOCALAPPDATA\Programs\Edge CLI"
    Remove-Item -Recurse -Force $dir, "$env:USERPROFILE\.magnitude\cli"
    # Edit the registry value directly so it keeps its type and unexpanded entries such as %USERPROFILE%.
    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)

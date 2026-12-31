@@ -18,8 +18,8 @@ const resolve = (platform: string, files: string[], application?: string, execut
 
 describe("desktop CLI locations", () => {
   it("finds a Mac app in the user's Applications directory", async () => {
-    const app = "/Users/test/Applications/Magnitude.app"
-    expect(await resolve("darwin", [`${app}/Contents/MacOS/Magnitude`, `${app}/Contents/Resources/magnitude`])).toMatchObject({ right: { application: app } })
+    const app = "/Users/test/Applications/Edge.app"
+    expect(await resolve("darwin", [`${app}/Contents/MacOS/Edge`, `${app}/Contents/Resources/magnitude`])).toMatchObject({ right: { application: app } })
   })
   it("keeps the Linux guarded desktop entry point", async () => {
     expect(await resolve("linux", ["/usr/bin/magnitude-desktop", "/usr/lib/magnitude-desktop/resources/magnitude"])).toMatchObject({ right: {
@@ -27,8 +27,8 @@ describe("desktop CLI locations", () => {
     } })
   })
   it("finds the Windows per-user installation", async () => {
-    const app = "C:\\Users\\test\\AppData\\Local\\Programs\\Magnitude"
-    expect(await resolve("win32", [`${app}\\Magnitude.exe`, `${app}\\resources\\magnitude.exe`])).toMatchObject({ right: { executable: `${app}\\resources\\magnitude.exe` } })
+    const app = "C:\\Users\\test\\AppData\\Local\\Programs\\Edge"
+    expect(await resolve("win32", [`${app}\\Edge.exe`, `${app}\\resources\\magnitude.exe`])).toMatchObject({ right: { executable: `${app}\\resources\\magnitude.exe` } })
   })
   it("honors a custom installation with spaces", async () => {
     expect(await resolve("linux", ["/custom app/magnitude", "/custom app/resources/magnitude"], "/custom app/magnitude")).toMatchObject({ right: { application: "/custom app/magnitude" } })

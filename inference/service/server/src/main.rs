@@ -39,7 +39,7 @@ use startup::open_installation_catalog;
 #[command(
     name = env!("CARGO_BIN_NAME"),
     version,
-    about = "Magnitude inference service"
+    about = "Edge inference service"
 )]
 struct Cli {
     #[command(subcommand)]

@@ -45,7 +45,7 @@ const spawnWith = async (options: {
       ...options.environment,
     },
   }).pipe(
-    Layer.provide(Layer.succeed(CliBinaryResolver, { resolve: Effect.succeed({ executable: binary, application: "/Applications/Magnitude.app" }) })),
+    Layer.provide(Layer.succeed(CliBinaryResolver, { resolve: Effect.succeed({ executable: binary, application: "/Applications/Edge.app" }) })),
   )
 
   const exitCode = await Effect.runPromise(
@@ -63,7 +63,7 @@ describe.skipIf(process.platform === "win32")("CliProcessSpawner", () => {
     const { report } = await spawnWith({ environment: {
       MAGNITUDE_DESKTOP_PATH: "/ignored-parent-app", TEST_CUSTOM_VALUE: "custom value",
     } })
-    expect(report.application).toBe("/Applications/Magnitude.app")
+    expect(report.application).toBe("/Applications/Edge.app")
     expect(report.custom).toBe("custom value")
     expect(report.path).toBe(process.env.PATH)
   })

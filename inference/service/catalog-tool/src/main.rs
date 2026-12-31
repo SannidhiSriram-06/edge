@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 #[derive(Debug, Parser)]
 #[command(
     name = env!("CARGO_BIN_NAME"),
-    about = "Build Magnitude's release model catalog and produce and inspect its model files"
+    about = "Build Edge's release model catalog and produce and inspect its model files"
 )]
 struct Cli {
     #[command(subcommand)]

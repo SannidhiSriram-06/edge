@@ -84,7 +84,7 @@ describe("serve ready output", () => {
   })
   it("notes a network access change that waits for a restart", () => {
     expect(renderServeReady(reach({ network: Option.some({ enabled: false, bind: Option.none(), port: 10100, pending: true, container: false, remoteApp: false, interfaces: [] }) })))
-      .toContain("applies when Magnitude restarts")
+      .toContain("applies when Edge restarts")
   })
   it("reports a loopback fallback warning instead of claiming LAN addresses are reachable", () => {
     const output = renderServeReady(reach({

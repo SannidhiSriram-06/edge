@@ -82,10 +82,10 @@ const plan = (target: HarnessSetupTarget): SetupPlan => {
     case "pi": return {
       name: "Pi",
       files: [
-        { path: at(".pi/agent/models.json"), format: "json", purpose: "the Magnitude provider",
-          content: { providers: { magnitude: { ...piProviderConfig(models, endpoints.openai), apiKey } } } },
-        { path: at(".pi/agent/settings.json"), format: "json", purpose: "make Magnitude the default",
-          content: { defaultProvider: "magnitude", defaultModel: model.id } },
+        { path: at(".pi/agent/models.json"), format: "json", purpose: "the Edge provider",
+          content: { providers: { edge: { ...piProviderConfig(models, endpoints.openai), apiKey } } } },
+        { path: at(".pi/agent/settings.json"), format: "json", purpose: "make Edge the default",
+          content: { defaultProvider: "edge", defaultModel: model.id } },
       ],
       overrides: ["PI_CODING_AGENT_DIR"],
       environment: [],
@@ -95,8 +95,8 @@ const plan = (target: HarnessSetupTarget): SetupPlan => {
       const provider = openCodeProviderConfig(models, endpoints.openai)
       return {
         name: "OpenCode",
-        files: [{ path: at(".config/opencode/opencode.json"), format: "json", purpose: "the Magnitude provider and default model",
-          content: { provider: { magnitude: { ...provider, options: { ...provider.options, apiKey } } }, model: `magnitude/${model.id}` } }],
+        files: [{ path: at(".config/opencode/opencode.json"), format: "json", purpose: "the Edge provider and default model",
+          content: { provider: { edge: { ...provider, options: { ...provider.options, apiKey } } }, model: `edge/${model.id}` } }],
         overrides: ["OPENCODE_CONFIG", "XDG_CONFIG_HOME"],
         environment: [],
         notes: [],
@@ -107,10 +107,10 @@ const plan = (target: HarnessSetupTarget): SetupPlan => {
       const hasReasoningOverrides = Object.keys(reasoningOverrides).length > 0
       return {
         name: "Hermes",
-        files: [{ path: platform === "win32" ? "%LOCALAPPDATA%\\hermes\\config.yaml" : at(".hermes/config.yaml"), format: "yaml", purpose: hasReasoningOverrides ? "the Magnitude provider, default model, and reasoning setting" : "the Magnitude provider and default model",
+        files: [{ path: platform === "win32" ? "%LOCALAPPDATA%\\hermes\\config.yaml" : at(".hermes/config.yaml"), format: "yaml", purpose: hasReasoningOverrides ? "the Edge provider, default model, and reasoning setting" : "the Edge provider and default model",
           content: {
-            providers: { magnitude: { ...hermesProviderConfig(models, endpoints.hermes), api_key: apiKey } },
-            model: { provider: "custom:magnitude", default: hermesLocalModelId(model.id) },
+            providers: { edge: { ...hermesProviderConfig(models, endpoints.hermes), api_key: apiKey } },
+            model: { provider: "custom:edge", default: hermesLocalModelId(model.id) },
             ...(hasReasoningOverrides ? { agent: { reasoning_overrides: reasoningOverrides } } : {}),
           } }],
         overrides: ["HERMES_HOME"],
@@ -120,36 +120,36 @@ const plan = (target: HarnessSetupTarget): SetupPlan => {
     }
     case "openclaw": return {
       name: "OpenClaw",
-      files: [{ path: at(".openclaw/openclaw.json"), format: "json5", purpose: "the Magnitude provider and default agent model",
+      files: [{ path: at(".openclaw/openclaw.json"), format: "json5", purpose: "the Edge provider and default agent model",
         content: {
-          models: { providers: { magnitude: { baseUrl: endpoints.openai, apiKey, api: CHAT_COMPLETIONS_API, models: openClawModels(models) } } },
-          agents: { defaults: { model: { primary: `magnitude/${model.id}` } }, entries: { magnitude: openClawAgentConfig(model) } },
+          models: { providers: { edge: { baseUrl: endpoints.openai, apiKey, api: CHAT_COMPLETIONS_API, models: openClawModels(models) } } },
+          agents: { defaults: { model: { primary: `edge/${model.id}` } }, entries: { edge: openClawAgentConfig(model) } },
         } }],
       overrides: ["OPENCLAW_CONFIG_PATH", "OPENCLAW_STATE_DIR"],
       environment: [],
-      notes: ["OpenClaw selects its model inside its TUI; choose the Magnitude model there if it isn't already selected."],
+      notes: ["OpenClaw selects its model inside its TUI; choose the Edge model there if it isn't already selected."],
     }
     case "codex": return {
       name: "Codex",
-      files: [{ path: at(".codex/config.toml"), format: "toml", purpose: "the Magnitude provider and default model",
+      files: [{ path: at(".codex/config.toml"), format: "toml", purpose: "the Edge provider and default model",
         content: {
-          model_provider: "magnitude",
+          model_provider: "edge",
           model: codexLocalModelId(model.id),
           model_context_window: model.contextWindow,
           model_max_output_tokens: modelMaxTokens(model),
-          model_providers: { magnitude: { name: "Magnitude", base_url: endpoints.codex, wire_api: "responses", env_key: "MAGNITUDE_API_KEY" } },
+          model_providers: { edge: { name: "Edge", base_url: endpoints.codex, wire_api: "responses", env_key: "MAGNITUDE_API_KEY" } },
         } }],
       overrides: ["CODEX_HOME"],
       environment: [{ name: "MAGNITUDE_API_KEY", value: apiKey }],
       notes: [
         "Keep any existing top-level keys other than model_provider and model, and any other [model_providers.*] tables.",
         "Codex may warn that it has no metadata for this model; that warning is expected and harmless.",
-        "Only Magnitude's local models are available through this provider.",
+        "Only Edge's local models are available through this provider.",
       ],
     }
     case "claude-code": return {
       name: "Claude Code",
-      files: [{ path: at(".claude/settings.json"), format: "json", purpose: "route Claude Code through Magnitude",
+      files: [{ path: at(".claude/settings.json"), format: "json", purpose: "route Claude Code through Edge",
         content: {
           env: {
             ANTHROPIC_BASE_URL: endpoints.anthropic,
@@ -161,16 +161,16 @@ const plan = (target: HarnessSetupTarget): SetupPlan => {
       overrides: ["CLAUDE_CONFIG_DIR"],
       environment: [],
       notes: Option.isSome(target.key)
-        ? ["Only Magnitude's local models are available from this computer; Claude's own models need Claude Code's normal setup."]
-        : ["Claude's own models keep working through your existing Claude login; Magnitude's local models appear as anthropic-local/…"],
+        ? ["Only Edge's local models are available from this computer; Claude's own models need Claude Code's normal setup."]
+        : ["Claude's own models keep working through your existing Claude login; Edge's local models appear as anthropic-local/…"],
     }
     case "oh-my-pi": return {
       name: "Oh My Pi",
       files: [
-        { path: at(".omp/agent/models.yml"), format: "yaml", purpose: "the Magnitude provider",
-          content: { providers: { magnitude: { baseUrl: endpoints.openai, apiKey, api: CHAT_COMPLETIONS_API, models: ohMyPiModels(models) } } } },
-        { path: at(".omp/agent/config.yml"), format: "yaml", purpose: "make Magnitude the default model",
-          content: { modelRoles: { default: `magnitude/${model.id}` } } },
+        { path: at(".omp/agent/models.yml"), format: "yaml", purpose: "the Edge provider",
+          content: { providers: { edge: { baseUrl: endpoints.openai, apiKey, api: CHAT_COMPLETIONS_API, models: ohMyPiModels(models) } } } },
+        { path: at(".omp/agent/config.yml"), format: "yaml", purpose: "make Edge the default model",
+          content: { modelRoles: { default: `edge/${model.id}` } } },
       ],
       overrides: ["PI_CODING_AGENT_DIR", "PI_CONFIG_DIR", "OMP_PROFILE"],
       environment: [],
@@ -179,7 +179,7 @@ const plan = (target: HarnessSetupTarget): SetupPlan => {
     case "cline": return {
       name: "Cline",
       files: [
-        { path: at(".cline/data/settings/providers.json"), format: "json", purpose: "the Magnitude provider",
+        { path: at(".cline/data/settings/providers.json"), format: "json", purpose: "the Edge provider",
           content: {
             version: 1,
             modes: {},
@@ -230,13 +230,13 @@ export const describeHarnessSetup = (target: HarnessSetupTarget): HarnessSetup =
     "```",
   ].join("\n"))
   const prompt = [
-    `Set up ${setup.name} on this computer to use Magnitude, an inference server for local models. If ${setup.name} isn't installed yet, install it first (${harnessInstallationUrl(target.harness)}).`,
+    `Set up ${setup.name} on this computer to use Edge, an inference server for local models. If ${setup.name} isn't installed yet, install it first (${harnessInstallationUrl(target.harness)}).`,
     "",
     `Server: ${harnessEndpoints(target.origin).openai.replace(/\/v1$/, "")}`,
     `API key: ${Option.getOrElse(target.key, () => `${LOCAL_TOKEN} (any value works on this computer)`)}`,
     `Default model: ${target.model.id} — ${target.model.name}; ${capabilities(target.model)}`,
     "",
-    `Merge the settings below into ${setup.name}'s configuration files. Keep every existing provider, model, and setting that isn't shown here; replace only the Magnitude entries and the default-model keys shown. Create a file or its folders only if they don't exist yet. Use the same file format and keep comments. If ${setup.overrides.join(" or ")} is set, use the location it points to instead of the default path.`,
+    `Merge the settings below into ${setup.name}'s configuration files. Keep every existing provider, model, and setting that isn't shown here; replace only the Edge entries and the default-model keys shown. Create a file or its folders only if they don't exist yet. Use the same file format and keep comments. If ${setup.overrides.join(" or ")} is set, use the location it points to instead of the default path.`,
     `After editing, check that each file still parses as ${setup.files.map(file => file.format.toUpperCase()).filter((format, index, all) => all.indexOf(format) === index).join(" or ")}.`,
     "",
     ...files.flatMap(file => [file, ""]),
@@ -245,5 +245,5 @@ export const describeHarnessSetup = (target: HarnessSetupTarget): HarnessSetup =
     `Then confirm the server answers from this computer: \`${checkCommand(target.platform, target.origin, target.key)}\` should list ${target.model.id}.`,
     `Finally, tell me ${setup.name} is ready and that I can start it from my project folder with: ${runCommand}`,
   ].join("\n")
-  return { prompt, runCommand, docsUrl: `https://docs.magnitude.dev/integrations/${target.harness}` }
+  return { prompt, runCommand, docsUrl: `https://github.com/SannidhiSriram-06/edge#readme` }
 }

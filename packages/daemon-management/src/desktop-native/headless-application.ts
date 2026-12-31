@@ -30,7 +30,7 @@ import { ProcessGroupControllerLive } from "@magnitudedev/utils/process-groups/n
 
 export class HeadlessApplicationFailed extends Schema.TaggedError<HeadlessApplicationFailed>()("HeadlessApplicationFailed", { message: Schema.String }) {}
 
-const windowsUncontainedServe = "On Windows, start `magnitude serve` with the Edge command, "
+const windowsUncontainedServe = "On Windows, start `edge serve` with the Edge command, "
   + "%LOCALAPPDATA%\\Programs\\Edge CLI\\magnitude.exe, which contains the server's processes, "
   + "not a magnitude.exe inside the app's resources or a CLI-only version folder. Scheduled tasks and service wrappers such as NSSM must start that command too."
 
@@ -84,7 +84,7 @@ export const runHeadlessApplication = (options: {
   const serviceStarted = yield* native.isServiceSession.pipe(Effect.mapError(error => new HeadlessApplicationFailed({ message: error.message })))
   const owner = yield* acquireApplicationOwner(options.stateDirectory, { _tag: "Headless" })
   if (owner._tag !== "Owner") return yield* new HeadlessApplicationFailed({ message: "Edge is already running." })
-  if (yield* isUpdateInstallationActive(options.stateDirectory)) return yield* new HeadlessApplicationFailed({ message: "A Edge update is being installed. Run `magnitude serve` when it finishes." })
+  if (yield* isUpdateInstallationActive(options.stateDirectory)) return yield* new HeadlessApplicationFailed({ message: "A Edge update is being installed. Run `edge serve` when it finishes." })
   if (yield* Deferred.isDone(stop)) return yield* Deferred.await(stop)
   if (options.prepareStartup) yield* Effect.raceFirst(options.prepareStartup, Deferred.await(stop))
   if (yield* Deferred.isDone(stop)) return yield* Deferred.await(stop)
@@ -94,13 +94,13 @@ export const runHeadlessApplication = (options: {
     if (process.platform === "darwin") {
       const bundle = dirname(dirname(options.runtime.resourcesDirectory))
       const active = yield* Effect.flatMap(MacApplicationInstallation, installation => installation.isInstalling(bundle)).pipe(Effect.provide(NativeMacApplicationInstallation))
-      if (active) return yield* new HeadlessApplicationFailed({ message: "A Edge update is being installed. Run `magnitude serve` when it finishes." })
+      if (active) return yield* new HeadlessApplicationFailed({ message: "A Edge update is being installed. Run `edge serve` when it finishes." })
       macInstallationLease = yield* acquireMacApplicationInstallationLease(bundle).pipe(
         Effect.provide(nativeMacUpdateAdmission(addon)),
         Effect.catchTag("MacUpdateAdmissionFailed", () =>
           Effect.succeed<MacInstallationLeaseStatus>({ _tag: "ReadOnly", reason: "AdmissionUnavailable" }),
         ),
-        Effect.mapError(() => new HeadlessApplicationFailed({ message: "A Edge update is being installed. Run `magnitude serve` when it finishes." })),
+        Effect.mapError(() => new HeadlessApplicationFailed({ message: "A Edge update is being installed. Run `edge serve` when it finishes." })),
       )
       if (macInstallationLease._tag === "ReadOnly") {
         yield* Effect.logWarning(macReadOnlyLogMessage(macInstallationLease.reason))

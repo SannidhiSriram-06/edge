@@ -42,7 +42,7 @@ describe("standalone inference streaming client", () => {
     expect(response.data[0]?.top_provider.max_completion_tokens).toBe(32_768)
   })
 
-  it("maps the friendly progress option to the Magnitude streaming header", async () => {
+  it("maps the friendly progress option to the Edge streaming header", async () => {
     let progressHeader: string | undefined
     const http = HttpClient.make((request) => {
       progressHeader = request.headers["magnitude-include-progress"]

@@ -9,7 +9,7 @@ export function AppModal({ title, onClose, children }: { title: ReactNode; onClo
     <DialogContent initialFocus={title === "Settings" ? () => document.querySelector<HTMLElement>('[aria-label="Settings sections"] [aria-current]') ?? true : undefined} showCloseButton={false} className="flex h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
       <div className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-750">
         <DialogTitle className="truncate font-heading text-lg font-semibold">{title}</DialogTitle>
-        {title === "Settings" && <a className="workspace-docs" href="https://docs.magnitude.dev" target="_blank" rel="noreferrer">
+        {title === "Settings" && <a className="workspace-docs" href="https://github.com/SannidhiSriram-06/edge#readme" target="_blank" rel="noreferrer">
           <BookOpenIcon size={17} />Docs<ArrowUpRightIcon size={14} />
         </a>}
         <DialogClose render={<Button variant="ghost" size="icon-sm" aria-label="Close" />}><XIcon /></DialogClose>

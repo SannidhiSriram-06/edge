@@ -28,7 +28,7 @@ const plist = (identifier: string) => `<?xml version="1.0" encoding="UTF-8"?>
 const fixture = <A, E>(use: (bundle: string, root: string) => Effect.Effect<A, E, FileSystem.FileSystem | CommandExecutor.CommandExecutor | Scope.Scope>) => Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-bundle-validation-" })
-  const bundle = join(root, "Magnitude π.app")
+  const bundle = join(root, "Edge π.app")
   yield* fs.makeDirectory(join(bundle, "Contents/MacOS"), { recursive: true })
   yield* fs.makeDirectory(join(bundle, "Contents/Resources"))
   yield* fs.writeFileString(join(bundle, "Contents/Info.plist"), plist("dev.magnitude.desktop"))
@@ -75,13 +75,13 @@ describe.skipIf(process.platform !== "darwin")("native macOS bundle verification
     expect(yield* fs.readDirectory(stagingPath)).toEqual([])
     yield* fs.writeFile(archive, bytes)
     yield* stager.stage(archive, staging, release)
-    const result = yield* exchangeMacUpdate(installed, "Magnitude π.app", staging, {
+    const result = yield* exchangeMacUpdate(installed, "Edge π.app", staging, {
       previous: "0.1.5", replacement: "0.1.6", architecture: process.arch === "arm64" ? "arm64" : "x64",
     })
     expect(result).toEqual({ _tag: "Installed", version: "0.1.6" })
     yield* verify(bundle, rule, "0.1.6")
     yield* verify(join(stagingPath, "Magnitude.app"), rule, "0.1.5")
-    expect(yield* retireMacUpdateBundle(installed, "Magnitude π.app", staging)).toEqual(result)
+    expect(yield* retireMacUpdateBundle(installed, "Edge π.app", staging)).toEqual(result)
     expect(yield* fs.exists(join(stagingPath, "Magnitude.app"))).toBe(false)
     yield* verify(bundle, rule, "0.1.6")
 
@@ -96,11 +96,11 @@ describe.skipIf(process.platform !== "darwin")("native macOS bundle verification
     yield* fs.makeDirectory(nextPath, { mode: 0o700 })
     const next = yield* native.open(nextPath, true)
     yield* stager.stage(archive, next, nextRelease)
-    expect(yield* exchangeMacUpdate(installed, "Magnitude π.app", next, {
+    expect(yield* exchangeMacUpdate(installed, "Edge π.app", next, {
       previous: "0.1.6", replacement: "0.1.7", architecture: process.arch === "arm64" ? "arm64" : "x64",
     })).toEqual({ _tag: "Installed", version: "0.1.7" })
     yield* verify(bundle, rule, "0.1.7")
-    yield* retireMacUpdateBundle(installed, "Magnitude π.app", next)
+    yield* retireMacUpdateBundle(installed, "Edge π.app", next)
     yield* verify(bundle, rule, "0.1.7")
     expect(yield* fs.readDirectory(stagingPath)).toEqual([])
     expect(yield* fs.readDirectory(nextPath)).toEqual([])

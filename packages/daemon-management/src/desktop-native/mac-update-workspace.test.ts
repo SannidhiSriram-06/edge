@@ -118,5 +118,5 @@ describe.skipIf(process.platform !== "darwin")("macOS installation transaction d
 
 it("says whose application blocks an update and who can update it", () => {
   expect(new MacUpdateForeignBundle({ bundle: "/Applications/Magnitude.app", owner: Option.some("ada") }).message)
-    .toBe("Magnitude at /Applications/Magnitude.app belongs to another macOS account (ada), so this account can't update it. Ask ada to update Magnitude.")
+    .toBe("Edge at /Applications/Magnitude.app belongs to another macOS account (ada), so this account can't update it. Ask ada to update Edge.")
 })

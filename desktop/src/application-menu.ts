@@ -14,8 +14,8 @@ export const buildApplicationMenu = (platform: NodeJS.Platform, actions: {
         { label: "About Edge", role: "about" }, { type: "separator" },
         { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => actions.open("settings") },
         ...(actions.commandLine ? [{ label: "Command-line Tool", submenu: [
-          { label: "Install magnitude Command…", click: actions.commandLine.install },
-          { label: "Remove magnitude Command…", click: actions.commandLine.remove },
+          { label: "Install edge Command…", click: actions.commandLine.install },
+          { label: "Remove edge Command…", click: actions.commandLine.remove },
         ] }] : []),
         { type: "separator" }, quit,
       ] }

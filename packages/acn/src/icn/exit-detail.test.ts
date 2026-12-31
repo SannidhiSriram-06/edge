@@ -6,7 +6,7 @@ import { makeAcnServiceLifecycle } from "../service-lifecycle"
 import { acnStartupFailureDetail } from "../server"
 import { icnExitDetail } from "./layer"
 
-const commandLine = "/Users/someone/Applications/Edge.app/Contents/Resources/magnitude-inference serve --bind 127.0.0.1:0 --instance-id abc --installation /Users/someone/.edge/engine"
+const commandLine = "/Users/someone/Applications/Edge.app/Contents/Resources/edge-inference serve --bind 127.0.0.1:0 --instance-id abc --installation /Users/someone/.edge/engine"
 const exitCodeUnreadable = new PlatformError.SystemError({ reason: "Unknown", module: "Command", method: "exitCode", pathOrDescriptor: commandLine })
 
 const stoppedWith = (detail: string | undefined) => Effect.runPromise(Effect.scoped(Effect.gen(function* () {
@@ -22,14 +22,14 @@ describe("an engine that stops unexpectedly", () => {
   })
 
   it("killed by a signal, leaves no detail, so the owner's own words show instead of the command line", async () => {
-    expect(exitCodeUnreadable.message).toContain("magnitude-inference")
+    expect(exitCodeUnreadable.message).toContain("edge-inference")
     const stopping = await stoppedWith(icnExitDetail(exitCodeUnreadable))
     expect(stopping.safeDetail).toEqual(Option.none())
   })
 
   it("before it was ready, keeps the command line out of the startup failure", () => {
     const detail = acnStartupFailureDetail(Cause.fail(exitCodeUnreadable))
-    expect(detail).not.toContain("magnitude-inference")
+    expect(detail).not.toContain("edge-inference")
     expect(detail).not.toContain("/Users/")
   })
 })

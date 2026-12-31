@@ -42,7 +42,7 @@ export class DirectoryAccessDenied extends Schema.TaggedError<DirectoryAccessDen
   { path: Schema.String },
 ) {
   override get message(): string {
-    return `Magnitude doesn't have permission to read ${this.path}.`
+    return `Edge doesn't have permission to read ${this.path}.`
   }
 }
 

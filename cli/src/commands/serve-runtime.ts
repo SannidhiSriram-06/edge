@@ -34,7 +34,7 @@ export const runServe = () => Effect.runPromise(Effect.scoped(Effect.gen(functio
   const owner = yield* resolveServeOwner(NativeHost.pipe(Effect.flatMap(native => native.isServiceSession),
     Effect.provide(bundledWindowsNative.host), Effect.orElseSucceed(() => false)))
   // A server set up before the CLI-only install is converted by its service's next start; until then nothing serves.
-  if (yield* isLegacyServerMarked(process.platform)) return yield* new ServeRefused({ message: "This machine's Magnitude server is being converted into a CLI-only install. "
+  if (yield* isLegacyServerMarked(process.platform)) return yield* new ServeRefused({ message: "This machine's Edge server is being converted into a CLI-only install. "
     + "Its service converts it when it next starts: `sudo systemctl restart magnitude`." })
   const profile = resolveApplicationProfile({ runtime, home: homedir(), platform: process.platform, acceptance: false, environment: process.env })
   const container = yield* isContainer(runtime)
@@ -93,14 +93,14 @@ export const runServe = () => Effect.runPromise(Effect.scoped(Effect.gen(functio
   /** The desktop app deletes a CLI-only installation it replaces, including the one this process runs from. */
   const replacedByDesktop = runtime._tag === "Installed" && runtime.layout === "Standalone"
     ? FileSystem.FileSystem.pipe(Effect.flatMap(fs => fs.exists(join(runtime.resourcesDirectory,
-      process.platform === "win32" ? "magnitude-service.exe" : "magnitude-service"))), Effect.map(exists => !exists), Effect.orElseSucceed(() => false))
+      process.platform === "win32" ? "edge-service.exe" : "edge-service"))), Effect.map(exists => !exists), Effect.orElseSucceed(() => false))
     : Effect.succeed(false)
   /**
    * Restarts this command as the desktop's once the desktop has replaced the CLI-only install: Unix execs the
    * `magnitude` command in place, which absorption pointed at the desktop's CLI; Windows exits for its launcher,
    * which re-resolves to the desktop. The native module is loaded now, before absorption deletes its folder.
    */
-  const commandLink = join(homedir(), ".edge", "bin", "magnitude")
+  const commandLink = join(homedir(), ".edge", "bin", "edge")
   const continuation = runtime._tag === "Installed" && runtime.layout === "Standalone" && process.platform !== "win32"
     ? yield* makeUnixProcessContinuation(addon).pipe(Effect.option)
     : Option.none()
@@ -145,9 +145,9 @@ export const runServe = () => Effect.runPromise(Effect.scoped(Effect.gen(functio
       ...updateHooks,
       stopping: reason => Effect.sync(() => { process.stderr.write(reason === "DesktopTakeover"
         ? "The desktop app was opened and is taking over. This server will resume when it quits.\n"
-        : reason === "Restart" ? "Restarting the Magnitude server.\n"
+        : reason === "Restart" ? "Restarting the Edge server.\n"
         : reason === "InstallUpdate" ? "Stopping the service to install the downloaded update; clients reconnect when it is back.\n"
-        : "Stopping the Magnitude server.\n") }).pipe(
+        : "Stopping the Edge server.\n") }).pipe(
         // Hold off desktop polling briefly during takeover so Desktop consumes the handoff record first.
         Effect.zipRight(reason === "DesktopTakeover" ? Ref.set(lastRecordedDesktop, Date.now()) : Effect.void),
         // The owner that starts next loads the same models again.

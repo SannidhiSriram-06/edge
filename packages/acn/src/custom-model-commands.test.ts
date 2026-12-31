@@ -65,8 +65,8 @@ const bound = { _tag: "Bound", method: { _tag: "DFlash" }, memoryBytes: 900 }
 const nativeCandidate = (overrides: Record<string, unknown> = {}) => Schema.decodeUnknownSync(NativeDrafterCandidate)({
   category: "CuratedDrafter",
   reference: drafterReference,
-  name: "Edge DFlash for Model",
-  label: "Edge DFlash",
+  name: "Magnitude DFlash for Model",
+  label: "Magnitude DFlash",
   lineage: "Lineage",
   method: { _tag: "DFlash" },
   onThisComputer: false,
@@ -698,7 +698,7 @@ describe("finding models", () => {
       ],
     })
     const result = await run((commands) => commands.listDrafterCandidates({ _tag: "Model", modelId: foundId }, Option.some("z-lab/d:dflash.gguf")).pipe(Effect.map(({ candidates }) => candidates)))
-    expect(result.map(({ label }) => label)).toEqual(["Large", "Small", "Edge DFlash", "Built in"])
+    expect(result.map(({ label }) => label)).toEqual(["Large", "Small", "Magnitude DFlash", "Built in"])
     expect(recorded.drafterRequests[0]).toMatchObject({ _tag: "Model", modelId: foundId, other: Option.some("z-lab/d:dflash.gguf") })
   })
 })
@@ -759,7 +759,7 @@ describe("a drafter entered by hand that is a listed candidate's file", () => {
 
   it("attaches the listed curated drafter when its file is chosen by its Hugging Face path", async () => {
     const recommendedDrafter = {
-      category: "CuratedDrafter", reference: drafterReference, name: "Edge DFlash for Model", label: "Edge DFlash",
+      category: "CuratedDrafter", reference: drafterReference, name: "Magnitude DFlash for Model", label: "Magnitude DFlash",
       lineage: "Lineage", method: { _tag: "DFlash" }, onThisComputer: true, sizeBytes: 900, verdict: bound, automatic: true,
     }
     const recommended = harness({
@@ -1201,7 +1201,7 @@ describe("drafter changes", () => {
   it("keeps Auto, and picking the recommended drafter, saved as Auto; another drafter is pinned without its method", async () => {
     const other = { _tag: "Local", path: "/drafters/dspark.gguf" } as const
     const recommendedDrafter = {
-      category: "CuratedDrafter", reference: drafterReference, name: "Edge DFlash for Model", label: "Edge DFlash",
+      category: "CuratedDrafter", reference: drafterReference, name: "Magnitude DFlash for Model", label: "Magnitude DFlash",
       lineage: "Lineage", method: { _tag: "DFlash" }, onThisComputer: true, sizeBytes: 900, verdict: bound, automatic: true,
     }
     const { run } = harness({
@@ -1565,7 +1565,7 @@ describe("drafter and download recovery", () => {
       })],
     })
     const result = await run((commands) => commands.listDrafterCandidates({ _tag: "Model", modelId: addedId }, Option.none()).pipe(Effect.map(({ candidates }) => candidates)))
-    expect(result.map(({ label }) => label)).toEqual(["Edge DFlash"])
+    expect(result.map(({ label }) => label)).toEqual(["Magnitude DFlash"])
     expect(recorded.drafterRequests.at(-1)).toMatchObject({
       _tag: "Candidate",
       candidate: { source: { _tag: "HuggingFace", repository: "owner/model-GGUF", commit: "c0ffee" }, target: ["model-Q4_K_M.gguf"] },

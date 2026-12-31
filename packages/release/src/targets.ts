@@ -188,10 +188,10 @@ export const cliOnlyArchive = (host: HostId) => `magnitude-cli-only-${host}.tar.
 export const cliOnlyPayloadPaths = (host: HostId): readonly string[] => {
   const windows = host.startsWith("windows-")
   return [
-    windows ? "magnitude.exe" : "magnitude",
+    windows ? "magnitude.exe" : "edge",
     `${ACN_EXECUTABLE_NAME}${windows ? ".exe" : ""}`,
     "desktop-host.node",
-    windows ? "magnitude-launcher.exe" : "magnitude-command",
+    windows ? "magnitude-launcher.exe" : "edge-command",
     "update-configuration.json",
     "update-trust.json",
     "LICENSE",

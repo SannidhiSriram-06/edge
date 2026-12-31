@@ -15,7 +15,7 @@ export function OtherApps({ origin, model, platform, remote = false, networkAcce
   const [protocol, setProtocol] = useState<"OpenAI" | "Anthropic">("OpenAI")
   const [example, toggle] = useState(false)
   const urls = { OpenAI: origin + "/inference/v1", Anthropic: origin + "/inference/anthropic" }
-  const docs = "https://docs.magnitude.dev/integrations/other-agents"
+  const docs = "https://github.com/SannidhiSriram-06/edge#readme"
   return (
     <section className="workspace-api" aria-label="Manual setup">
       <div className="workspace-sectionhead">

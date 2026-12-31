@@ -179,7 +179,7 @@ export const modelQuant = (model: LocalModel, bits?: Option.Option<number>): str
 /** Where a model's files are: Magnitude's own downloads, or the other app or folder Magnitude found them in. */
 export const modelSource = (model: LocalModel): string => {
   if (Option.isSome(model.origin)) {
-    if (model.origin.value._tag === "Added") return "Magnitude"
+    if (model.origin.value._tag === "Added") return "Edge"
     switch (model.origin.value.source._tag) {
       case "HuggingFaceCache": return "HF cache"
       case "LmStudio": return "LM Studio"

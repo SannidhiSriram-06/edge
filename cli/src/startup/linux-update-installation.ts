@@ -12,7 +12,7 @@ import { readUpdateHandoff, UpdateHandoffChannelFailed } from "./update-handoff-
 export const runLinuxUpdateInstallation = (argv: readonly string[]) => Effect.runPromise(
   parseLinuxUpdateInstallation(argv).pipe(Effect.flatMap(({ request, parentStdin }) =>
     (parentStdin ? guardLinuxInstallerParent : Effect.void).pipe(Effect.zipRight(installLinuxApplicationUpdate(request, CLI_VERSION))))).pipe(
-    Effect.provide([BunContext.layer, guardedCommandLayer("/usr/lib/magnitude-desktop/resources/magnitude-command")]),
+    Effect.provide([BunContext.layer, guardedCommandLayer("/usr/lib/magnitude-desktop/resources/edge-command")]),
     Effect.catchAll(error => Effect.sync(() => {
       process.stderr.write(`${error.message}\n`)
       process.exitCode = linuxPackageUpdateExitCode[error.reason]

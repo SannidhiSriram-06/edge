@@ -17,7 +17,7 @@ const isOpenCodeV1 = (version: Option.Option<string>) => Option.exists(version, 
  * of whichever launch started it, so the model is pinned with inline configuration on a private `--standalone` server.
  */
 const openCodeV2Command = (model: ProviderModelId, platform: string): string => {
-  const configuration = shellArgument(encodeOpenCodeModelConfiguration({ model: `magnitude/${model}` }), platform)
+  const configuration = shellArgument(encodeOpenCodeModelConfiguration({ model: `edge/${model}` }), platform)
   return platform === "win32"
     ? `$env:OPENCODE_CONFIG_CONTENT=${configuration}; opencode --standalone`
     : `OPENCODE_CONFIG_CONTENT=${configuration} opencode --standalone`
@@ -26,12 +26,12 @@ const openCodeV2Command = (model: ProviderModelId, platform: string): string => 
 export const harnessCommand = (harness: HarnessId, model: ProviderModelId, platform: string, version: Option.Option<string>): string => {
   const argv = (() => {
     switch (Brand.unbranded(harness)) {
-      case "pi": return ["pi", "--provider", "magnitude", "--model", model]
-      case "opencode": return isOpenCodeV1(version) ? ["opencode", "--model", `magnitude/${model}`] : undefined
-      case "hermes": return ["hermes", "--provider", "custom:magnitude", "--model", `magnitude-local/${model}`]
-      case "codex": return ["codex", "-c", "model_provider=magnitude", "--model", `magnitude-local/${model}`]
+      case "pi": return ["pi", "--provider", "edge", "--model", model]
+      case "opencode": return isOpenCodeV1(version) ? ["opencode", "--model", `edge/${model}`] : undefined
+      case "hermes": return ["hermes", "--provider", "custom:edge", "--model", `edge-local/${model}`]
+      case "codex": return ["codex", "-c", "model_provider=edge", "--model", `edge-local/${model}`]
       case "claude-code": return ["claude", "--model", `anthropic-local/${model}`]
-      case "oh-my-pi": return ["omp", "--model", `magnitude/${model}`]
+      case "oh-my-pi": return ["omp", "--model", `edge/${model}`]
       case "cline": return ["cline", "--tui", "--provider", "openai-compatible", "--model", model]
       // OpenClaw selects the model inside its TUI, not through a launch flag.
       case "openclaw": return ["openclaw", "tui"]

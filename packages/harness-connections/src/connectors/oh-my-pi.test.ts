@@ -227,11 +227,11 @@ describe("makeOhMyPiConnector detection and end-to-end connection", () => {
       yield* service.connect(HarnessIdSchema.make("oh-my-pi"), { model: Option.some(modelId), installSkill: true })
       const connectedModelsYaml = parseDocument(yield* fs.readFileString(paths.ompModels)).toJS()
       expect(connectedModelsYaml).toMatchObject({
-        providers: { magnitude: ohMyPiProviderConfig(testModels) },
+        providers: { edge: ohMyPiProviderConfig(testModels) },
       })
       const connectedSettingsYaml = parseDocument(yield* fs.readFileString(paths.ompSettings)).toJS()
       expect(connectedSettingsYaml).toMatchObject({
-        modelRoles: { default: `magnitude/${modelId}` },
+        modelRoles: { default: `edge/${modelId}` },
       })
 
       const inspected = yield* service.inspect

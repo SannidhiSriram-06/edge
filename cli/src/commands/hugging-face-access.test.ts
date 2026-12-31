@@ -6,7 +6,7 @@ import { downloadFailureText } from "./hugging-face-access"
 import { renderModelDetail, renderModelsList } from "./models-status-runtime"
 import { renderCommandError } from "./output"
 
-const SIGN_IN = "Sign in to Hugging Face to use this model. Run `magnitude hf login`."
+const SIGN_IN = "Sign in to Hugging Face to use this model. Run `edge hf login`."
 const ACCEPT_TERMS = `Accept this model's terms on Hugging Face: https://huggingface.co/${TEST_REPOSITORY} — then try again. Some models also need the author's approval.`
 
 describe("a gated repository refused by Hugging Face", () => {

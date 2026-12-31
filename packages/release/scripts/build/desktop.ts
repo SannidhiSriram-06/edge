@@ -37,13 +37,13 @@ export const desktopPackagerOptions = (options: {
   const { platform, arch } = options.target
   const company = windowsCompanyName()
   return {
-    dir: options.app, out: options.outputDirectory, name: "Edge", executableName: platform === "linux" ? "magnitude" : "Edge",
+    dir: options.app, out: options.outputDirectory, name: "Edge", executableName: platform === "linux" ? "edge" : "Edge",
     platform, arch, electronVersion: options.electronVersion,
     appBundleId: "dev.edge.desktop", appVersion: options.version, appCopyright: `Copyright (c) ${company}`,
     buildVersion: platform === "win32" ? `${options.version.split(/[+-]/)[0]}.${options.revision}` : String(options.revision),
-    ...(platform === "win32" ? { icon: join(root, "packages/release/resources/windows/Magnitude.ico"),
-      win32metadata: { CompanyName: company, ProductName: "Magnitude", FileDescription: "Magnitude", InternalName: "Magnitude", OriginalFilename: "Magnitude.exe" } } : {}),
-    ...(platform === "darwin" ? { icon: join(root, "packages/release/resources/macos/Magnitude.icns"), extendInfo: { LSMinimumSystemVersion: MACOS_DEPLOYMENT_TARGET, LSUIElement: true } } : {}),
+    ...(platform === "win32" ? { icon: join(root, "packages/release/resources/windows/Edge.ico"),
+      win32metadata: { CompanyName: company, ProductName: "Edge", FileDescription: "Edge", InternalName: "Edge", OriginalFilename: "Edge.exe" } } : {}),
+    ...(platform === "darwin" ? { icon: join(root, "packages/release/resources/macos/Edge.icns"), extendInfo: { LSMinimumSystemVersion: MACOS_DEPLOYMENT_TARGET, LSUIElement: true } } : {}),
     asar: true, prune: false, overwrite: true,
     extraResource: [...options.extraResource],
   }
@@ -72,13 +72,13 @@ export const buildDesktopApplication = (options: {
   }))
   const serviceName = `${ACN_EXECUTABLE_NAME}${platform === "win32" ? ".exe" : ""}`
   const service = join(resources, serviceName)
-  const cli = join(resources, platform === "win32" ? "magnitude.exe" : "magnitude")
+  const cli = join(resources, platform === "win32" ? "magnitude.exe" : "edge")
   const addon = join(resources, "desktop-host.node")
   const tray = join(resources, "trayTemplate@2x.png")
   const icon = join(resources, "application-icon.png")
   const license = join(resources, "Magnitude-LICENSE.txt")
-  const command = join(resources, "magnitude-command")
-  const extractor = join(resources, "magnitude-extract")
+  const command = join(resources, "edge-command")
+  const extractor = join(resources, "edge-extract")
   const trayStatus = join(resources, "tray-status.node")
   const launcher = join(resources, "magnitude-launcher.exe")
   const updateConfiguration = join(resources, "update-configuration.json")
@@ -97,11 +97,11 @@ export const buildDesktopApplication = (options: {
   yield* fs.copyFile(join(root, "LICENSE"), license)
   if (platform === "win32") yield* fs.copyFile(join(root, `packages/daemon-management/dist/native/win32-${arch}/magnitude-launcher.exe`), launcher)
   if (platform !== "win32") {
-    yield* fs.copyFile(join(root, `packages/daemon-management/dist/native/${platform}-${arch}/magnitude-command`), command)
+    yield* fs.copyFile(join(root, `packages/daemon-management/dist/native/${platform}-${arch}/edge-command`), command)
     yield* fs.chmod(command, 0o755)
   }
   if (platform === "darwin") {
-    yield* fs.copyFile(join(root, `packages/daemon-management/dist/native/${platform}-${arch}/magnitude-extract`), extractor)
+    yield* fs.copyFile(join(root, `packages/daemon-management/dist/native/${platform}-${arch}/edge-extract`), extractor)
     yield* fs.chmod(extractor, 0o755)
     yield* fs.copyFile(join(root, `desktop/dist/native/${platform}-${arch}/tray-status.node`), trayStatus)
   }

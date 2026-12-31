@@ -64,7 +64,7 @@ describe("Mac desktop command link", () => {
   it("replaces PATH commands and cleans up only its remaining links", () => fixture((paths, fs) => Effect.gen(function* () {
     const npmBin = join(paths.root, "npm/bin")
     const missingBin = join(paths.root, "unused/bin")
-    const npmCommand = join(npmBin, "magnitude")
+    const npmCommand = join(npmBin, "edge")
     yield* fs.makeDirectory(npmBin, { recursive: true })
     yield* fs.writeFileString(npmCommand, "#!/bin/sh\nexit 0\n")
     yield* fs.chmod(npmCommand, 0o755)

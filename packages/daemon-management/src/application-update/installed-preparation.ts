@@ -47,7 +47,7 @@ export const makeInstalledUpdatePreparation = (options: {
       yield* store.prepare(archive, release, metadata.version, stageOptions)
     }).pipe(Effect.mapError(error => new ApplicationUpdateFailed({ message: error.message })))
     return yield* hostedUpdateSource({ ...configuration, metadata, sign: identity.sign,
-      dataDirectory: options.dataDirectory, userAgent: `Magnitude/${options.version} ${options.architecture} ${metadata.os}/${options.osVersion}` }, stage).pipe(
+      dataDirectory: options.dataDirectory, userAgent: `Edge/${options.version} ${options.architecture} ${metadata.os}/${options.osVersion}` }, stage).pipe(
         Effect.provideService(PreparedUpdateStore, store))
   }).pipe(Effect.mapError(() => new ApplicationUpdateFailed({ message: "Application update preparation could not be initialized." })))
   return { configuration, store, preferences, makeSource }

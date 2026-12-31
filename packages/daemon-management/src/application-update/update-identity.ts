@@ -6,7 +6,7 @@ import { signUpdateRequest, type UpdateSigningFailed } from "@magnitudedev/relea
 import { PrivateFilePermissions } from "../desktop-native/private-files"
 
 export class UpdateIdentityFailed extends Schema.TaggedError<UpdateIdentityFailed>()("UpdateIdentityFailed", {}) {
-  override get message() { return "Magnitude couldn't identify this installation for updates." }
+  override get message() { return "Edge couldn't identify this installation for updates." }
 }
 export interface UpdateIdentity {
   readonly sign: (url: URL) => Effect.Effect<string, UpdateSigningFailed>

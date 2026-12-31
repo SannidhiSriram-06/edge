@@ -15,12 +15,12 @@ export interface DocumentationTopic {
 export const documentationTopics: readonly DocumentationTopic[] = [
   {
     id: "headless",
-    description: "Install the CLI only, run `magnitude serve` in the background, update, and remove it",
+    description: "Install the CLI only, run `edge serve` in the background, update, and remove it",
     markdown: headlessMarkdown,
   },
   {
     id: "cli",
-    description: "Use the non-interactive Magnitude CLI",
+    description: "Use the non-interactive Edge CLI",
     markdown: cliMarkdown,
   },
   {
@@ -45,7 +45,7 @@ export const documentationTopics: readonly DocumentationTopic[] = [
   },
   {
     id: "remote-access",
-    description: "Reach the Magnitude inference API from another device, a container, or WSL",
+    description: "Reach the Edge inference API from another device, a container, or WSL",
     markdown: remoteAccessMarkdown,
   },
 ]

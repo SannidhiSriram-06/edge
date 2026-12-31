@@ -5,11 +5,11 @@ import {
   resolveDocumentationCommand,
 } from "./docs"
 
-describe("Magnitude documentation", () => {
+describe("Edge documentation", () => {
   it("renders the complete topic directory in registry order", () => {
     const directory = renderDocumentationDirectory()
 
-    expect(directory).toContain("Usage: magnitude docs <topic-id>")
+    expect(directory).toContain("Usage: edge docs <topic-id>")
     for (const topic of documentationTopics) {
       expect(directory).toContain(topic.id)
       expect(directory).toContain(topic.description)
@@ -22,7 +22,7 @@ describe("Magnitude documentation", () => {
     expect(rows[1]?.startsWith("headless ")).toBe(true)
   })
 
-  it("documents background serving through the magnitude command on every OS", () => {
+  it("documents background serving through the edge command on every OS", () => {
     const result = resolveDocumentationCommand("headless")
 
     expect(result._tag).toBe("Success")
@@ -40,7 +40,7 @@ describe("Magnitude documentation", () => {
     expect(result.output).toContain("-ExecutionTimeLimit ([TimeSpan]::Zero)")
     expect(result.output).toContain("Unregister-ScheduledTask")
     expect(result.output).toContain("autoDownloadUpdates")
-    expect(result.output).not.toMatch(/cli\/(current|<version>|\d)[^`\n]*magnitude serve/)
+    expect(result.output).not.toMatch(/cli\/(current|<version>|\d)[^`\n]*edge serve/)
   })
 
   it("no longer documents server mode", () => {
@@ -64,7 +64,7 @@ describe("Magnitude documentation", () => {
     expect(resolveDocumentationCommand("onboarding")._tag).toBe("Failure")
     const result = resolveDocumentationCommand("cli")
     expect(result._tag).toBe("Success")
-    if (result._tag === "Success") expect(result.output).toContain("Use Desktop or `magnitude serve` to run inference.")
+    if (result._tag === "Success") expect(result.output).toContain("Use Desktop or `edge serve` to run inference.")
   })
 
   it("publishes self-contained speculative method guidance", () => {
@@ -76,7 +76,7 @@ describe("Magnitude documentation", () => {
     expect(result.output).toContain(
       "None (usually slowest) -> MTP -> DFlash -> DSpark -> DFlash2 -> LiLiCorr (usually fastest)",
     )
-    expect(result.output).toContain("Magnitude then activates the method automatically")
+    expect(result.output).toContain("Edge then activates the method automatically")
     expect(result.output).toContain("typical ordering, not a guarantee")
   })
 
@@ -91,7 +91,7 @@ describe("Magnitude documentation", () => {
     expect(result.output).toContain("`--country US` recommends only")
     expect(result.output).toContain("each assessed context")
     expect(result.output).toContain("How intelligence is measured")
-    expect(result.output).toContain("magnitude docs speculative-methods")
+    expect(result.output).toContain("edge docs speculative-methods")
     expect(result.output).toContain("Epoch published")
     expect(result.output).toContain("Bridged")
     expect(result.output).not.toContain("utility =")
@@ -118,7 +118,7 @@ describe("Magnitude documentation", () => {
     expect(result._tag).toBe("Failure")
     if (result._tag === "Success") return
     expect(result.error).toContain(
-      "Unknown Magnitude documentation topic: CUSTOM-ENDPOINTS",
+      "Unknown Edge documentation topic: CUSTOM-ENDPOINTS",
     )
     expect(result.error).toContain("custom-endpoints")
   })

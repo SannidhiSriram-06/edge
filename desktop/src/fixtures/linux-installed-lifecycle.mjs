@@ -12,7 +12,7 @@ const cliExecutable=process.env.MAGNITUDE_TEST_CLI_EXECUTABLE;
 assert.ok(cliExecutable,'MAGNITUDE_TEST_CLI_EXECUTABLE must name the compiled CLI');
 const assembled=process.env.MAGNITUDE_TEST_ASSEMBLED_DESKTOP;
 if(assembled){
- for(const file of ['magnitude','resources/magnitude-service','resources/desktop-host.node','resources/magnitude-command','resources/app.asar','resources/application-icon.png','resources/trayTemplate@2x.png','resources/Magnitude-LICENSE.txt','chrome-sandbox','LICENSES.chromium.html']){
+ for(const file of ['magnitude','resources/edge-service','resources/desktop-host.node','resources/edge-command','resources/app.asar','resources/application-icon.png','resources/trayTemplate@2x.png','resources/Magnitude-LICENSE.txt','chrome-sandbox','LICENSES.chromium.html']){
    assert.deepEqual(await readFile(join('/usr/lib/magnitude-desktop',file)),await readFile(join(assembled,file)),`Installed payload changed: ${file}`);
  }
  assert.deepEqual(await readFile('/usr/share/doc/magnitude-desktop/copyright'),await readFile(join(assembled,'LICENSE')));

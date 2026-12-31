@@ -2239,7 +2239,7 @@ pub(crate) fn hub_repository_not_found() -> InventoryError {
 pub(crate) fn hub_repository_without_gguf() -> InventoryError {
     InventoryError::ModelOperation {
         code: "hugging_face_repository_without_gguf".to_owned(),
-        message: "This repository has no GGUF files Magnitude can use.".to_owned(),
+        message: "This repository has no GGUF files Edge can use.".to_owned(),
         retryable: false,
     }
 }
@@ -3035,7 +3035,7 @@ mod tests {
             panic!("a repository without GGUFs is a model operation failure: {error:?}");
         };
         assert_eq!(code, "hugging_face_repository_without_gguf");
-        assert_eq!(message, "This repository has no GGUF files Magnitude can use.");
+        assert_eq!(message, "This repository has no GGUF files Edge can use.");
         assert!(!retryable);
     }
 
@@ -4633,7 +4633,7 @@ mod tests {
                 .map(|result| result.repository.as_str())
                 .collect::<Vec<_>>(),
             ["community/Hot-Finetune-GGUF"],
-            "trending feed omits catalog repositories already featured in Magnitude Picks"
+            "trending feed omits catalog repositories already featured in Edge Picks"
         );
 
         let direct = discovery

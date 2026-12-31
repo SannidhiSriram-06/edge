@@ -46,9 +46,9 @@ export type ConnectionError = typeof ConnectionErrorSchema.Type;
 export const formatConnectionError = (error: ConnectionError): string => {
   switch (error._tag) {
     case "ProtocolMismatch":
-      return `Magnitude RPC protocol mismatch: client requires ${error.expected}, service ${error.daemonVersion} provides ${error.actual}. Install matching Magnitude and plugin versions.`;
+      return `Edge RPC protocol mismatch: client requires ${error.expected}, service ${error.daemonVersion} provides ${error.actual}. Install matching Edge and plugin versions.`;
     case "ConnectionClosed":
-      return "Magnitude client is closed";
+      return "Edge client is closed";
     default:
       return error.message;
   }

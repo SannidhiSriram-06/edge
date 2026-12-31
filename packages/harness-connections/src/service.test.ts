@@ -99,16 +99,16 @@ const bundledCodexCatalog = {
 }
 
 const fixturePaths = (root: string): HarnessConnectionPaths => ({
-  manifest: `${root}/magnitude/harness-connections.json`,
+  manifest: `${root}/edge/harness-connections.json`,
   piExecutables: [],
   piModels: `${root}/pi/models.json`,
   piSettings: `${root}/pi/settings.json`,
   opencode: `${root}/opencode/opencode.json`,
   hermes: `${root}/hermes/config.yaml`,
   openclaw: `${root}/openclaw/openclaw.json`,
-  codex: `${root}/codex/magnitude.config.toml`,
+  codex: `${root}/codex/edge.config.toml`,
   codexUser: `${root}/codex/config.toml`,
-  codexModels: `${root}/codex/magnitude.models.json`,
+  codexModels: `${root}/codex/edge.models.json`,
   claude: `${root}/claude/settings.json`,
   claudeLogin: {
     credentialFiles: [`${root}/claude/.credentials.json`],
@@ -121,16 +121,16 @@ const fixturePaths = (root: string): HarnessConnectionPaths => ({
   clineModels: `${root}/cline/models.json`,
   skillInstallations: {
     "shared-agents": {
-      skillFile: `${root}/skills/agents/magnitude/SKILL.md`,
+      skillFile: `${root}/skills/agents/edge/SKILL.md`,
     },
     "hermes-user": {
-      skillFile: `${root}/skills/hermes/magnitude/SKILL.md`,
+      skillFile: `${root}/skills/hermes/edge/SKILL.md`,
     },
     "claude-user": {
-      skillFile: `${root}/skills/claude/magnitude/SKILL.md`,
+      skillFile: `${root}/skills/claude/edge/SKILL.md`,
     },
     "cline-user": {
-      skillFile: `${root}/skills/cline/magnitude/SKILL.md`,
+      skillFile: `${root}/skills/cline/edge/SKILL.md`,
     },
   },
 })
@@ -151,7 +151,7 @@ const testPiCompanion: HarnessCompanionPackage = {
     state: Option.getOrElse(previous, () => ({
       identity: "@magnitudedev/pi-extension",
       source: PI_COMPANION_PACKAGE_SOURCE,
-      ownership: "magnitude" as const,
+      ownership: "edge" as const,
     })),
     status: Option.isSome(previous) ? "already-installed" as const : "installed" as const,
   }),
@@ -257,8 +257,8 @@ describe("HarnessModel persistence", () => {
 })
 
 describe("HarnessConnector contract and registry", () => {
-  it("rejects the removed Magnitude destination", () => {
-    expect(Schema.is(HarnessIdSchema)("magnitude")).toBe(false)
+  it("rejects the removed Edge destination", () => {
+    expect(Schema.is(HarnessIdSchema)("edge")).toBe(false)
   })
 
   it("composes one complete connector module per harness in canonical order", () => {
@@ -337,9 +337,9 @@ describe("HarnessConnector contract and registry", () => {
 
   it("preserves unrelated JSONC while applying managed keys", () => {
     const source = `{ // user comment\n  "theme": "dark"\n}\n`
-    const result = updateJsonc(source, [[["provider", "magnitude"], { api: "openai-completions" }]])
+    const result = updateJsonc(source, [[["provider", "edge"], { api: "openai-completions" }]])
     expect(result).toContain("// user comment")
-    expect(readJson(result)).toMatchObject({ theme: "dark", provider: { magnitude: { api: "openai-completions" } } })
+    expect(readJson(result)).toMatchObject({ theme: "dark", provider: { edge: { api: "openai-completions" } } })
   })
 
   it("projects exact model-relative reasoning domains without changing harness globals", () => {
@@ -395,7 +395,7 @@ describe("HarnessConnector contract and registry", () => {
       high: "high",
     })
     expect(openClawAgentConfig(adaptiveModel)).toEqual({
-      model: `magnitude/${model}`,
+      model: `edge/${model}`,
       thinkingDefault: "medium",
     })
     expect(ohMyPiProviderConfig([adaptiveModel]).models[0]?.thinking).toMatchObject({
@@ -472,8 +472,8 @@ describe("Pi without a bundled extension", () => {
       const result = yield* service.connect(HarnessIdSchema.make("pi"), { model: Option.some(model), installSkill: true })
       expect(Option.isNone(result.companion)).toBe(true)
       expect(result.skillInstalled).toBe(true)
-      expect(readJson(yield* fs.readFileString(paths.piModels))).toMatchObject({ providers: { magnitude: piProviderConfig(models) } })
-      expect(readJson(yield* fs.readFileString(paths.piSettings))).toMatchObject({ packages, defaultProvider: "magnitude", defaultModel: model })
+      expect(readJson(yield* fs.readFileString(paths.piModels))).toMatchObject({ providers: { edge: piProviderConfig(models) } })
+      expect(readJson(yield* fs.readFileString(paths.piSettings))).toMatchObject({ packages, defaultProvider: "edge", defaultModel: model })
       expect(yield* fs.exists(`${root}/pi/package-commands.jsonl`)).toBe(false)
     }).pipe(Effect.provide([BunContext.layer, FetchHttpClient.layer, BunSqliteDriverLayer]))))
   })
@@ -723,7 +723,7 @@ describe("Pi companion package lifecycle", () => {
       expect(result.skillInstalled).toBe(true)
       expect(readJson(yield* fs.readFileString(paths.piSettings))).toMatchObject({
         packages: [PI_COMPANION_PACKAGE_SOURCE],
-        defaultProvider: "magnitude",
+        defaultProvider: "edge",
         defaultModel: model,
       })
       expect(readJson(yield* fs.readFileString(paths.manifest))).toMatchObject({
@@ -732,7 +732,7 @@ describe("Pi companion package lifecycle", () => {
           companion: {
             identity: PI_COMPANION_PACKAGE_IDENTITY,
             source: PI_COMPANION_PACKAGE_SOURCE,
-            ownership: "magnitude",
+            ownership: "edge",
           },
         }],
       })
@@ -783,18 +783,18 @@ describe("Pi companion package lifecycle", () => {
       expect(installedPackages).toHaveLength(1)
       expect(resolve(dirname(paths.piSettings), installedPackages[0]!)).toBe(localSource)
       expect(yield* fs.readFileString(paths.skillInstallations["shared-agents"].skillFile))
-        .toContain("name: magnitude")
+        .toContain("name: edge")
       expect(readJson(yield* fs.readFileString(paths.manifest))).toMatchObject({
         connections: [{
           harness: "pi",
-          companion: { source: localSource, ownership: "magnitude" },
+          companion: { source: localSource, ownership: "edge" },
         }],
       })
 
       yield* fs.remove(paths.skillInstallations["shared-agents"].skillFile)
       yield* service.sync(HarnessIdSchema.make("pi"))
       expect(yield* fs.readFileString(paths.skillInstallations["shared-agents"].skillFile))
-        .toContain("name: magnitude")
+        .toContain("name: edge")
       yield* service.disconnect(HarnessIdSchema.make("pi"))
 
       expect((yield* fs.readFileString(`${root}/pi/package-commands.jsonl`)).trim().split("\n").map((line) => JSON.parse(line)))
@@ -831,7 +831,7 @@ describe("Pi companion package lifecycle", () => {
       expect(installedPackages).toHaveLength(1)
       expect(resolve(dirname(paths.piSettings), installedPackages[0]!)).toBe(secondSource)
       expect(readJson(yield* fs.readFileString(paths.manifest))).toMatchObject({
-        connections: [{ companion: { source: secondSource, ownership: "magnitude" } }],
+        connections: [{ companion: { source: secondSource, ownership: "edge" } }],
       })
       expect((yield* fs.readFileString(`${root}/pi/package-commands.jsonl`)).trim().split("\n").map((line) => JSON.parse(line)))
         .toEqual([
@@ -1023,7 +1023,7 @@ describe("Pi companion package lifecycle", () => {
       expect(yield* fs.readFileString(paths.piSettings)).toBe(connectedSettings)
       expect(yield* fs.readFileString(paths.piModels)).toBe(connectedModels)
       expect(readJson(yield* fs.readFileString(paths.manifest))).toMatchObject({
-        connections: [{ harness: "pi", companion: { ownership: "magnitude" } }],
+        connections: [{ harness: "pi", companion: { ownership: "edge" } }],
       })
       expect((yield* fs.readFileString(`${root}/pi/package-commands.jsonl`)).trim().split("\n").map((line) => JSON.parse(line)))
         .toEqual([
@@ -1087,13 +1087,13 @@ describe("Pi companion package lifecycle", () => {
       expect(yield* fs.readFileString(paths.piSettings)).toBe(connectedSettings)
       expect(yield* fs.readFileString(paths.piModels)).toBe(connectedModels)
       expect(readJson(yield* fs.readFileString(paths.manifest))).toMatchObject({
-        connections: [{ harness: "pi", companion: { ownership: "magnitude" } }],
+        connections: [{ harness: "pi", companion: { ownership: "edge" } }],
       })
     }).pipe(Effect.provide([BunContext.layer, FetchHttpClient.layer, BunSqliteDriverLayer]))))
   })
 })
 
-describe("Magnitude skill installation", () => {
+describe("Edge skill installation", () => {
   it("shares one installation and replaces it on every interoperable-harness install", async () => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -1104,8 +1104,8 @@ describe("Magnitude skill installation", () => {
       yield* service.installSkill(HarnessIdSchema.make("pi"))
       const sharedSkill = paths.skillInstallations["shared-agents"].skillFile
       const installed = yield* fs.readFileString(sharedSkill)
-      expect(installed).toContain("name: magnitude")
-      expect(installed).toContain("magnitude app open")
+      expect(installed).toContain("name: edge")
+      expect(installed).toContain("edge app open")
       yield* fs.writeFileString(sharedSkill, "stale contents\n")
       yield* service.installSkill(HarnessIdSchema.make("codex"))
 
@@ -1124,7 +1124,7 @@ describe("Magnitude skill installation", () => {
       yield* service.installSkill(HarnessIdSchema.make("hermes"))
 
       expect(yield* fs.readFileString(paths.skillInstallations["hermes-user"].skillFile))
-        .toContain("name: magnitude")
+        .toContain("name: edge")
       expect(yield* fs.exists(paths.skillInstallations["shared-agents"].skillFile)).toBe(false)
       expect(yield* fs.exists(paths.skillInstallations["claude-user"].skillFile)).toBe(false)
       expect(yield* fs.exists(paths.skillInstallations["cline-user"].skillFile)).toBe(false)
@@ -1191,8 +1191,8 @@ describe("HarnessConnection model-set behavior", () => {
         [hermesLocalModelId(secondModel)]: "none",
       })
       expect(readYaml(yield* fs.readFileString(paths.hermes))).toEqual({
-        providers: { magnitude: hermesProviderConfig(models) },
-        model: { provider: "custom:magnitude", default: hermesLocalModelId(model) },
+        providers: { edge: hermesProviderConfig(models) },
+        model: { provider: "custom:edge", default: hermesLocalModelId(model) },
         agent: {
           reasoning_effort: "medium",
           reasoning_overrides: {
@@ -1313,14 +1313,14 @@ describe("HarnessConnection model-set behavior", () => {
       }
 
       expect(readJson(yield* fs.readFileString(paths.piSettings))).toMatchObject({
-        defaultProvider: "magnitude", defaultModel: secondModel,
+        defaultProvider: "edge", defaultModel: secondModel,
       })
-      expect(readJson(yield* fs.readFileString(paths.opencode))).toMatchObject({ model: `magnitude/${secondModel}` })
+      expect(readJson(yield* fs.readFileString(paths.opencode))).toMatchObject({ model: `edge/${secondModel}` })
       expect(readYaml(yield* fs.readFileString(paths.hermes))).toMatchObject({
-        model: { provider: "custom:magnitude", default: hermesLocalModelId(secondModel) },
+        model: { provider: "custom:edge", default: hermesLocalModelId(secondModel) },
       })
       expect(readYaml(yield* fs.readFileString(paths.ompSettings))).toMatchObject({
-        modelRoles: { default: `magnitude/${secondModel}` },
+        modelRoles: { default: `edge/${secondModel}` },
       })
 
       for (const connector of connectors) {
@@ -1347,16 +1347,16 @@ describe("HarnessConnection model-set behavior", () => {
       const initial = initialFiles(paths)
       yield* writeFixtures({
         ...initial,
-        [paths.piModels]: stringifyJson({ providers: { magnitude: "old" } }),
-        [paths.opencode]: stringifyJson({ provider: { magnitude: "old" }, model: "user/model" }),
-        [paths.hermes]: "providers:\n  magnitude: old\n",
+        [paths.piModels]: stringifyJson({ providers: { edge: "old" } }),
+        [paths.opencode]: stringifyJson({ provider: { edge: "old" }, model: "user/model" }),
+        [paths.hermes]: "providers:\n  edge: old\n",
         [paths.openclaw]: stringifyJson({
-          models: { providers: { magnitude: "old" } },
-          agents: { entries: { magnitude: { model: "old" } } },
+          models: { providers: { edge: "old" } },
+          agents: { entries: { edge: { model: "old" } } },
         }),
         [paths.codex]: "unrecognized old contents\n",
         [paths.codexModels]: "unrecognized old contents\n",
-        [paths.ompModels]: "providers:\n  magnitude: old\n",
+        [paths.ompModels]: "providers:\n  edge: old\n",
         [paths.clineProviders]: stringifyJson({
           version: 1, modes: {}, providers: { "openai-compatible": { old: true } },
         }),
@@ -1371,7 +1371,7 @@ describe("HarnessConnection model-set behavior", () => {
       }
 
       expect(readJson(yield* fs.readFileString(paths.piModels))).toMatchObject({
-        providers: { magnitude: piProviderConfig(models) },
+        providers: { edge: piProviderConfig(models) },
       })
       expect(readJson(yield* fs.readFileString(paths.clineProviders))).toMatchObject({
         providers: { "openai-compatible": { settings: clineProviderSettings(Option.some(model)) } },
@@ -1393,20 +1393,20 @@ describe("HarnessConnection model-set behavior", () => {
       }
 
       expect(readJson(yield* fs.readFileString(paths.piModels))).toMatchObject({
-        providers: { magnitude: piProviderConfig(models) },
+        providers: { edge: piProviderConfig(models) },
       })
       expect(readJson(yield* fs.readFileString(paths.piSettings))).toEqual(readJson(initial[paths.piSettings]!))
       expect(readJson(yield* fs.readFileString(paths.opencode))).toMatchObject({
-        model: "user/model", provider: { magnitude: openCodeProviderConfig(models) },
+        model: "user/model", provider: { edge: openCodeProviderConfig(models) },
       })
       expect(readYaml(yield* fs.readFileString(paths.hermes))).toEqual({
         theme: "dark",
         model: { provider: "user", default: "model" },
-        providers: { magnitude: hermesProviderConfig(models) },
+        providers: { edge: hermesProviderConfig(models) },
         agent: { reasoning_overrides: hermesReasoningOverrides(models) },
       })
       expect(readJson(yield* fs.readFileString(paths.openclaw))).toMatchObject({
-        models: { providers: { magnitude: openClawProviderConfig(models) } },
+        models: { providers: { edge: openClawProviderConfig(models) } },
         agents: { defaults: { model: { primary: "user/model" } }, entries: { main: { model: "user/model", default: true } } },
       })
       const codexSpec = {
@@ -1419,10 +1419,10 @@ describe("HarnessConnection model-set behavior", () => {
         codexModelCatalog(codexSpec, bundledCodexCatalog),
       )
       expect(Bun.TOML.parse(yield* fs.readFileString(paths.codexUser))).toMatchObject({
-        model_provider: "magnitude", model: "user/model",
+        model_provider: "edge", model: "user/model",
         model_catalog_json: paths.codexModels,
         model_providers: {
-          magnitude: {
+          edge: {
             name: "OpenAI",
             base_url: CODEX_PROXY_BASE_URL,
             wire_api: "responses",
@@ -1444,7 +1444,7 @@ describe("HarnessConnection model-set behavior", () => {
         },
       })
       expect(readYaml(yield* fs.readFileString(paths.ompModels))).toMatchObject({
-        providers: { magnitude: ohMyPiProviderConfig(models) },
+        providers: { edge: ohMyPiProviderConfig(models) },
       })
       expect(readYaml(yield* fs.readFileString(paths.ompSettings))).toEqual(readYaml(initial[paths.ompSettings]!))
       expect(readJson(yield* fs.readFileString(paths.clineProviders))).toMatchObject({
@@ -1502,8 +1502,8 @@ describe("HarnessConnection model-set behavior", () => {
   })
 
   it.each([
-    ["pi", "piSettings", readJson, { theme: "dark", defaultProvider: "openrouter" }, { defaultProvider: "magnitude", defaultModel: model }],
-    ["hermes", "hermes", readYaml, { theme: "dark", model: { provider: "openrouter" } }, { model: { provider: "custom:magnitude", default: hermesLocalModelId(model) } }],
+    ["pi", "piSettings", readJson, { theme: "dark", defaultProvider: "openrouter" }, { defaultProvider: "edge", defaultModel: model }],
+    ["hermes", "hermes", readYaml, { theme: "dark", model: { provider: "openrouter" } }, { model: { provider: "custom:edge", default: hermesLocalModelId(model) } }],
   ] as const)("restores the provider without a default model on %s disconnect", async (id, configPath, readConfig, original, connected) => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -1524,9 +1524,9 @@ describe("HarnessConnection model-set behavior", () => {
   })
 
   it.each([
-    ["pi", "piSettings", readJson, "magnitude", { defaultProvider: "magnitude" }],
-    ["hermes", "hermes", readYaml, "custom:magnitude", { model: { provider: "custom:magnitude" } }],
-  ] as const)("does not restore Magnitude's own provider on %s disconnect", async (id, configPath, readConfig, provider, original) => {
+    ["pi", "piSettings", readJson, "edge", { defaultProvider: "edge" }],
+    ["hermes", "hermes", readYaml, "custom:edge", { model: { provider: "custom:edge" } }],
+  ] as const)("does not restore Edge's own provider on %s disconnect", async (id, configPath, readConfig, provider, original) => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-own-provider-" })
@@ -1565,27 +1565,27 @@ describe("HarnessConnection model-set behavior", () => {
       }
 
       expect(readJson(yield* fs.readFileString(paths.piSettings))).toMatchObject({
-        defaultProvider: "magnitude", defaultModel: model,
+        defaultProvider: "edge", defaultModel: model,
       })
-      expect(readJson(yield* fs.readFileString(paths.opencode))).toMatchObject({ model: `magnitude/${model}` })
+      expect(readJson(yield* fs.readFileString(paths.opencode))).toMatchObject({ model: `edge/${model}` })
       expect(readYaml(yield* fs.readFileString(paths.hermes))).toMatchObject({
-        model: { provider: "custom:magnitude", default: hermesLocalModelId(model) },
+        model: { provider: "custom:edge", default: hermesLocalModelId(model) },
       })
       expect(readJson(yield* fs.readFileString(paths.openclaw))).toMatchObject({
-        agents: { defaults: { model: { primary: `magnitude/${model}` } } },
+        agents: { defaults: { model: { primary: `edge/${model}` } } },
       })
       expect(readJson(yield* fs.readFileString(paths.openclaw))).toMatchObject({
         agents: { entries: {
           main: { model: "user/model", default: true },
-          magnitude: { model: `magnitude/${model}`, thinkingDefault: "high" },
+          edge: { model: `edge/${model}`, thinkingDefault: "high" },
         } },
       })
       expect(Bun.TOML.parse(yield* fs.readFileString(paths.codexUser))).toMatchObject({
-        model_provider: "magnitude",
+        model_provider: "edge",
         model: codexLocalModelId(model),
         model_catalog_json: paths.codexModels,
         model_providers: {
-          magnitude: {
+          edge: {
             name: "OpenAI",
             base_url: CODEX_PROXY_BASE_URL,
             supports_websockets: true,
@@ -1611,7 +1611,7 @@ describe("HarnessConnection model-set behavior", () => {
         model: anthropicLocalModelId(model),
       })
       expect(readYaml(yield* fs.readFileString(paths.ompSettings))).toMatchObject({
-        modelRoles: { default: `magnitude/${model}` },
+        modelRoles: { default: `edge/${model}` },
       })
       expect(readJson(yield* fs.readFileString(paths.clineProviders))).toMatchObject({
         lastUsedProvider: "openai-compatible",
@@ -1675,7 +1675,7 @@ describe("HarnessConnection model-set behavior", () => {
     }).pipe(Effect.provide([BunContext.layer, FetchHttpClient.layer, BunSqliteDriverLayer]))))
   })
 
-  it("does not restore Magnitude's own earlier address as a Claude Code base URL", async () => {
+  it("does not restore Edge's own earlier address as a Claude Code base URL", async () => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-claude-moved-" })
@@ -1796,7 +1796,7 @@ describe("HarnessConnection model-set behavior", () => {
   it.each([
     ["without choosing a model", Option.none(), { model_provider: "openai", model: "gpt-5" }],
     ["with a local model", Option.some(model), {}],
-  ] as const)("does not restore the Magnitude provider after Codex reconnects %s and no saved record", async (_, selected, expected) => {
+  ] as const)("does not restore the Edge provider after Codex reconnects %s and no saved record", async (_, selected, expected) => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-codex-lost-record-" })
@@ -1837,7 +1837,7 @@ describe("HarnessConnection model-set behavior", () => {
       yield* service.connect(HarnessIdSchema.make("codex"), { model: Option.some(model) })
       expect(Bun.TOML.parse(yield* fs.readFileString(paths.codexUser))).toMatchObject({
         developer_instructions: (Bun.TOML.parse(original) as Record<string, unknown>).developer_instructions,
-        model_provider: "magnitude",
+        model_provider: "edge",
         model: codexLocalModelId(model),
         mcp_servers: { docs: { command: "docs-mcp" } },
       })
@@ -1872,11 +1872,11 @@ describe("HarnessConnection model-set behavior", () => {
       const updated = yield* fs.readFileString(paths.codexUser)
       const tableIndex = updated.indexOf("[mcp_servers.docs]")
       expect(tableIndex).toBeGreaterThan(-1)
-      expect(updated.slice(0, tableIndex)).toContain('model_provider = "magnitude"')
+      expect(updated.slice(0, tableIndex)).toContain('model_provider = "edge"')
       expect(updated.slice(0, tableIndex)).toContain(`model = "${codexLocalModelId(model)}"`)
       expect(Bun.TOML.parse(updated)).toMatchObject({
         developer_instructions: (Bun.TOML.parse(original) as Record<string, unknown>).developer_instructions,
-        model_provider: "magnitude",
+        model_provider: "edge",
         model: codexLocalModelId(model),
         mcp_servers: { docs: { command: "docs-mcp" } },
       })
@@ -1953,7 +1953,7 @@ describe("HarnessConnection model-set behavior", () => {
 
       const config = Bun.TOML.parse(yield* fs.readFileString(paths.codexUser)) as Record<string, unknown>
       expect(config.model).toBe(codexLocalModelId(model))
-      expect(config.model_provider).toBe("magnitude")
+      expect(config.model_provider).toBe("edge")
       const catalog = readJson(yield* fs.readFileString(paths.codexModels)) as {
         future_root_field: unknown
         models: ReadonlyArray<Record<string, unknown>>
@@ -2013,7 +2013,7 @@ describe("HarnessConnection model-set behavior", () => {
       const service = yield* installedService(paths)
       yield* service.connect(HarnessIdSchema.make("pi"), { model: Option.none() })
       const connected = readJson(yield* fs.readFileString(paths.piModels)) as Record<string, unknown>
-      ;(connected.providers as Record<string, unknown>).magnitude = { userEdited: true }
+      ;(connected.providers as Record<string, unknown>).edge = { userEdited: true }
       yield* fs.writeFileString(paths.piModels, stringifyJson(connected))
       yield* service.disconnect(HarnessIdSchema.make("pi"))
       expect(readJson(yield* fs.readFileString(paths.piModels))).toEqual({ providers: {} })
@@ -2364,12 +2364,12 @@ describe("HarnessConnection model-set behavior", () => {
       yield* fs.writeFileString(brokenPath, brokenContents)
       const after = yield* installedService(paths, models)
       expect(yield* after.syncStaleConnections).toEqual([opencode])
-      expect(valueAt(jsonObject(yield* fs.readFileString(paths.opencode)), ["provider", "magnitude", "models", secondModel]))
+      expect(valueAt(jsonObject(yield* fs.readFileString(paths.opencode)), ["provider", "edge", "models", secondModel]))
         .toBeDefined()
     }).pipe(Effect.provide([BunContext.layer, FetchHttpClient.layer, BunSqliteDriverLayer]))))
   })
 
-  it("still updates Claude Code and Cline on syncStaleConnections after a Magnitude port change", async () => {
+  it("still updates Claude Code and Cline on syncStaleConnections after a Edge port change", async () => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const paths = fixturePaths(yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-port-change-sync-" }))
@@ -2389,7 +2389,7 @@ describe("HarnessConnection model-set behavior", () => {
     }).pipe(Effect.provide([BunContext.layer, FetchHttpClient.layer, BunSqliteDriverLayer]))))
   })
 
-  it("does not restore Magnitude's own earlier Cline provider", async () => {
+  it("does not restore Edge's own earlier Cline provider", async () => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-harness-cline-moved-" })
@@ -2598,7 +2598,7 @@ describe("HarnessConnection model-set behavior", () => {
 
       yield* service.connect(HarnessIdSchema.make("opencode"), { model: Option.some(model) })
       expect(yield* fs.readLink(paths.opencode)).toBe(dotfile)
-      expect(readJson(yield* fs.readFileString(dotfile))).toMatchObject({ model: `magnitude/${model}` })
+      expect(readJson(yield* fs.readFileString(dotfile))).toMatchObject({ model: `edge/${model}` })
 
       yield* service.disconnect(HarnessIdSchema.make("opencode"))
       expect(yield* fs.readLink(paths.opencode)).toBe(dotfile)
@@ -2606,7 +2606,7 @@ describe("HarnessConnection model-set behavior", () => {
     }).pipe(Effect.provide([BunContext.layer, FetchHttpClient.layer, BunSqliteDriverLayer]))))
   })
 
-  it("sync refreshes Cline's custom Magnitude catalog", async () => {
+  it("sync refreshes Cline's custom Edge catalog", async () => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-harness-cline-sync-" })
@@ -2632,15 +2632,15 @@ describe("HarnessConnection model-set behavior", () => {
       const second = yield* installedService(paths, models)
       yield* second.sync(HarnessIdSchema.make("pi"))
       expect(readJson(yield* fs.readFileString(paths.piModels))).toMatchObject({
-        providers: { magnitude: piProviderConfig(models) },
+        providers: { edge: piProviderConfig(models) },
       })
       expect(readJson(yield* fs.readFileString(paths.piSettings))).toMatchObject({
-        defaultProvider: "magnitude", defaultModel: model,
+        defaultProvider: "edge", defaultModel: model,
       })
     }).pipe(Effect.provide([BunContext.layer, FetchHttpClient.layer, BunSqliteDriverLayer]))))
   })
 
-  it("rejects a model when it is not in the installed Magnitude model set", async () => {
+  it("rejects a model when it is not in the installed Edge model set", async () => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-harness-invalid-current-" })
@@ -2708,7 +2708,7 @@ describe("read-only connection inspection", () => {
       const result = yield* service.connect(HarnessIdSchema.make("claude-code"), { model: Option.none() }).pipe(Effect.either)
       expect(result._tag).toBe("Left")
       if (result._tag === "Left") {
-        expect(result.left.message).toBe("No installed Magnitude models are available")
+        expect(result.left.message).toBe("No installed Edge models are available")
         expect(result.left.operation).toBe("connect")
         expect(result.left.harness).toBe("claude-code")
       }
@@ -2753,12 +2753,12 @@ describe("read-only connection inspection", () => {
       expect((yield* service.inspect).length).toBe(8)
     }).pipe(Effect.provide([BunContext.layer, FetchHttpClient.layer, BunSqliteDriverLayer]))))
   })
-  it("observes intact external configuration without a Magnitude receipt", async () => {
+  it("observes intact external configuration without a Edge receipt", async () => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-inspection-external-" })
       const paths = fixturePaths(root)
-      yield* writeFixtures({ [paths.opencode]: stringifyJson({ provider: { magnitude: openCodeProviderConfig(models) } }) })
+      yield* writeFixtures({ [paths.opencode]: stringifyJson({ provider: { edge: openCodeProviderConfig(models) } }) })
       const service = yield* installedService(paths)
       expect((yield* service.inspect).find((row) => row.id === "opencode")?.inspection._tag).toBe("Connected")
       expect(yield* fs.exists(paths.manifest)).toBe(false)
@@ -2784,9 +2784,9 @@ describe("read-only connection inspection", () => {
         openclaw: paths.openclaw, codex: paths.codexUser, "claude-code": paths.claude,
         "oh-my-pi": paths.ompSettings, cline: paths.clineProviders })[Brand.unbranded(id)]
       const content = yield* fs.readFileString(settings)
-      expect(content).not.toContain("magnitude/local/model")
-      expect(content).not.toContain("magnitude-local/local/model")
-      expect(content).not.toContain("custom:magnitude")
+      expect(content).not.toContain("edge/local/model")
+      expect(content).not.toContain("edge-local/local/model")
+      expect(content).not.toContain("custom:edge")
     }).pipe(Effect.provide([BunContext.layer, FetchHttpClient.layer, BunSqliteDriverLayer]))))
   })
   it.each(HARNESS_PRIORITY)("reports unreadable %s configuration without claiming disconnection or changing it", async id => {
@@ -2817,11 +2817,11 @@ describe("read-only connection inspection", () => {
       const reopened = yield* installedService(paths)
       expect((yield* reopened.inspect).find((row) => row.id === "opencode")?.inspection._tag).toBe("Connected")
       yield* fs.writeFileString(skillFile, `${written}\nchanged\n`)
-      expect((yield* reopened.inspect).find((row) => row.id === "opencode")?.inspection).toEqual({ _tag: "Disconnected", reason: "Magnitude skill is missing or has changed" })
+      expect((yield* reopened.inspect).find((row) => row.id === "opencode")?.inspection).toEqual({ _tag: "Disconnected", reason: "Edge skill is missing or has changed" })
     }).pipe(Effect.provide([BunContext.layer, FetchHttpClient.layer, BunSqliteDriverLayer]))))
   })
   it("compares skill files by text, not line endings", () => {
-    expect(skillText("---\r\nname: magnitude\r\n---\r\n")).toBe("---\nname: magnitude\n---\n")
+    expect(skillText("---\r\nname: edge\r\n---\r\n")).toBe("---\nname: edge\n---\n")
     expect(skillText("a\nb\n")).toBe("a\nb\n")
   })
   it("remembers a chosen optional skill and detects its later removal", async () => {
@@ -2835,7 +2835,7 @@ describe("read-only connection inspection", () => {
       expect((yield* service.inspect).find((row) => row.id === "opencode")?.inspection._tag).toBe("Connected")
       yield* fs.remove(paths.skillInstallations["shared-agents"].skillFile)
       const reopened = yield* installedService(paths)
-      expect((yield* reopened.inspect).find((row) => row.id === "opencode")?.inspection).toEqual({ _tag: "Disconnected", reason: "Magnitude skill is missing or has changed" })
+      expect((yield* reopened.inspect).find((row) => row.id === "opencode")?.inspection).toEqual({ _tag: "Disconnected", reason: "Edge skill is missing or has changed" })
       expect((yield* reopened.inspect).find((row) => row.id === "opencode")?.managed).toBe(true)
       yield* reopened.sync(HarnessIdSchema.make("opencode"))
       expect((yield* reopened.inspect).find((row) => row.id === "opencode")?.inspection._tag).toBe("Connected")
@@ -2853,7 +2853,7 @@ it("merges OpenCode files and removes lower-priority providers without changing 
     const base = fixturePaths(root)
     const paths = { ...base, opencode: `${base.opencode}c`, opencodeFiles: [base.opencode, `${base.opencode}c`] }
     yield* writeFixtures({
-      [base.opencode]: stringifyJson({ provider: { magnitude: openCodeProviderConfig(models), other: { name: "Keep" } }, model: "magnitude/local/model" }),
+      [base.opencode]: stringifyJson({ provider: { edge: openCodeProviderConfig(models), other: { name: "Keep" } }, model: "edge/local/model" }),
       [paths.opencode]: '// keep this comment\n{"theme":"dark"}',
     })
     const service = yield* installedService(paths)
@@ -2910,7 +2910,7 @@ it.each([
     const id = HarnessIdSchema.make("openclaw")
     yield* service.connect(id, { model: Option.some(model) })
     const connected = readJson(yield* fs.readFileString(paths.openclaw))
-    expect(connected).toMatchObject({ agents: { ...agents, entries: { ...agents.entries, magnitude: { model: `magnitude/${model}` } } } })
+    expect(connected).toMatchObject({ agents: { ...agents, entries: { ...agents.entries, edge: { model: `edge/${model}` } } } })
     yield* service.disconnect(id)
     expect(readJson(yield* fs.readFileString(paths.openclaw))).toMatchObject({ agents })
   }).pipe(Effect.provide([BunContext.layer, FetchHttpClient.layer, BunSqliteDriverLayer]))))
@@ -2991,8 +2991,8 @@ describe("stale context windows", () => {
       yield* before.connect(opencode, { model: Option.some(model) })
       expect(yield* before.syncStaleConnections).toEqual([])
       const limit = () => fs.readFileString(paths.opencode).pipe(Effect.map((text) =>
-        (jsonObject(text) as { provider: { magnitude: { models: Record<string, { limit: { context: number } }> } } })
-          .provider.magnitude.models[model]!.limit.context))
+        (jsonObject(text) as { provider: { edge: { models: Record<string, { limit: { context: number } }> } } })
+          .provider.edge.models[model]!.limit.context))
       expect(yield* limit()).toBe(50_000)
       const resized = yield* service([{ ...models[0], contextWindow: 131_072 }, models[1]])
       expect(yield* resized.syncStaleConnections).toEqual([opencode])
@@ -3036,7 +3036,7 @@ describe("stale context windows", () => {
 })
 
 describe("Claude Code without a selected model", () => {
-  it("declares the smallest served context, since --model may pick any Magnitude model", async () => {
+  it("declares the smallest served context, since --model may pick any Edge model", async () => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "magnitude-claude-smallest-window-" })

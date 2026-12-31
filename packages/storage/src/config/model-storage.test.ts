@@ -110,7 +110,7 @@ describe("model store resolution", () => {
   })
 
   it("keeps an existing configured folder inside the installation directory usable while surfacing an update warning", async () => {
-    const installDir = join(dataDir, "Magnitude")
+    const installDir = join(dataDir, "Edge")
     const inside = join(installDir, "models")
     await mkdir(inside, { recursive: true })
     const location = await Effect.runPromise(
@@ -125,32 +125,32 @@ describe("model store resolution", () => {
 
 describe("installation directory containment", () => {
   it("detects equal and nested paths case-insensitively on Windows and ignores sibling prefixes", () => {
-    expect(isPathInsideDirectory("D:\\Magnitude", "D:\\Magnitude", "win32")).toBe(true)
-    expect(isPathInsideDirectory("d:\\magnitude\\models\\", "D:\\Magnitude", "win32")).toBe(true)
-    expect(isPathInsideDirectory("\\\\?\\D:\\Magnitude\\models", "D:\\Magnitude", "win32")).toBe(true)
-    expect(isPathInsideDirectory("D:\\MagnitudeModels", "D:\\Magnitude", "win32")).toBe(false)
-    expect(isPathInsideDirectory("D:\\", "D:\\Magnitude", "win32")).toBe(false)
-    expect(isPathInsideDirectory("/Applications/Magnitude.app/Contents/models", "/Applications/Magnitude.app", "darwin")).toBe(true)
-    expect(isPathInsideDirectory("/Applications/MagnitudeModels", "/Applications/Magnitude.app", "darwin")).toBe(false)
+    expect(isPathInsideDirectory("D:\\Edge", "D:\\Edge", "win32")).toBe(true)
+    expect(isPathInsideDirectory("d:\\magnitude\\models\\", "D:\\Edge", "win32")).toBe(true)
+    expect(isPathInsideDirectory("\\\\?\\D:\\Edge\\models", "D:\\Edge", "win32")).toBe(true)
+    expect(isPathInsideDirectory("D:\\MagnitudeModels", "D:\\Edge", "win32")).toBe(false)
+    expect(isPathInsideDirectory("D:\\", "D:\\Edge", "win32")).toBe(false)
+    expect(isPathInsideDirectory("/Applications/Edge.app/Contents/models", "/Applications/Edge.app", "darwin")).toBe(true)
+    expect(isPathInsideDirectory("/Applications/MagnitudeModels", "/Applications/Edge.app", "darwin")).toBe(false)
   })
 
   it("infers managed installation roots from Windows, macOS, and Linux installed executables", () => {
-    expect(resolveInstallationDirectory("D:\\Magnitude\\resources\\magnitude-service.exe", "win32")).toEqual(Option.some("D:\\Magnitude"))
-    expect(resolveInstallationDirectory("C:\\Users\\a\\AppData\\Local\\Programs\\Magnitude\\Magnitude.exe", "win32")).toEqual(
-      Option.some("C:\\Users\\a\\AppData\\Local\\Programs\\Magnitude"),
+    expect(resolveInstallationDirectory("D:\\Edge\\resources\\edge-service.exe", "win32")).toEqual(Option.some("D:\\Edge"))
+    expect(resolveInstallationDirectory("C:\\Users\\a\\AppData\\Local\\Programs\\Edge\\Edge.exe", "win32")).toEqual(
+      Option.some("C:\\Users\\a\\AppData\\Local\\Programs\\Edge"),
     )
-    expect(resolveInstallationDirectory("C:\\Users\\a\\.magnitude\\cli\\0.3.47\\magnitude-service.exe", "win32")).toEqual(
+    expect(resolveInstallationDirectory("C:\\Users\\a\\.magnitude\\cli\\0.3.47\\edge-service.exe", "win32")).toEqual(
       Option.some("C:\\Users\\a\\.magnitude\\cli"),
     )
-    expect(resolveInstallationDirectory("/Applications/Magnitude.app/Contents/Resources/magnitude-service", "darwin")).toEqual(
-      Option.some("/Applications/Magnitude.app"),
+    expect(resolveInstallationDirectory("/Applications/Edge.app/Contents/Resources/edge-service", "darwin")).toEqual(
+      Option.some("/Applications/Edge.app"),
     )
-    expect(resolveInstallationDirectory("/opt/Magnitude/resources/magnitude-service", "linux")).toEqual(Option.some("/opt/Magnitude"))
+    expect(resolveInstallationDirectory("/opt/Edge/resources/edge-service", "linux")).toEqual(Option.some("/opt/Edge"))
     expect(resolveInstallationDirectory("/usr/local/bin/bun", "darwin")).toEqual(Option.none())
   })
 
   it("suggests a sibling folder outside the installation directory", () => {
-    expect(suggestSafeModelStorePath("D:\\Magnitude", "win32")).toBe("D:\\MagnitudeModels")
-    expect(modelStoreInsideInstallationMessage("D:\\Magnitude", "win32")).toContain("D:\\MagnitudeModels")
+    expect(suggestSafeModelStorePath("D:\\Edge", "win32")).toBe("D:\\MagnitudeModels")
+    expect(modelStoreInsideInstallationMessage("D:\\Edge", "win32")).toContain("D:\\MagnitudeModels")
   })
 })

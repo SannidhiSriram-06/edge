@@ -138,7 +138,7 @@ describe("Anthropic inference gateway", () => {
     const response = await proxyAnthropicInferenceRequest(
       new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages?beta=true", {
         method: "POST",
-        headers: { authorization: "Bearer magnitude-local", "content-type": "application/json" },
+        headers: { authorization: "Bearer edge-local", "content-type": "application/json" },
         body: '{"model":"claude-opus-5","max_tokens":4,"messages":[]}',
       }),
       icn,
@@ -163,7 +163,7 @@ describe("Anthropic inference gateway", () => {
     const response = await proxyAnthropicInferenceRequest(
       new Request("http://127.0.0.1:10200/inference/anthropic/proxies/claude-code/v1/messages", {
         method: "POST",
-        headers: { "x-api-key": "magnitude-local", "content-type": "application/json" },
+        headers: { "x-api-key": "edge-local", "content-type": "application/json" },
         body: '{"max_tokens":4,"messages":[]}',
       }),
       icn,
@@ -297,7 +297,7 @@ describe("Anthropic inference gateway", () => {
           id: "local:model",
           object: "model",
           created: 0,
-          owned_by: "magnitude",
+          owned_by: "edge",
           name: "Local Model",
           description: "A local fixture.",
           context_length: 32_768,
@@ -331,7 +331,7 @@ describe("Anthropic inference gateway", () => {
         id,
         object: "model",
         created: 0,
-        owned_by: "magnitude",
+        owned_by: "edge",
         name: id,
         description: `Local ${id}.`,
         context_length: 32_768,
@@ -908,7 +908,7 @@ describe("forwarded body headers", () => {
     expect(local[0]!.headers.get("content-type")).toBe("application/json")
 
     const placeholder = await captured((fetchTarget) => proxyAnthropicInferenceRequest(
-      request("claude-opus-5", { authorization: "Bearer magnitude-local" }),
+      request("claude-opus-5", { authorization: "Bearer edge-local" }),
       icn,
       fetchTarget,
     ))
@@ -1004,7 +1004,7 @@ describe("forwarded body headers", () => {
     })
   })
 
-  test("Hermes proxy prefixes /models IDs and strips magnitude-local/ on chat and responses requests", async () => {
+  test("Hermes proxy prefixes /models IDs and strips edge-local/ on chat and responses requests", async () => {
     const calls: Array<{ url: string; method: string; body: string; auth: string | null }> = []
     const fetchTarget: InferenceFetch = async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
@@ -1040,7 +1040,7 @@ describe("forwarded body headers", () => {
     const chatResponse = await proxyHermesInferenceRequest(
       new Request("http://127.0.0.1:10200/inference/v1/proxies/hermes/chat/completions", {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: "Bearer magnitude-local" },
+        headers: { "content-type": "application/json", authorization: "Bearer edge-local" },
         body: JSON.stringify({ model: `${LOCAL_HERMES_MODEL_PREFIX}hf:org/model:Q4_K_M`, messages: [] }),
       }),
       icn,

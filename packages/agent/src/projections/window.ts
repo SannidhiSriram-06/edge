@@ -180,7 +180,7 @@ const markAssistantProgress = (activeTurn: WindowState["activeTurn"]): WindowSta
   Option.map(activeTurn, (turn) => (turn.hadAssistantProgress ? turn : { ...turn, hadAssistantProgress: true }))
 
 const STOPPED_NOTE = "The user stopped the previous turn."
-const SHUTDOWN_NOTE = "Magnitude closed before the previous turn finished."
+const SHUTDOWN_NOTE = "Edge closed before the previous turn finished."
 
 /**
  * Resolves a `CompactionThrough` anchor to the exclusive slice index in `entries` (everything at or

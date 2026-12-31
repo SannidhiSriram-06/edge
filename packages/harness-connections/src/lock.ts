@@ -8,7 +8,7 @@ export class HarnessConnectionLockTimedOut extends Schema.TaggedError<HarnessCon
   { path: Schema.String, waited: Schema.String },
 ) {
   override get message(): string {
-    return `Another Magnitude process held the harness connection lock ${this.path} for ${this.waited}`
+    return `Another Edge process held the harness connection lock ${this.path} for ${this.waited}`
   }
 }
 

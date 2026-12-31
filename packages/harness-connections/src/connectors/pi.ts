@@ -21,7 +21,7 @@ import { makePiCompanion } from "./pi-package"
 import { readPiSettings } from "./pi-settings"
 export { PI_COMPANION_EXTENSION_PATH, PI_COMPANION_PACKAGE_IDENTITY, makePiCompanion, piPackageExtensionEnabled } from "./pi-package"
 
-const PI_PROVIDER_ID = "magnitude"
+const PI_PROVIDER_ID = "edge"
 
 const PI_THINKING_SURFACE = {
   controls: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],

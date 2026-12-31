@@ -656,7 +656,7 @@ const ROOT_BODY = [
   "Anthropic-compatible API:  /inference/anthropic",
   "Available models:          /inference/v1/models",
   "",
-  "Documentation: https://docs.magnitude.dev/integrations/other-agents",
+  "Documentation: https://github.com/SannidhiSriram-06/edge#readme",
   "",
 ].join("\n")
 
@@ -668,7 +668,7 @@ const REMOTE_WEB_APP_FORBIDDEN_BODY = [
   "",
   "The Edge web interface is disabled for remote devices.",
   "Enable Remote web interface in Settings → Network (or set network.remoteApp: true in config.json), or use an SSH tunnel.",
-  "Documentation: https://docs.magnitude.dev/api/network-access",
+  "Documentation: https://github.com/SannidhiSriram-06/edge#readme",
   "",
 ].join("\n")
 

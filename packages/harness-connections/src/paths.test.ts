@@ -16,10 +16,10 @@ import { harnessConnectionPaths, resolveHarnessConnectionPaths } from "./paths"
 
 it("finds Hermes's home where Hermes itself defaults it on each platform", () => {
   expect(harnessConnectionPaths(undefined, {}, "darwin").hermes).toMatch(/\/\.hermes\/config\.yaml$/)
-  expect(harnessConnectionPaths(undefined, {}, "linux").skillInstallations["hermes-user"].skillFile).toMatch(/\/\.hermes\/skills\/magnitude\/SKILL\.md$/)
+  expect(harnessConnectionPaths(undefined, {}, "linux").skillInstallations["hermes-user"].skillFile).toMatch(/\/\.hermes\/skills\/edge\/SKILL\.md$/)
   const windows = harnessConnectionPaths(undefined, { LOCALAPPDATA: "C:\\Users\\qa\\AppData\\Local" }, "win32")
   expect(windows.hermes).toBe("C:\\Users\\qa\\AppData\\Local\\hermes\\config.yaml")
-  expect(windows.skillInstallations["hermes-user"].skillFile).toBe("C:\\Users\\qa\\AppData\\Local\\hermes\\skills\\magnitude\\SKILL.md")
+  expect(windows.skillInstallations["hermes-user"].skillFile).toBe("C:\\Users\\qa\\AppData\\Local\\hermes\\skills\\edge\\SKILL.md")
   expect(harnessConnectionPaths(undefined, { LOCALAPPDATA: "C:\\Local", HERMES_HOME: "D:\\hermes" }, "win32").hermes).toBe("D:\\hermes\\config.yaml")
   expect(harnessConnectionPaths("C:\\isolated", { LOCALAPPDATA: "C:\\Local" }, "win32").hermes).toBe("C:\\isolated\\AppData\\Local\\hermes\\config.yaml")
 })
@@ -69,7 +69,7 @@ it("keeps Cline model catalogs beside the selected provider settings", () => {
   const clineDir = harnessConnectionPaths(undefined, { CLINE_DIR: "/custom/cline-home" }, "linux")
   expect(clineDir.clineProviders).toBe("/custom/cline-home/data/settings/providers.json")
   expect(clineDir.clineModels).toBe("/custom/cline-home/data/settings/models.json")
-  expect(clineDir.skillInstallations["cline-user"].skillFile).toBe("/custom/cline-home/data/settings/skills/magnitude/SKILL.md")
+  expect(clineDir.skillInstallations["cline-user"].skillFile).toBe("/custom/cline-home/data/settings/skills/edge/SKILL.md")
   const root = harnessConnectionPaths(undefined, { CLINE_DIR: "/ignored/cline-home", CLINE_DATA_DIR: "/custom/cline" }, "linux")
   expect(root.clineProviders).toBe("/custom/cline/settings/providers.json")
   expect(root.clineModels).toBe("/custom/cline/settings/models.json")
@@ -163,14 +163,14 @@ it("falls back to legacy Windows ~/.hermes when %LOCALAPPDATA%\\hermes is absent
     Effect.provideService(FileSystem.FileSystem, mockFs),
   )
   expect(legacyResolved.hermes).toBe(`${root}\\.hermes\\config.yaml`)
-  expect(legacyResolved.skillInstallations["hermes-user"].skillFile).toBe(`${root}\\.hermes\\skills\\magnitude\\SKILL.md`)
+  expect(legacyResolved.skillInstallations["hermes-user"].skillFile).toBe(`${root}\\.hermes\\skills\\edge\\SKILL.md`)
 
   dirs.add(`${root}\\AppData\\Local\\hermes`)
   const defaultResolved = yield* resolveHarnessConnectionPaths(root, {}, "win32").pipe(
     Effect.provideService(FileSystem.FileSystem, mockFs),
   )
   expect(defaultResolved.hermes).toBe(`${root}\\AppData\\Local\\hermes\\config.yaml`)
-  expect(defaultResolved.skillInstallations["hermes-user"].skillFile).toBe(`${root}\\AppData\\Local\\hermes\\skills\\magnitude\\SKILL.md`)
+  expect(defaultResolved.skillInstallations["hermes-user"].skillFile).toBe(`${root}\\AppData\\Local\\hermes\\skills\\edge\\SKILL.md`)
 
   dirs.clear()
   dirs.add(`${root}\\.hermes`)

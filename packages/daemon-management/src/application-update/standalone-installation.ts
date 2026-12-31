@@ -30,13 +30,13 @@ export const nativeStandaloneCodeVerifier = (platform: "darwin" | "linux" | "win
     const requirement = `anchor apple generic and certificate leaf[subject.OU] = "${APPLE_TEAM_ID}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`
     return Layer.effect(StandaloneCodeVerifier, Effect.map(CommandExecutor.CommandExecutor, executor => StandaloneCodeVerifier.of({ verify: path => Command.make("/usr/bin/codesign",
       "--verify", "--strict", "--all-architectures", "-R", `=${requirement}`, path).pipe(Command.exitCode, Effect.timeout("30 seconds"),
-      Effect.filterOrFail(code => code === 0, () => failed(`The code signature of ${path} does not match Magnitude's publisher.`)),
+      Effect.filterOrFail(code => code === 0, () => failed(`The code signature of ${path} does not match Edge's publisher.`)),
       Effect.asVoid, Effect.mapError(error => error._tag === "StandaloneInstallationFailed" ? error : failed(`Could not check the code signature of ${path}.`)),
       Effect.provideService(CommandExecutor.CommandExecutor, executor)) })))
   }
   if (platform === "win32" && Option.isSome(windowsPublisher)) {
     return Layer.effect(StandaloneCodeVerifier, Effect.map(WindowsInstallerVerifier, verifier => StandaloneCodeVerifier.of({
-      verify: path => verifier.verify(path).pipe(Effect.mapError(() => failed(`The code signature of ${path} does not match Magnitude's publisher.`))),
+      verify: path => verifier.verify(path).pipe(Effect.mapError(() => failed(`The code signature of ${path} does not match Edge's publisher.`))),
     }))).pipe(Layer.provide(nativeWindowsInstallerVerifier(addonPath, windowsPublisher.value)))
   }
   return Layer.succeed(StandaloneCodeVerifier, unsignedStandaloneCode)
@@ -130,7 +130,7 @@ export const switchStandaloneCurrent = (
     platform,
     operation: "rename",
     message: "Could not switch the current version",
-    lockMessage: code => `Could not switch the current version because another process is locking ${current} (${code}). Stop any running Magnitude processes and run \`magnitude update\` again.`,
+    lockMessage: code => `Could not switch the current version because another process is locking ${current} (${code}). Stop any running Edge processes and run \`edge update\` again.`,
     run: () => doRename(temporary, current),
     retryDelays: fileOps?.retryDelays,
   }).pipe(Effect.tapError(() => Effect.tryPromise(() => doRm(temporary, { force: true })).pipe(Effect.ignore)))
@@ -165,7 +165,7 @@ export const installStandaloneArchive = (options: {
     platform: options.platform,
     operation: "remove",
     message: "Could not clear the previous update staging folder",
-    lockMessage: code => `Could not clear ${staging} because another process (such as a running Magnitude process or antivirus scanner) is locking it (${code}). Stop any running Magnitude processes and run \`magnitude update\` again.`,
+    lockMessage: code => `Could not clear ${staging} because another process (such as a running Edge process or antivirus scanner) is locking it (${code}). Stop any running Edge processes and run \`edge update\` again.`,
     run: () => doRm(staging, { recursive: true, force: true }),
     retryDelays: options.fileOps?.retryDelays,
   })
@@ -191,14 +191,14 @@ export const installStandaloneArchive = (options: {
     if (reported !== options.version) return yield* failed(`The updated command reports version ${reported}, not ${options.version}.`)
     if (options.version === options.keep) {
       if (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => false))) {
-        return yield* failed(`Magnitude ${options.version} is currently running and cannot be replaced in place. Stop any running Magnitude processes and run \`magnitude update\` again.`)
+        return yield* failed(`Edge ${options.version} is currently running and cannot be replaced in place. Stop any running Edge processes and run \`edge update\` again.`)
       }
     } else {
       yield* runWindowsSafeFs({
         platform: options.platform,
         operation: "remove",
-        message: `Could not replace existing Magnitude ${options.version} folder`,
-        lockMessage: code => `Could not replace ${target} because another process (such as a running Magnitude process or antivirus scanner) is locking it (${code}). Stop any running Magnitude processes and run \`magnitude update\` again.`,
+        message: `Could not replace existing Edge ${options.version} folder`,
+        lockMessage: code => `Could not replace ${target} because another process (such as a running Edge process or antivirus scanner) is locking it (${code}). Stop any running Edge processes and run \`edge update\` again.`,
         run: () => doRm(target, { recursive: true, force: true }),
         retryDelays: options.fileOps?.retryDelays,
       })
@@ -207,7 +207,7 @@ export const installStandaloneArchive = (options: {
       platform: options.platform,
       operation: "rename",
       message: "Could not move the update into place",
-      lockMessage: code => `Could not move the update into place because another process (such as a running Magnitude process or antivirus scanner) is locking ${staging} or ${target} (${code}). Stop any running Magnitude processes and run \`magnitude update\` again.`,
+      lockMessage: code => `Could not move the update into place because another process (such as a running Edge process or antivirus scanner) is locking ${staging} or ${target} (${code}). Stop any running Edge processes and run \`edge update\` again.`,
       run: () => doRename(staging, target),
       retryDelays: options.fileOps?.retryDelays,
     })

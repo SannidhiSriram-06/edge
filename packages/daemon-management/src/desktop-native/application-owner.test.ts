@@ -34,7 +34,7 @@ describe.skipIf(process.platform === "win32")("native application owner arbitrat
     const maintenance = yield* acquireApplicationMaintenance(root).pipe(Effect.flip)
     expect(startup.message).toBe(owner === "Desktop"
       ? "Edge Desktop is still running. Fully quit the desktop app before retrying."
-      : "Another `magnitude serve` command is already running. Stop it before starting another.")
+      : "Another `edge serve` command is already running. Stop it before starting another.")
     expect(maintenance.message).toBe(startup.message)
     expect(yield* Ref.get(intents)).toEqual(["Observe", "Observe"])
   })).pipe(Effect.provide(nativeHostLayer(addon)))))

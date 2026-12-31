@@ -54,7 +54,7 @@ export const openClawProviderConfig = (models: HarnessConnectionSpec["models"], 
 export const openClawAgentConfig = (model: HarnessConnectionSpec["models"][number]) => {
   const { defaultControl } = openClawReasoning(model)
   return {
-    model: `magnitude/${model.id}`,
+    model: `edge/${model.id}`,
     ...(defaultControl === undefined ? {} : { thinkingDefault: defaultControl }),
   }
 }
@@ -66,7 +66,7 @@ export const makeOpenClawConnector = (paths: HarnessConnectionPaths, baseUrl = O
   skillInstallationTarget: "shared-agents",
   configurationFiles: [paths.openclaw],
   selectedModel: readOr(paths.openclaw, "{}\n").pipe(Effect.map((source) =>
-    magnitudeSelection(valueAt(json5Object(source), ["agents", "defaults", "model", "primary"]), "magnitude/"))),
+    magnitudeSelection(valueAt(json5Object(source), ["agents", "defaults", "model", "primary"]), "edge/"))),
   connect: (spec) => Effect.gen(function* () {
     const source = yield* readOr(paths.openclaw, "{}\n")
     const value = json5Object(source)
@@ -75,18 +75,18 @@ export const makeOpenClawConnector = (paths: HarnessConnectionPaths, baseUrl = O
       && Object.values(entries).some(entry => valueAt(entry, ["default"]) === true)
     const explicitOwnership = valueAt(value, ["agents", "ownership"]) === "explicit"
     const changes: Array<readonly [ReadonlyArray<string>, unknown]> = [[
-      ["models", "providers", "magnitude"], openClawProviderConfig(spec.models, baseUrl),
+      ["models", "providers", "edge"], openClawProviderConfig(spec.models, baseUrl),
     ]]
     const previous = valueAt(value, ["agents", "defaults", "model", "primary"])
     if (Option.isSome(spec.model)) {
       const selectedModelId = spec.model.value
       const selected = spec.models.find((model) => model.id === selectedModelId)
       if (selected !== undefined) changes.push(
-        [["agents", "defaults", "model", "primary"], `magnitude/${selectedModelId}`],
-        [["agents", "entries", "magnitude"], {
+        [["agents", "defaults", "model", "primary"], `edge/${selectedModelId}`],
+        [["agents", "entries", "edge"], {
           ...openClawAgentConfig(selected),
-          ...(!explicitOwnership && entries !== null && typeof entries === "object" && Object.keys(entries).some(key => key !== "magnitude")
-            && (!hasDefault || valueAt(entries, ["magnitude", "default"]) === true) ? { default: true } : {}),
+          ...(!explicitOwnership && entries !== null && typeof entries === "object" && Object.keys(entries).some(key => key !== "edge")
+            && (!hasDefault || valueAt(entries, ["edge", "default"]) === true) ? { default: true } : {}),
         }],
       )
     }
@@ -99,9 +99,9 @@ export const makeOpenClawConnector = (paths: HarnessConnectionPaths, baseUrl = O
     const source = yield* readOr(paths.openclaw, "{}\n")
     const value = json5Object(source)
     const current = valueAt(value, ["agents", "defaults", "model", "primary"])
-    const withoutProvider = updateJson5(source, [[["models", "providers", "magnitude"], undefined]])
-    const withoutAgent = updateJson5(withoutProvider, [[["agents", "entries", "magnitude"], undefined]])
-    let next = typeof current === "string" && current.startsWith("magnitude/") && Option.isSome(spec.restore)
+    const withoutProvider = updateJson5(source, [[["models", "providers", "edge"], undefined]])
+    const withoutAgent = updateJson5(withoutProvider, [[["agents", "entries", "edge"], undefined]])
+    let next = typeof current === "string" && current.startsWith("edge/") && Option.isSome(spec.restore)
       ? updateJson5(withoutAgent, [[
           ["agents", "defaults", "model", "primary"], Option.getOrUndefined(spec.restore.value.model),
         ]])

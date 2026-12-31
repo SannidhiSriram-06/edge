@@ -123,7 +123,7 @@ export const harnessConnectionPaths = (
   const codexRoot = env("CODEX_HOME") ?? path.join(home, ".codex")
   const claudeRoot = env("CLAUDE_CONFIG_DIR") ?? path.join(home, ".claude")
   const skillInstallation = (root: string): SkillInstallationPaths => ({
-    skillFile: path.join(root, "magnitude", "SKILL.md"),
+    skillFile: path.join(root, "edge", "SKILL.md"),
   })
   return {
     manifest: path.join(home, ".edge", "harness-connections.json"),
@@ -133,9 +133,9 @@ export const harnessConnectionPaths = (
     opencode: env("OPENCODE_CONFIG")?.trim() || path.join(openCodeConfigDir, "opencode.json"),
     hermes: path.join(hermesRoot, "config.yaml"),
     openclaw: env("OPENCLAW_CONFIG_PATH") || path.join(openClawRoot, "openclaw.json"),
-    codex: path.join(codexRoot, "magnitude.config.toml"),
+    codex: path.join(codexRoot, "edge.config.toml"),
     codexUser: path.join(codexRoot, "config.toml"),
-    codexModels: path.join(codexRoot, "magnitude.models.json"),
+    codexModels: path.join(codexRoot, "edge.models.json"),
     claude: path.join(claudeRoot, "settings.json"),
     claudeLogin: claudeCodeLoginLocations(home, environment, isolatedHome === undefined && process.platform === "darwin", path, platform),
     ompModels: path.join(ompRoot, "models.yml"),
@@ -197,7 +197,7 @@ export const resolveHarnessConnectionPaths = (
       hermes = path.join(legacyHermesRoot, "config.yaml")
       skillInstallations = {
         ...paths.skillInstallations,
-        "hermes-user": { skillFile: path.join(legacyHermesRoot, "skills", "magnitude", "SKILL.md") },
+        "hermes-user": { skillFile: path.join(legacyHermesRoot, "skills", "edge", "SKILL.md") },
       }
     }
   }

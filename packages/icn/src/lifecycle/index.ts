@@ -528,7 +528,7 @@ const acquireIcn = (input: IcnLifecycleConfig) =>
     const logged = (text: string) =>
       Option.match(log, { onNone: () => Effect.void, onSome: (file) => file.append(text) }).pipe(Effect.zipRight(echo(text)));
     const record = (note: string) => logged(`[${new Date().toISOString()}] ${note}\n`);
-    yield* record(`magnitude-inference started (pid ${process.pid})`);
+    yield* record(`edge-inference started (pid ${process.pid})`);
     const startupRecord = yield* Deferred.make<
       IcnStartupRecord,
       IcnLifecycleError
@@ -565,8 +565,8 @@ const acquireIcn = (input: IcnLifecycleConfig) =>
     yield* process.exitCode.pipe(
       Effect.map(Number),
       Effect.tapBoth({
-        onSuccess: (code) => record(`magnitude-inference exited with code ${code}`),
-        onFailure: (error) => record(`magnitude-inference exited: ${error.message}`),
+        onSuccess: (code) => record(`edge-inference exited with code ${code}`),
+        onFailure: (error) => record(`edge-inference exited: ${error.message}`),
       }),
       Effect.flatMap((code) =>
         Ref.get(output).pipe(

@@ -167,26 +167,26 @@ static void sample(napi_env env, void *data) {
   (void)env; memory_work *work = data;
   process_identity *rows = calloc(MAX_PROCESSES, sizeof(*rows));
   process_identity selected[MAX_APPLICATION_PROCESSES]; unsigned total = 0, count = 0;
-  if (!rows || !process_list(rows, &total)) { work->error = "Could not inspect Magnitude's processes."; free(rows); return; }
+  if (!rows || !process_list(rows, &total)) { work->error = "Could not inspect Edge's processes."; free(rows); return; }
   for (unsigned i = 0; i < total; i++) if (rows[i].pid == work->root) { selected[count++] = rows[i]; break; }
-  if (!count) { work->error = "Magnitude's process identity is unavailable."; free(rows); return; }
+  if (!count) { work->error = "Edge's process identity is unavailable."; free(rows); return; }
   for (unsigned at = 0; at < count; at++) {
     for (unsigned i = 0; i < total; i++) if (rows[i].parent == selected[at].pid && rows[i].pid != selected[at].pid) {
       int seen = 0; for (unsigned j = 0; j < count; j++) if (selected[j].pid == rows[i].pid) seen = 1;
       if (seen) continue;
-      if (count == MAX_APPLICATION_PROCESSES) { work->error = "Magnitude's process count exceeds the sampling limit."; goto done; }
+      if (count == MAX_APPLICATION_PROCESSES) { work->error = "Edge's process count exceeds the sampling limit."; goto done; }
       selected[count++] = rows[i];
     }
   }
 #ifdef _WIN32
   /* Retain creation evidence before memory reads; the second snapshot fences ancestry below. */
   for (unsigned i = 0; i < count; i++) if (!identity(selected[i].pid, &selected[i])) {
-    work->error = "Magnitude's processes changed while reading memory."; goto done;
+    work->error = "Edge's processes changed while reading memory."; goto done;
   }
 #endif
   for (unsigned i = 1; i < count; i++) for (unsigned j = 0; j < count; j++) {
     if (selected[i].parent == selected[j].pid && selected[i].started < selected[j].started) {
-      work->error = "Magnitude's process ancestry changed while reading memory."; goto done;
+      work->error = "Edge's process ancestry changed while reading memory."; goto done;
     }
   }
   for (unsigned i = 0; i < count; i++) {
@@ -200,17 +200,17 @@ static void sample(napi_env env, void *data) {
         after.parent != before.parent ||
 #endif
         bytes > MAX_SAFE_BYTES - work->bytes) {
-      work->error = "Memory reading unavailable. Magnitude will try again shortly."; goto done;
+      work->error = "Memory reading unavailable. Edge will try again shortly."; goto done;
     }
     work->bytes += bytes;
   }
 #ifdef _WIN32
   total = 0;
-  if (!process_list(rows, &total)) { work->error = "Could not verify Magnitude's processes."; goto done; }
+  if (!process_list(rows, &total)) { work->error = "Could not verify Edge's processes."; goto done; }
   for (unsigned i = 0; i < count; i++) {
     int matched = 0;
     for (unsigned j = 0; j < total; j++) if (selected[i].pid == rows[j].pid && selected[i].parent == rows[j].parent) matched = 1;
-    if (!matched) { work->error = "Magnitude's processes changed while reading memory."; goto done; }
+    if (!matched) { work->error = "Edge's processes changed while reading memory."; goto done; }
   }
 #endif
   for (unsigned i = 0; i < count; i++) {
@@ -219,7 +219,7 @@ static void sample(napi_env env, void *data) {
 #ifndef _WIN32
         || current.parent != selected[i].parent
 #endif
-    ) { work->error = "Magnitude's processes changed while reading memory."; goto done; }
+    ) { work->error = "Edge's processes changed while reading memory."; goto done; }
   }
   work->count = count;
 done:
@@ -249,7 +249,7 @@ static napi_value observe(napi_env env, napi_callback_info info) {
   work->root = (uint32_t)getpid();
 #endif
   napi_create_promise(env, &work->deferred, &promise);
-  napi_create_string_utf8(env, "Magnitude application memory", NAPI_AUTO_LENGTH, &name);
+  napi_create_string_utf8(env, "Edge application memory", NAPI_AUTO_LENGTH, &name);
   if (napi_create_async_work(env, NULL, name, sample, completed, work, &work->work) != napi_ok) {
     free(work); napi_throw_error(env, NULL, "Could not create memory observation."); return NULL;
   }

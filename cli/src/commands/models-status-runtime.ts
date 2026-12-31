@@ -121,10 +121,10 @@ export const renderRemoval = (
   isRecommended = false,
 ): string => {
   switch (Option.getOrUndefined(kind)) {
-    case "hide": return `Hid ${modelId} from Magnitude. Its files are untouched.\nUnhide it: magnitude models unhide ${modelId}\n`
+    case "hide": return `Hid ${modelId} from Edge. Its files are untouched.\nUnhide it: edge models unhide ${modelId}\n`
     default: return isRecommended
-      ? `Removed ${modelId} from this computer.\nYou can download it again with \`magnitude models pull ${modelId}\`.\n`
-      : `Removed ${modelId}\nMagnitude deleted only its own copy; files other apps manage are untouched.\n`
+      ? `Removed ${modelId} from this computer.\nYou can download it again with \`edge models pull ${modelId}\`.\n`
+      : `Removed ${modelId}\nEdge deleted only its own copy; files other apps manage are untouched.\n`
   }
 }
 
@@ -293,17 +293,17 @@ export const renderModelsList = ({ models, unsupported, hidden, all, showHidden 
     ...(all ? [] : [
       ...catalogComponentHints(visible),
       ...(omitUnsupported
-        ? [`${plural(unsupported.length, "other model")} on this computer can't run in Magnitude.`]
+        ? [`${plural(unsupported.length, "other model")} on this computer can't run in Edge.`]
         : []),
       ...(omitHidden ? [`${plural(hidden.length, "hidden model")}.`] : []),
-      ...(omitUnsupported || omitHidden ? ["List them: magnitude models list --all"] : []),
+      ...(omitUnsupported || omitHidden ? ["List them: edge models list --all"] : []),
     ]),
     ...warnings.map((message) => `Model warning: ${message}`),
     renderPreparation(preparation, [...models, ...hidden]),
   ]
   const unsupportedSection = all && unsupported.length > 0 ? [
     "",
-    "Can't run in Magnitude",
+    "Can't run in Edge",
     "",
     renderTable([...unsupported].sort((a, b) => a.displayName.localeCompare(b.displayName)), [
       { heading: "MODEL", value: ({ displayName }) => displayName },
@@ -313,7 +313,7 @@ export const renderModelsList = ({ models, unsupported, hidden, all, showHidden 
   ] : []
   if (listed.length === 0) return ensureTrailingNewline([
     "No local models are on this computer.",
-    "Find one: magnitude models recommend",
+    "Find one: edge models recommend",
     "",
     ...footer,
     ...unsupportedSection,
@@ -334,7 +334,7 @@ export const renderModelsList = ({ models, unsupported, hidden, all, showHidden 
     "",
     ...footer,
     ...unsupportedSection,
-    ...(includeHidden && hidden.length > 0 ? ["", "Unhide a model: magnitude models unhide <model-id>"] : []),
+    ...(includeHidden && hidden.length > 0 ? ["", "Unhide a model: edge models unhide <model-id>"] : []),
   ].join("\n"))
 }
 
@@ -378,7 +378,7 @@ const installationFields = (model: LocalModel): readonly (readonly [string, stri
     ["Reason", downloadFailureText(state.failure, modelRepository(model.modelId))],
   ]
   if (state._tag === "RemoveFailed") return [["Installation", "Removal failed"], ["Reason", state.failure.message]]
-  if (state._tag === "External") return [["Files", "On this computer, managed outside Magnitude"]]
+  if (state._tag === "External") return [["Files", "On this computer, managed outside Edge"]]
   if (state._tag === "Unavailable") return [["Files", "Unavailable"], ["Reason", state.failure.message]]
   return [
     ["Installation", state._tag === "NotInstalled" ? "Not installed" : state._tag === "Removing" ? "Removing" : "Installed"],
@@ -387,7 +387,7 @@ const installationFields = (model: LocalModel): readonly (readonly [string, stri
 }
 
 const partCommand = (model: LocalModel, { part }: MissingModelPart): string =>
-  `magnitude models pull ${model.modelId} --only ${part.toLowerCase()}`
+  `edge models pull ${model.modelId} --only ${part.toLowerCase()}`
 
 const partSize = ({ downloadBytes }: MissingModelPart): string =>
   downloadBytes > 0 ? ` (${formatStorageSize(downloadBytes)})` : ""
@@ -470,7 +470,7 @@ const modelDetailFields = (model: LocalModel, models: readonly LocalModel[]): re
     ...(localModelIsInstalled(model) || Option.isSome(model.origin) ? [
       ["Drafter", attachedDrafterLabel(model)] as const,
       ...(drafterUpdateAvailable(model)
-        ? [["Update", `A newer drafter is available - magnitude models pull ${model.modelId}`]] as const
+        ? [["Update", `A newer drafter is available - edge models pull ${model.modelId}`]] as const
         : []),
     ] : []),
     ...Option.match(unsupportedAssessmentReason(model), { onNone: () => [], onSome: (reason) => [["Can't run", reason]] as const }),
@@ -479,7 +479,7 @@ const modelDetailFields = (model: LocalModel, models: readonly LocalModel[]): re
 
 const drafterSection = (view: ModelDetailView): string[] => {
   const model = view.model
-  const change = `Change: magnitude models drafter ${model.modelId} <auto | none | drafter>`
+  const change = `Change: edge models drafter ${model.modelId} <auto | none | drafter>`
   switch (view.drafters._tag) {
     case "NotApplicable": return []
     case "Unavailable": return ["", `Drafter choices are unavailable: ${view.drafters.message}`, change]
@@ -509,7 +509,7 @@ const exploreLadder = (model: LocalModel, models: readonly LocalModel[]): readon
 }
 
 export const otherVersionsCommand = (model: LocalModel): string =>
-  `magnitude models search ${JSON.stringify(model.presentation.displayName)}`
+  `edge models search ${JSON.stringify(model.presentation.displayName)}`
 
 export const renderModelDetail = (view: ModelDetailView): string => {
   const { model, models } = view
@@ -524,7 +524,7 @@ export const renderModelDetail = (view: ModelDetailView): string => {
       ["Model ID", model.modelId],
       ["Quant", modelQuant(model)],
       ["Size", formatStorageSize(model.storageBytes)],
-      ...(view.hidden ? [["Hidden", `Yes - unhide it: magnitude models unhide ${model.modelId}`]] as const : []),
+      ...(view.hidden ? [["Hidden", `Yes - unhide it: edge models unhide ${model.modelId}`]] as const : []),
       ...modelDetailFields(model, models),
       ...Option.match(model.presentation.license, { onNone: () => [], onSome: (license) => [["License", license] as const] }),
       ...installationFields(model),
@@ -544,7 +544,7 @@ export const renderModelDetail = (view: ModelDetailView): string => {
           onNone: () => [],
           onSome: ({ tokens }) => [[
             "Context",
-            `Fits at ${formatContext(tokens)} - magnitude models context ${model.modelId} ${formatContextArgument(tokens)}`,
+            `Fits at ${formatContext(tokens)} - edge models context ${model.modelId} ${formatContextArgument(tokens)}`,
           ]] as const,
         },
       ),
@@ -686,7 +686,7 @@ export const listModels = (options: JsonOption & { readonly all?: boolean; reado
 export const loadInstance = (modelInput: string, options: JsonOption = {}) => modelMutation(
   modelInput,
   (client, modelId) => client.models.load({ modelId }),
-  (modelId) => `Load requested for ${modelId}\nCheck progress: magnitude models show ${modelId}\n`,
+  (modelId) => `Load requested for ${modelId}\nCheck progress: edge models show ${modelId}\n`,
   options,
 )
 

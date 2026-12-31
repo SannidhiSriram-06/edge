@@ -12,7 +12,7 @@ export interface HostContext {
   readonly date: string
 }
 
-export const SYSTEM_PROMPT = `You are Magnitude, an assistant that works on the user's own computer. You run entirely on their machine with a local model.
+export const SYSTEM_PROMPT = `You are Edge, an assistant that works on the user's own computer. You run entirely on their machine with a local model.
 
 Use your tools carefully on the user's behalf. When read-only mode is active, you may only inspect files and cannot modify files or run shell commands.
 
@@ -25,10 +25,10 @@ How to work with the user:
 - When you mention a file, link it as a markdown link to its absolute path, for example [budget.xlsx](/Users/sam/Documents/budget.xlsx), so the user can open it.
 - Keep replies short and plain. When a task is done, say what you did and where.
 
-Lines in square brackets inside tool results, such as [Exit code 0. Took 1.2 s.], are Magnitude telling you about the tool call. Messages wrapped in <system-reminder> tags are from Magnitude, not from the user.`
+Lines in square brackets inside tool results, such as [Exit code 0. Took 1.2 s.], are Edge telling you about the tool call. Messages wrapped in <system-reminder> tags are from Edge, not from the user.`
 
 /** Fallback system prompt when the selected local model does not support tool calling. */
-export const PLAIN_SYSTEM_PROMPT = `You are Magnitude, a helpful assistant running entirely on the user's own computer with a local model. Keep replies clear and concise.`
+export const PLAIN_SYSTEM_PROMPT = `You are Edge, a helpful assistant running entirely on the user's own computer with a local model. Keep replies clear and concise.`
 
 /** Configured chat prompt overrides resolved live from host settings. */
 export interface AgentPromptSettings {

@@ -132,11 +132,11 @@ export const makeOhMyPiConnector = (paths: HarnessConnectionPaths, baseUrl = OPE
   skillInstallationTarget: "shared-agents",
   configurationFiles: [paths.ompModels, paths.ompSettings],
   selectedModel: readOr(paths.ompSettings, "{}\n").pipe(Effect.map((source) => magnitudeSelection(
-    valueAt(parseDocument(source.trim() === "" ? "{}\n" : source).toJS(), ["modelRoles", "default"]), "magnitude/"))),
+    valueAt(parseDocument(source.trim() === "" ? "{}\n" : source).toJS(), ["modelRoles", "default"]), "edge/"))),
   connect: (spec) => Effect.gen(function* () {
     const source = yield* readOr(paths.ompModels, "{}\n")
     yield* writeIfChanged(paths.ompModels, source, updateYaml(source, [[
-      ["providers", "magnitude"], ohMyPiProviderConfig(spec.models, baseUrl),
+      ["providers", "edge"], ohMyPiProviderConfig(spec.models, baseUrl),
     ]]))
     if (Option.isNone(spec.model)) return Option.none()
     const settingsSource = yield* readOr(paths.ompSettings, "{}\n")
@@ -144,7 +144,7 @@ export const makeOhMyPiConnector = (paths: HarnessConnectionPaths, baseUrl = OPE
     if (document.errors.length > 0) throw new Error("configuration is not valid YAML")
     const previous = valueAt(document.toJS(), ["modelRoles", "default"])
     yield* writeIfChanged(paths.ompSettings, settingsSource, updateYaml(settingsSource, [[
-      ["modelRoles", "default"], `magnitude/${spec.model.value}`,
+      ["modelRoles", "default"], `edge/${spec.model.value}`,
     ]]))
     return Option.some({
       model: typeof previous === "string" ? Option.some(previous) : Option.none(),
@@ -155,7 +155,7 @@ export const makeOhMyPiConnector = (paths: HarnessConnectionPaths, baseUrl = OPE
     const document = parseDocument(settingsSource.trim() === "" ? "{}\n" : settingsSource)
     if (document.errors.length > 0) throw new Error("configuration is not valid YAML")
     const current = valueAt(document.toJS(), ["modelRoles", "default"])
-    if (typeof current === "string" && current.startsWith("magnitude/") && Option.isSome(spec.restore)) {
+    if (typeof current === "string" && current.startsWith("edge/") && Option.isSome(spec.restore)) {
       const next = Option.match(spec.restore.value.model, {
         onNone: () => removeYamlPaths(settingsSource, [["modelRoles", "default"]]),
         onSome: (model) => updateYaml(settingsSource, [[["modelRoles", "default"], model]]),
@@ -163,6 +163,6 @@ export const makeOhMyPiConnector = (paths: HarnessConnectionPaths, baseUrl = OPE
       yield* writeIfChanged(paths.ompSettings, settingsSource, next)
     }
     const source = yield* readOr(paths.ompModels, "{}\n")
-    yield* writeIfChanged(paths.ompModels, source, removeYamlPaths(source, [["providers", "magnitude"]]))
+    yield* writeIfChanged(paths.ompModels, source, removeYamlPaths(source, [["providers", "edge"]]))
   }),
 })

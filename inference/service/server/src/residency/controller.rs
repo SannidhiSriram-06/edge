@@ -206,7 +206,7 @@ fn format_model_not_found(
             parts.push(format!("Currently loaded: {loaded}."));
         }
         if available.is_empty() {
-            parts.push("No models are currently installed in Magnitude.".to_owned());
+            parts.push("No models are currently installed in Edge.".to_owned());
         } else {
             parts.push(format!("Available models: {}.", format_model_list(available)));
         }
@@ -215,19 +215,19 @@ fn format_model_not_found(
     if available.is_empty() {
         return match requested {
             Some(name) => format!(
-                "Model '{name}' not found: no models are loaded or available for inference. Download a model in Magnitude first."
+                "Model '{name}' not found: no models are loaded or available for inference. Download a model in Edge first."
             ),
-            None => "No model specified and no models are loaded or available for inference. Download a model in Magnitude first.".to_owned(),
+            None => "No model specified and no models are loaded or available for inference. Download a model in Edge first.".to_owned(),
         };
     }
     let count = available.len();
     let list = format_model_list(available);
     match requested {
         Some(name) => format!(
-            "Model '{name}' not found: no model is currently loaded, and {count} models are available ({list}). Load a model in Magnitude or specify one of these model IDs."
+            "Model '{name}' not found: no model is currently loaded, and {count} models are available ({list}). Load a model in Edge or specify one of these model IDs."
         ),
         None => format!(
-            "No model specified and no model is currently loaded; {count} models are available ({list}). Load a model in Magnitude or specify one of these model IDs."
+            "No model specified and no model is currently loaded; {count} models are available ({list}). Load a model in Edge or specify one of these model IDs."
         ),
     }
 }
@@ -880,7 +880,7 @@ fn served_profile(
             ModelAssessment::Unsupported {
                 profile: assessed, reasons, detail,
             } if assessed.as_ref().is_none_or(|assessed| assessed == profile) => Some(ServedProfile::Refused(InventoryError::ModelUnsupported {
-                message: format!("Magnitude can't run {model_id}: {detail}"),
+                message: format!("Edge can't run {model_id}: {detail}"),
                 reasons: reasons.clone(),
             })),
             _ => None,
@@ -3277,7 +3277,7 @@ mod tests {
         };
         assert_eq!(
             message,
-            format!("Magnitude can't run {MODEL}: no family recognizes deepseek4")
+            format!("Edge can't run {MODEL}: no family recognizes deepseek4")
         );
         assert_eq!(
             serde_json::to_value(&reasons).unwrap(),
