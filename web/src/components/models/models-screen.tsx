@@ -256,7 +256,7 @@ export function ModelsScreen({ onExplore, onOpenFolders, empty }: {
     </div>
   )
   return <div>
-    <OwnedModels list={owned.length === 0 ? null : <YourModels models={owned} action={action}
+    <OwnedModels list={owned.length === 0 ? null : <YourModels models={owned} action={action} {...(Result.isSuccess(hardware) ? { totalMemoryBytes: hardware.value.totalSystemMemoryBytes } : {})}
         onExploreQuants={view => onExplore(quantSearch(view))} onHide={hide} onRemove={remove} onDrafter={setPicking}
         onDisableDrafter={view => {
           const model = byId.get(view.modelId)
