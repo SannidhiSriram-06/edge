@@ -160,6 +160,9 @@ impl StopFeed {
 pub struct StopText {
     stops: Vec<String>,
     state: StopState,
+    /// The stop that ends output only once something has been said.
+    after_text: Option<usize>,
+    said: bool,
 }
 impl StopText {
     pub fn new(stops: Vec<String>) -> Result<Self, String> {
@@ -171,6 +174,8 @@ impl StopText {
             state: StopState::Buffering {
                 pending: String::new(),
             },
+            after_text: None,
+            said: false,
         })
     }
     pub fn matched(&self) -> Option<&str> {
@@ -210,7 +215,13 @@ impl StopText {
             .enumerate()
             .filter_map(|(i, stop)| {
                 pending
-                    .find(stop)
+                    .match_indices(stop.as_str())
+                    .map(|(start, _)| start)
+                    .find(|&start| {
+                        self.after_text != Some(i)
+                            || self.said
+                            || !pending[..start].trim().is_empty()
+                    })
                     .map(|start| (start + stop.len(), i, start))
             })
             .min();
@@ -235,6 +246,10 @@ impl StopText {
         let end = pending.len() - keep;
         let output = pending[..end].to_owned();
         pending.drain(..end);
+        // Text that is only the tag itself says nothing.
+        self.said |= self.after_text.is_some_and(|i| {
+            !output.replace(self.stops[i].as_str(), "").trim().is_empty()
+        });
         // Shrink only if an unusually large chunk inflated the retained buffer.
         if pending.capacity() > 4096 && pending.len() <= 1024 {
             pending.shrink_to(1024);
@@ -264,11 +279,30 @@ impl ChatStream {
         max_output_bytes: usize,
     ) -> Result<Self, String> {
         let user_stops = stops.len();
-        stops.extend(plan.description().additional_stops.iter().cloned());
+        let description = plan.description();
+        stops.extend(description.additional_stops.iter().cloned());
+        // A prompt that already closed thinking expects only the answer. A model that writes
+        // the closing tag after its answer is about to say it again, so output ends there.
+        let closed_thinking = description
+            .thinking_ends
+            .first()
+            .map(|end| end.trim())
+            .filter(|end| {
+                description.supports_thinking
+                    && !description.thinking_start.is_empty()
+                    && !end.is_empty()
+                    && description.generation_prefix.trim_end().ends_with(end)
+            });
+        let after_text = closed_thinking.map(|end| {
+            stops.push(end.to_owned());
+            stops.len() - 1
+        });
+        let mut stops = StopText::new(stops)?;
+        stops.after_text = after_text;
         Ok(Self {
             state: ChatStreamState::Active {
                 parser: plan.stream(max_output_bytes).map_err(|e| e.to_string())?,
-                stops: StopText::new(stops)?,
+                stops,
                 user_stops,
             },
         })
@@ -356,6 +390,16 @@ mod tests {
             StopState::Buffering { pending } => Some(pending),
             StopState::Matched(_) | StopState::Closed => None,
         }
+    }
+
+    #[test]
+    fn a_stop_after_text_ignores_a_leading_tag_and_ends_after_the_answer() {
+        let mut stop = StopText::new(vec!["</think>".into()]).unwrap();
+        stop.after_text = Some(0);
+        assert_eq!(stop.feed("</think>").unwrap(), "</think>");
+        assert_eq!(stop.feed("42</thi").unwrap(), "42");
+        assert_eq!(stop.feed("nk>42").unwrap(), "");
+        assert_eq!(stop.matched(), Some("</think>"));
     }
 
     #[test]
