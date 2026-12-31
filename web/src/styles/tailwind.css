@@ -1600,7 +1600,8 @@ div:has(>.workspace-dock)::after {
   .home-figure {margin:44px auto 0}
   .home-figure figcaption {margin-top:14px;text-align:center;font:italic 400 16px var(--font-serif);color:var(--quiet)}
   .memory-figure {display:flex;height:18px;border:1px solid var(--ink)}
-  .memory-figure>span:first-child {background:var(--signal)}
+  .memory-figure>[data-segment="used"],.memory-figure>span:first-child {background:var(--signal)}
+  .memory-figure>[data-segment="model"] {background:color-mix(in srgb,var(--signal) 40%,transparent)}
   .memory-figure>span:last-child {flex:1;background:repeating-linear-gradient(135deg,transparent 0 6px,var(--line) 6px 7px)}
   .memory-figure-legend {display:flex;justify-content:space-between;gap:12px;margin-top:8px;font:400 11px var(--mono);color:var(--quiet)}
   .chat-composer .chat-input,.chat-composer .chat-input-backdrop {font-family:var(--font-serif)}
