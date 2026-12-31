@@ -10,7 +10,7 @@ import { MachineCardSkeleton, ModelsSkeleton } from "./components/models/skeleto
 import { Skeleton } from "./components/ui/skeleton"
 import { pageLayout } from "./components/page-layout"
 import { ServingUsage } from "./components/serving-usage"
-import { setAppearancePreference, useAppearancePreference } from "./stores/appearance-store"
+import { getResolvedAppearance, setAppearancePreference, useAppearancePreference } from "./stores/appearance-store"
 import { Button } from "./components/ui/button"
 import { Switch } from "./components/ui/switch"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select"
@@ -98,6 +98,7 @@ import { onThisComputer } from "./components/models/data"
 import { onboardingCompletedHere, recordOnboardingCompleted } from "./components/models/onboarding-record"
 import { useRecommendations } from "./components/models/recommendations"
 import { ChatModelSettings, chatSettingsTarget } from "./components/chat/model-settings"
+import { MagnitudeMark } from "./components/magnitude-mark"
 import { SidebarChats, type SidebarServiceState } from "./components/chat/sidebar-list"
 import { SidebarUpdatePill, SidebarUpdateProvider, automaticUpdates, buildVersionChoices, compareSemver, pinnedVersionOf, updateAlertDescription, useApplicationOwner, useApplicationUpdateActions, useApplicationUpdateObservation, useSidebarUpdate, versionSwitchInstruction, type UpdateTransfer } from "./components/application-update"
 
@@ -322,6 +323,19 @@ function ThemeRow() {
       {(["system", "light", "dark"] as const).map(value => { const Icon = value === "system" ? MonitorIcon : value === "light" ? SunIcon : MoonIcon
         return <Button key={value} size="sm" variant={appearance === value ? "secondary" : "ghost"} aria-pressed={appearance === value} disabled={saving.waiting} onClick={() => save(value)}><Icon />{value[0]!.toUpperCase() + value.slice(1)}</Button> })}
     </div>} />
+}
+function SidebarThemeToggle() {
+  const session = useSession()
+  const saveAppearance = useMemo(() => Atom.fn((preference: AppearancePreference) => session.saveAppearance(preference).pipe(
+    Effect.tap(() => Effect.sync(() => setAppearancePreference(preference))))), [session])
+  const save = useAtomSet(saveAppearance)
+  const saving = useAtomValue(saveAppearance)
+  useAppearancePreference()
+  const dark = getResolvedAppearance() === "dark"
+  const Glyph = dark ? SunIcon : MoonIcon
+  return <button className="workspace-destination workspace-theme" disabled={saving.waiting} onClick={() => save(dark ? "light" : "dark")}>
+    <Glyph size={18} />{dark ? "Light mode" : "Dark mode"}
+  </button>
 }
 function ChatWidthRow() {
   const [chatWidth, saveChatWidth] = useChatWidth()
@@ -780,7 +794,7 @@ export function App() {
     : (service === null && !Result.isFailure(observation.service)) || service?._tag === "Starting" ? "starting"
     : "unavailable"
   const platform = Option.getOrUndefined(Option.map(session.clientWindow, window => window.platform))
-  return <><HostNotices /><QuitFailureDialog />{onboarding && <OnboardingScreen />}{service?._tag === "Ready" && !onboarding && <CommandPalette navigate={navigate} />}<SidebarUpdateProvider><AppShell page={main} chatFontSize={chatFontSize} covered={onboarding || page !== main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<RestartRequiredBar />}>
+  return <><HostNotices /><QuitFailureDialog />{onboarding && <OnboardingScreen />}{service?._tag === "Ready" && !onboarding && <CommandPalette navigate={navigate} />}<SidebarUpdateProvider><AppShell page={main} chatFontSize={chatFontSize} covered={onboarding || page !== main} navigate={navigate} platform={platform} serviceState={sidebarServiceState} footer={<RestartRequiredBar />} themeToggle={<SidebarThemeToggle />}>
       {service?._tag === "Unreachable" ? <CannotReachMagnitude />
       : service?._tag === "Reconnecting" ? <ReconnectingToMagnitude />
       : service?._tag === "Failed" || service?._tag === "CleanupFailed" ? <MagnitudeCouldNotStart service={service} canRetry={observation.canRetry} onOpenStatus={() => navigate("settings")} />
@@ -918,7 +932,7 @@ function SidebarResizeHandle({
   )
 }
 
-export function AppShell({ page, chatFontSize = DEFAULT_CHAT_FONT_SIZE, navigate, platform, serviceState, footer, children, covered = false }: { page: MainPage; chatFontSize?: ChatFontSize; covered?: boolean; navigate?: (page: ApplicationPage) => void; platform: string | undefined; serviceState?: SidebarServiceState; footer?: ReactNode; children: ReactNode }) {
+export function AppShell({ page, chatFontSize = DEFAULT_CHAT_FONT_SIZE, navigate, platform, serviceState, footer, children, covered = false, themeToggle }: { themeToggle?: ReactNode; page: MainPage; chatFontSize?: ChatFontSize; covered?: boolean; navigate?: (page: ApplicationPage) => void; platform: string | undefined; serviceState?: SidebarServiceState; footer?: ReactNode; children: ReactNode }) {
   const [panel] = usePanel()
   const width = useSyncExternalStore(subscribeResize, () => window.innerWidth, () => 1120)
   const narrow = width < 720 || (page === "chat" && panel.open && width < (platform === "win32" ? 980 : 925))
@@ -953,6 +967,7 @@ export function AppShell({ page, chatFontSize = DEFAULT_CHAT_FONT_SIZE, navigate
     <nav id="workspace-sidebar" className="workspace-nav" data-drawer={narrow} aria-label="Workspace" inert={hidden} aria-hidden={hidden}>
       <div className="workspace-strip">
         <div className="workspace-nav-head" data-window-drag-region />
+        <div className="workspace-brand"><MagnitudeMark />Edge</div>
         <button className="workspace-compose" disabled={!navigate || serviceState !== "ready"}
           onClick={() => { select(null); open("chat") }}>
           <PlusIcon aria-hidden="true" size={16} weight="bold" />New Chat
@@ -962,6 +977,7 @@ export function AppShell({ page, chatFontSize = DEFAULT_CHAT_FONT_SIZE, navigate
         {link("connections", "Connections", PlugsIcon)}
         <SidebarChats page={page} covered={covered || drawer || (panel.open && panel.expanded)} navigate={navigate} onNavigate={() => setDrawer(false)} serviceState={serviceState ?? "unavailable"} />
         <div className="mt-auto empty:hidden"><SidebarUpdatePill navigate={navigate} onNavigate={() => setDrawer(false)} /></div>
+        {themeToggle}
         {link("settings", "Settings", GearSixIcon)}
       </div>
     </nav>
