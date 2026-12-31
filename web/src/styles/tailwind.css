@@ -1638,7 +1638,9 @@ div:has(>.workspace-dock)::after {
   /* Connections */
   .workspace-sectionhead {border-bottom:1px solid var(--ink);padding-bottom:8px}
   :root .workspace-sectionhead h2 {font:400 24px/1.3 var(--font-serif);letter-spacing:0}
-  .workspace-agents {gap:0 48px;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));counter-reset:agent}
+  .workspace-agents {gap:0 48px;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));counter-reset:agent}
+  .workspace-agents .workspace-agent .workspace-agent-actions :is(a,button) {border:1px solid var(--ink);border-radius:8px;box-shadow:none;background:var(--paper);color:var(--ink);height:40px;font-weight:600}
+  .workspace-agents .workspace-agent[data-linked=false] .workspace-agent-actions button {background:var(--signal);border-color:var(--signal);color:var(--on-signal)}
   .workspace-agents .workspace-agent {counter-increment:agent;border-width:0 0 1px;border-radius:0;border-color:var(--line);background:transparent}
   .workspace-agents .workspace-agent>.workspace-identity::before {content:counter(agent,decimal-leading-zero);position:absolute;margin-left:-22px;font:400 11px/32px var(--mono);color:var(--quiet)}
   .workspace-identity {padding-left:22px}
