@@ -14,7 +14,7 @@ import { ErrorNotice } from "./error-notice"
 import { ModelLogo } from "./model-logo"
 import { SkeletonLine } from "./page-skeletons"
 import { MemoryFigures, type ActivePlacementSummary } from "./memory-breakdown"
-import { MemoryUsed } from "./memory-used"
+import { MemoryUsed, useHardwareAsCounted } from "./memory-used"
 import { serviceIndicator } from "./service-indicator"
 
 const loadLabels: Record<ModelLoadStage, string> = {
@@ -31,6 +31,7 @@ export function SettingsStatus({ observation }: { observation: ServiceObservatio
   const session = useSession()
   const models = useLocalModels()
   const hardware = useLocalInferenceHardware()
+  const counted = useHardwareAsCounted(Result.value(hardware))
   const { stop } = useLocalModelMutations()
   const stopping = useLocalModelStopStatus()
   const retry = useAtomSet(session.retryService)
@@ -123,7 +124,7 @@ export function SettingsStatus({ observation }: { observation: ServiceObservatio
           {(service?._tag === "Unreachable" || service?._tag === "Reconnecting") && <Button size="sm" variant="outline" disabled={reconnecting.waiting} onClick={() => reconnect()}>Reconnect</Button>}
         </div>
       </div>
-      <MemoryFigures allocation={allocation} hardware={Result.value(hardware)} reading={reading} pendingLabel={pendingLabel} {...(placement ? { placement } : {})} />
+      <MemoryFigures allocation={allocation} hardware={counted} reading={reading} pendingLabel={pendingLabel} {...(placement ? { placement } : {})} />
       <MemoryUsed className="block px-4 pb-3 text-[11px] text-(--status-quiet) tabular-nums [&>strong]:text-[12px] [&>strong]:text-(--status-ink)" />
       <div className="empty:hidden space-y-2 px-4 pb-3">
         {startupRetry && <ErrorNotice severity="warning" title="Edge is having trouble starting" description={formatStartupRetryDescription(startupRetry, retryNow)} />}

@@ -12,7 +12,7 @@ import type {
 } from "@magnitudedev/sdk"
 import { Option } from "effect"
 import { engineFailureSentence } from "@magnitudedev/sdk"
-import { formatMemorySize } from "./format-bytes"
+import { formatMemoryCapacity, formatMemorySize } from "./format-bytes"
 
 export const MEMORY_SHORTAGE_TITLE = "Not enough memory right now"
 
@@ -173,4 +173,4 @@ export const modelMemoryBytes = (allocation: ModelInstanceAllocation): number =>
   )
 
 export const formatModelMemory = (allocation: ModelInstanceAllocation): string =>
-  formatMemorySize(modelMemoryBytes(allocation))
+  formatMemoryCapacity(modelMemoryBytes(allocation))
