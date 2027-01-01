@@ -57,11 +57,10 @@ struct SettingsScreen: View {
   }
 
   @ViewBuilder private var chatRows: some View {
-    row("Default permissions", "Applies to new agent sessions, such as from the edge command.") {
-      Button(store.permissions == "full" ? "Full access" : "Read only") {
-        store.permissions = store.permissions == "full" ? "read_only" : "full"
-        store.act("SetDefaultChatMode", ["mode": store.permissions])
-      }.buttonStyle(Outlined())
+    row("Default permissions", "Applies to new chats, and to new agent sessions from the edge command.") {
+      if let mode = chat.defaultMode {
+        Button(mode == .full ? "Full access" : "Read only") { chat.setDefaultMode(mode == .full ? .readOnly : .full) }.buttonStyle(Outlined())
+      }
     }
     row("Tool calls per turn", "Pauses an agent turn after this many tool calls.") {
       Stepper("\(store.toolCalls)", value: Binding(get: { store.toolCalls }, set: {

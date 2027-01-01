@@ -20,10 +20,10 @@ struct Recents: View {
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    .confirmationDialog("Delete this chat?", isPresented: Binding(get: { chat.removing != nil }, set: { if !$0 { chat.removing = nil } })) {
-      Button("Delete", role: .destructive) { chat.remove() }
+    .confirmationDialog("Delete this chat?", isPresented: Binding(get: { chat.removing != nil }, set: { if !$0 { chat.removing = nil } }), presenting: chat.removing) { session in
+      Button("Delete", role: .destructive) { chat.remove(session) }
       Button("Cancel", role: .cancel) {}
-    } message: { Text("“\(chat.removing?.title ?? "")” will be permanently deleted.") }
+    } message: { session in Text("“\(session.title)” will be permanently deleted.") }
   }
 
   @ViewBuilder private func row(_ session: Recent) -> some View {

@@ -15,6 +15,12 @@ struct Servable: Identifiable, Equatable {
   }
 }
 
+/// What is typed but not sent. It is apart from `ChatStore`, so a keystroke doesn't redraw the transcript.
+@MainActor
+final class Composing: ObservableObject {
+  @Published var drafts = Drafts()
+}
+
 /// The open conversation and the one being written. The service owns both the agent and the history.
 @MainActor
 final class ChatStore: ObservableObject {
@@ -28,7 +34,7 @@ final class ChatStore: ObservableObject {
   /// The transcript rows that are open, and the pages of saved output being read.
   @Published private(set) var opened: Set<String> = []
   @Published private(set) var pages: [String: (offset: Int, total: Int, text: String)] = [:]
-  @Published var draft = ""
+  let composing = Composing()
   @Published private(set) var sending = false
   @Published var error: String?
   @Published private(set) var models: [Servable] = []
@@ -48,7 +54,7 @@ final class ChatStore: ObservableObject {
   private var settingsModel: String?
   /// What a new chat will start with.
   @Published private var newMode: Mode?
-  @Published private var defaultMode: Mode?
+  @Published private(set) var defaultMode: Mode?
   @Published private var newEffort: String?
   @Published var folder: String { didSet { UserDefaults.standard.set(folder, forKey: "folder") } }
   @Published var model = UserDefaults.standard.string(forKey: "model") ?? "" {
@@ -80,8 +86,13 @@ final class ChatStore: ObservableObject {
     return effort(offered: selected.efforts, mandatory: selected.mandatory,
       selected: sessionID == nil ? newEffort : view?.config.reasoningEffort, fallback: fallback)
   }
-  var canSend: Bool {
-    !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && selected != nil && !sending && (sessionID == nil || view != nil)
+  func canSend(_ text: String) -> Bool {
+    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && selected != nil && !sending && (sessionID == nil || view != nil)
+  }
+
+  func setDefaultMode(_ mode: Mode) {
+    defaultMode = mode
+    run("SetDefaultChatMode", ["mode": mode.rawValue])
   }
 
   /// Reads what can change behind the app's back.
@@ -135,10 +146,9 @@ final class ChatStore: ObservableObject {
     renaming = nil
   }
 
-  func remove() {
-    guard let removing else { return }
-    if removing.id == sessionID { new() }
-    run("RemoveSession", ["sessionId": removing.id])
+  func remove(_ chat: Recent) {
+    if chat.id == sessionID { new() }
+    run("RemoveSession", ["sessionId": chat.id])
   }
 
   /// A command on the list, which holds whichever chat is shown.
@@ -236,7 +246,8 @@ final class ChatStore: ObservableObject {
   }
 
   func open(_ id: String) {
-    guard id != sessionID else { return }
+    // A chat whose watch ended with an error is watched again when it is chosen.
+    guard id != sessionID || watching == nil else { return }
     new()
     sessionID = id
     let opened = shown
@@ -256,6 +267,7 @@ final class ChatStore: ObservableObject {
       } catch {
         if opened != shown { return }
         if (error as? ServiceFailure)?.tag == "SessionNotFound" { new() }
+        watching = nil
         self.error = error.localizedDescription
       }
     }
@@ -264,36 +276,42 @@ final class ChatStore: ObservableObject {
   /// Leaves the open conversation for an empty one.
   func new() {
     watching?.cancel()
+    watching = nil
     shown += 1
     (sessionID, view, newMode, newEffort, sending) = (nil, nil, nil, nil, false)
     (opened, pages, follow) = ([], [:], true)
   }
 
   func send() {
-    guard canSend, let selected else { return }
-    let text = draft, id = sessionID ?? newID(), opened = shown
+    let origin = sessionID, text = composing.drafts[origin]
+    guard canSend(text), let selected else { return }
+    let id = origin ?? newID(), opened = shown
     let payload = sendPayload(session: id, message: newID(), text: text, mode: mode, cwd: workingFolder,
       model: selected.id, reasoningEffort: reasoning, saved: saved[selected.id])
-    draft = ""
+    composing.drafts[origin] = ""
     sending = true
     follow = true
     Task {
       do {
         _ = try await service.call("SendMessage", payload)
+        // What was typed meanwhile goes with the chat it was typed in.
+        if origin == nil && opened == shown {
+          composing.drafts[id] = composing.drafts[nil]
+          composing.drafts[nil] = ""
+        }
         if opened == shown { sending = false; open(id) }
       } catch {
         self.error = error.localizedDescription
-        if opened == shown { sending = false; draft = restored([[.text(text)]], before: draft) }
+        composing.drafts.restore([[.text(text)]], into: origin)
+        if opened == shown { sending = false }
       }
     }
   }
 
   private func command(_ tag: String, _ payload: [String: Any], then: @escaping (J) -> Void = { _ in }) {
-    let opened = shown
     Task {
       do {
-        let answer = try await service.call(tag, payload)
-        if opened == shown { then(answer) }
+        then(try await service.call(tag, payload))
       } catch {
         self.error = error.localizedDescription
       }
@@ -309,8 +327,9 @@ final class ChatStore: ObservableObject {
 
   func stop() {
     guard let sessionID, let turn = view?.activeTurnId else { return }
+    // The messages are withdrawn by now, so they return to their chat even if another is shown.
     command("StopTurn", ["sessionId": sessionID, "turnId": turn]) { [self] returned in
-      draft = restored(returned.array.map(Self.parts), before: draft)
+      composing.drafts.restore(returned.array.map(Self.parts), into: sessionID)
     }
   }
 
@@ -323,7 +342,9 @@ final class ChatStore: ObservableObject {
   func readOutput(_ blob: String, at offset: Int) {
     guard let sessionID else { return }
     follow = false
+    let opened = shown
     command("ReadToolOutput", ["sessionId": sessionID, "blobId": blob, "offset": offset, "limit": 500]) { [self] page in
+      guard opened == shown else { return }
       pages[blob] = (Int(page["offset"].double), Int(page["totalLines"].double), page["text"].string)
     }
   }
@@ -335,7 +356,7 @@ final class ChatStore: ObservableObject {
   func edit(_ message: String) {
     if let sessionID {
       command("WithdrawMessage", ["sessionId": sessionID, "messageId": message]) { [self] returned in
-        draft = restored([Self.parts(returned)], before: draft)
+        composing.drafts.restore([Self.parts(returned)], into: sessionID)
       }
     }
   }

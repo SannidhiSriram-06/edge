@@ -26,8 +26,34 @@ public struct DiffLine: Equatable, Sendable {
   public let mark: Character, text: String
 }
 
+private struct Edit: Hashable { let old: String, new: String }
+
+/// Rows are redrawn often, and comparing a large edit takes long, so recent answers are kept.
+private final class Recall<Key: Hashable, Value>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var kept: [Key: Value] = [:]
+  private let limit: Int
+  init(limit: Int) { self.limit = limit }
+  func value(_ key: Key, _ make: () -> Value) -> Value {
+    lock.lock()
+    defer { lock.unlock() }
+    if let value = kept[key] { return value }
+    let value = make()
+    if kept.count == limit { kept.removeAll() }
+    kept[key] = value
+    return value
+  }
+}
+private let compared = Recall<Edit, [DiffLine]>(limit: 32)
+/// A finished call never changes, so its line is made once.
+private let finished = Recall<String, ToolLine>(limit: 512)
+
 /// An edit as lines kept, removed and added: the longest common subsequence of old and new is kept.
 public func editDiff(_ old: String, _ new: String) -> [DiffLine] {
+  compared.value(Edit(old: old, new: new)) { difference(old, new) }
+}
+
+private func difference(_ old: String, _ new: String) -> [DiffLine] {
   let before = old.isEmpty ? [] : old.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
   let after = new.isEmpty ? [] : new.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
   // Too large to compare.
@@ -99,6 +125,10 @@ public func notRun(_ call: ToolCall) -> Bool {
 }
 
 public func toolLine(_ call: ToolCall) -> ToolLine {
+  call.end == nil ? made(call) : finished.value(call.id) { made(call) }
+}
+
+private func made(_ call: ToolCall) -> ToolLine {
   let tone = tone(of: call), input = fields(call.input), done = tone == .done
   let details = call.end?.outcome.details
   var failure: String?
@@ -423,8 +453,12 @@ public func status(_ live: Live, now: Double) -> Status? {
 
 /// Command or file output as it can be shown: as printed, without terminal colors, and short enough to draw.
 public func shownOutput(_ text: String) -> String {
-  var clean = printedOutput(text).replacing(#/\x{1B}(\[[0-?]*[ -\/]*[@-~]|\][^\x{07}]*\x{07}|[@-_])/#, with: "")
-  if clean.count > 100_000 { clean = "[earlier output not shown]\n" + String(clean.suffix(100_000)) }
+  // Cut before cleaning, so a huge output costs no more than a large one.
+  let cut = text.utf8.count > 200_000
+  var clean = printedOutput(cut ? String(decoding: Array(text.utf8.suffix(200_000)), as: UTF8.self) : text)
+  // The pattern of `packages/agent/src/tools/text.ts`: a terminal link ends with ESC \, not only BEL.
+  clean = clean.replacing(#/\x{1B}(\[[0-?]*[ -\/]*[@-~]|\][^\x{07}\x{1B}]*(\x{07}|\x{1B}\\)|[@-_])/#, with: "")
+  if cut || clean.count > 100_000 { clean = "[earlier output not shown]\n" + String(clean.suffix(100_000)) }
   let lines = clean.split(separator: "\n", omittingEmptySubsequences: false)
   if lines.count <= 2000 { return clean }
   return "[\(lines.count - 2000) earlier lines not shown]\n" + lines.suffix(2000).joined(separator: "\n")

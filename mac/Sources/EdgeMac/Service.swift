@@ -78,7 +78,7 @@ actor Service {
       return AsyncThrowingStream { output in
         let task = Task {
           do {
-            for try await line in bytes.lines { output.yield(line) }
+            for try await line in EdgeKit.lines(of: bytes) { output.yield(line) }
             output.finish()
           } catch {
             output.finish(throwing: error)

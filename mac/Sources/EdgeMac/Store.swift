@@ -47,7 +47,6 @@ final class Store: ObservableObject {
   @Published var usedMemory = 0.0
   @Published var totalMemory = Double(ProcessInfo.processInfo.physicalMemory)
   @Published var processor = ""
-  @Published var permissions = "full"
   @Published var toolCalls = 100
   @Published var instructions = ""
   // What is typed or opened on a screen. It lives here so it survives switching screens.
@@ -104,7 +103,6 @@ final class Store: ObservableObject {
     try await chat.refresh()
     let recommendations = try await service.call("GetRecommendations")
     picks = recommendations["models"].array.map { Pick(id: $0["base"].string, name: $0["name"].string, rungs: $0["rungs"].array.map(\.string), chosen: $0["chosen"].string) }
-    permissions = try await service.call("GetDefaultChatMode").string
     toolCalls = Int(try await service.call("GetMaxToolCallsPerTurn")["maxToolCallsPerTurn"].double)
     instructions = try await service.call("GetChatInstructions")["instructions"].string
   }

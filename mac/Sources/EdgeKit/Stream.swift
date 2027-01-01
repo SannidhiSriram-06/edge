@@ -47,8 +47,52 @@ public enum Frame: Equatable, Sendable {
   case value(JSON), keepalive, terminated, success(JSON), failure(ServiceFailure)
 }
 
+/// The lines of an answer. Only a newline ends one: the service leaves U+2028 and U+0085 as they are
+/// inside strings, where `AsyncBytes.lines` would also split.
+public func lines<S: AsyncSequence & Sendable>(of bytes: S) -> AsyncThrowingStream<String, Error> where S.Element == UInt8 {
+  AsyncThrowingStream { output in
+    let task = Task {
+      do {
+        var line: [UInt8] = []
+        for try await byte in bytes {
+          if byte != 0x0A { line.append(byte); continue }
+          output.yield(String(decoding: line, as: UTF8.self))
+          line.removeAll(keepingCapacity: true)
+        }
+        if !line.isEmpty { output.yield(String(decoding: line, as: UTF8.self)) }
+        output.finish()
+      } catch {
+        output.finish(throwing: error)
+      }
+    }
+    output.onTermination = { _ in task.cancel() }
+  }
+}
+
+/// The service cuts long text by UTF-16 units, which can leave half an emoji: an escaped lone surrogate
+/// that `JSONDecoder` refuses along with the whole line. Each becomes U+FFFD.
+private func wellFormed(_ line: String) -> String {
+  guard line.contains("\\ud") || line.contains("\\uD") else { return line }
+  var bytes = Array(line.utf8)
+  /// The code unit escaped at `at`, if an escape starts there.
+  func unit(_ at: Int) -> UInt16? {
+    guard at + 5 < bytes.count, bytes[at] == UInt8(ascii: "\\"), bytes[at + 1] == UInt8(ascii: "u") else { return nil }
+    return UInt16(String(decoding: bytes[(at + 2)...(at + 5)], as: UTF8.self), radix: 16)
+  }
+  var i = 0
+  while i < bytes.count {
+    guard bytes[i] == UInt8(ascii: "\\") else { i += 1; continue }
+    // Any other escape is two bytes, so an escaped backslash is stepped over whole.
+    guard let code = unit(i) else { i += 2; continue }
+    if (0xD800..<0xDC00).contains(code), let low = unit(i + 6), (0xDC00..<0xE000).contains(low) { i += 12; continue }
+    if (0xD800..<0xE000).contains(code) { bytes.replaceSubrange((i + 2)...(i + 5), with: Array("FFFD".utf8)) }
+    i += 6
+  }
+  return String(decoding: bytes, as: UTF8.self)
+}
+
 public func frames(_ line: String) throws -> [Frame] {
-  let message = try JSONDecoder().decode(JSON.self, from: Data(line.utf8))
+  let message = try JSONDecoder().decode(JSON.self, from: Data(wellFormed(line).utf8))
   switch message["_tag"] {
   case .string("Chunk"):
     guard case .array(let values)? = message["values"] else { return [] }
@@ -68,7 +112,8 @@ public func frames(_ line: String) throws -> [Frame] {
 }
 
 /// A subscription that outlives its connections: each new one begins with the current state.
-/// It ends only when cancelled, or when the service or `open` says why it can't go on.
+/// It ends only when cancelled, when the service says why it can't go on, or on an answer that can't be
+/// read. Failing to connect is waited out.
 public func subscribe(retry: Duration = .seconds(1), open: @escaping @Sendable () async throws -> AsyncThrowingStream<String, Error>) -> AsyncThrowingStream<JSON, Error> {
   AsyncThrowingStream { output in
     let task = Task {
@@ -85,8 +130,8 @@ public func subscribe(retry: Duration = .seconds(1), open: @escaping @Sendable (
                 }
               }
             }
-          } catch is URLError {
-            // The connection dropped or went silent.
+          } catch let error where !(error is ServiceFailure || error is DecodingError || error is CancellationError) {
+            // The connection dropped or went silent, or the service is still starting.
           }
           try await Task.sleep(for: retry)
         }

@@ -25,14 +25,14 @@ public struct SessionView: Decodable, Sendable {
     public let id: String, title: String, cwd: String, time: Times, messageCount: Int, running: Bool
   }
   public struct Context: Decodable, Sendable { public let used: Int, limit: Int? }
-  public struct Transcript: Decodable, Sendable { public let entries: [Entry], pending: [Pending] }
+  public struct Transcript: Decodable, Sendable { public internal(set) var entries: [Entry]; public let pending: [Pending] }
 
   public let config: Config
   public let session: Summary
   public let activeTurnId: String?
   public let model: String?
   public let context: Context
-  public let transcript: Transcript
+  public internal(set) var transcript: Transcript
   public let live: Live
 }
 
@@ -217,20 +217,68 @@ public enum WatchEvent: Decodable, Sendable {
   }
 }
 
-/// This app's copy of a watched conversation.
+/// This app's copy of a watched conversation. Entries already read are kept, so an update reads only
+/// what it changed, however long the conversation is.
 public struct SessionMirror: Sendable {
   private var tree: JSON?
+  /// One place per entry in the tree; empty until it is read, and again once a patch touches it.
+  private var entries: [Entry?] = []
   public init() {}
 
   /// The view after `event`, or none once the conversation is removed.
   public mutating func receive(_ event: WatchEvent) throws -> SessionView? {
     switch event {
-    case .state(let view): tree = view
+    case .state(let view):
+      tree = view
+      forget()
     case .patch(let ops):
       guard tree != nil else { throw PatchError(message: "a patch before the state") }
-      try apply(ops, to: &tree!)
-    case .removed: tree = nil
+      for op in ops {
+        try apply([op], to: &tree!)
+        touched(op)
+      }
+    case .removed:
+      tree = nil
+      forget()
     }
-    return try tree.map { try JSONDecoder().decode(SessionView.self, from: JSONEncoder().encode($0)) }
+    return try tree.map { try read($0) }
+  }
+
+  private var stored: [JSON] {
+    if case .array(let entries)? = tree?["transcript"]?["entries"] { return entries }
+    return []
+  }
+
+  private mutating func forget() { entries = Array(repeating: nil, count: stored.count) }
+
+  private mutating func touched(_ op: PatchOp) {
+    let path = op.path
+    if op.op == "move" { return forget() }
+    // The whole list, or something holding it, changed.
+    if path.isEmpty || (path[0] == .key("transcript") && (path.count == 1 || (path.count == 2 && path[1] == .key("entries")))) {
+      return forget()
+    }
+    guard path.count > 2, path[0] == .key("transcript"), path[1] == .key("entries"), case .index(let index) = path[2] else { return }
+    if path.count == 3 && op.op == "add" { entries.insert(nil, at: index) }
+    else if path.count == 3 && op.op == "remove" { entries.remove(at: index) }
+    else if index == entries.count { entries.append(nil) }
+    else { entries[index] = nil }
+  }
+
+  private mutating func read(_ tree: JSON) throws -> SessionView {
+    func decode<T: Decodable>(_ type: T.Type, _ value: JSON) throws -> T {
+      try JSONDecoder().decode(type, from: JSONEncoder().encode(value))
+    }
+    var rest = tree
+    if case .object(var view) = tree, case .object(var transcript)? = view["transcript"] {
+      transcript["entries"] = .array([])
+      view["transcript"] = .object(transcript)
+      rest = .object(view)
+    }
+    var view = try decode(SessionView.self, rest)
+    let stored = stored
+    for index in entries.indices where entries[index] == nil { entries[index] = try decode(Entry.self, stored[index]) }
+    view.transcript.entries = entries.map { $0! }
+    return view
   }
 }

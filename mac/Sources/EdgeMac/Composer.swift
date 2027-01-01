@@ -9,6 +9,13 @@ private let modes: [(mode: Mode, label: String, description: String)] = [
 
 struct Composer: View {
   @ObservedObject var chat: ChatStore
+  @ObservedObject var composing: Composing
+
+  init(chat: ChatStore) {
+    (self.chat, composing) = (chat, chat.composing)
+  }
+
+  private var draft: String { composing.drafts[chat.sessionID] }
 
   var body: some View {
     VStack(spacing: 10) {
@@ -26,10 +33,12 @@ struct Composer: View {
 
   private var box: some View {
     VStack(spacing: 0) {
-      TextField("Ask Edge to do something…", text: $chat.draft, axis: .vertical)
-        .textFieldStyle(.plain).font(serif(20, italic: chat.draft.isEmpty)).lineLimit(1...8)
+      TextField("Ask Edge to do something…", text: $composing.drafts[chat.sessionID], axis: .vertical)
+        .textFieldStyle(.plain).font(serif(20, italic: draft.isEmpty)).lineLimit(1...8)
         .padding(.horizontal, 24).padding(.top, 22).frame(minHeight: 96, alignment: .topLeading)
         .onKeyPress(keys: [.return]) { press in
+          // While an input method is composing, Return confirms its text.
+          if (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true { return .ignored }
           // Shift-Return starts a line; Return sends.
           if press.modifiers.contains(.shift) {
             (NSApp.keyWindow?.firstResponder as? NSTextView)?.insertNewlineIgnoringFieldEditor(nil)
@@ -60,11 +69,11 @@ struct Composer: View {
           Text(context.limit.map { "\(short(context.used)) / \(short($0))" } ?? short(context.used)).font(mono(11)).foregroundStyle(quiet).help("Context used")
         }
         // While a turn runs, typing turns Stop back into Send, which queues the message.
-        let stops = chat.running && chat.draft.isEmpty
+        let stops = chat.running && draft.isEmpty
         Button { stops ? chat.stop() : chat.send() } label: {
           Text(stops ? "■" : "↑").font(.system(size: 20)).foregroundStyle(onSignal)
             .frame(width: 44, height: 44).background(signal, in: RoundedRectangle(cornerRadius: 10))
-        }.buttonStyle(.plain).disabled(!stops && !chat.canSend).accessibilityLabel(stops ? "Stop" : "Send")
+        }.buttonStyle(.plain).disabled(!stops && !chat.canSend(draft)).accessibilityLabel(stops ? "Stop" : "Send")
       }.padding(.vertical, 10).padding(.leading, 20).padding(.trailing, 12)
     }
     .background(RoundedRectangle(cornerRadius: 14).fill(paper))

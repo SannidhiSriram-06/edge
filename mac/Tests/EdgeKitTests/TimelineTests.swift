@@ -29,7 +29,7 @@ private func kinds(_ items: [Item]) -> [String] {
 }
 
 private func call(_ name: String, _ input: String, outcome: String? = nil, started: Bool = true) -> ToolCall {
-  ToolCall(id: "c", name: name, input: input, started: started ? 0 : nil,
+  ToolCall(id: UUID().uuidString, name: name, input: input, started: started ? 0 : nil,
     end: outcome.map { decode(ToolCall.End.self, #"{"time":1,"outcome":\#($0)}"#) })
 }
 

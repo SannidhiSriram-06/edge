@@ -84,3 +84,18 @@ public func withTemperature(_ sampling: JSON, _ temperature: Double?) -> JSON {
   values["temperature"] = temperature.map(JSON.number)
   return .object(values)
 }
+
+/// What is typed but not sent, one for each conversation and one for a new chat.
+public struct Drafts: Sendable {
+  private var texts: [String: String] = [:]
+  public init() {}
+
+  public subscript(chat: String?) -> String {
+    get { texts[chat ?? ""] ?? "" }
+    set { texts[chat ?? ""] = newValue.isEmpty ? nil : newValue }
+  }
+
+  public mutating func restore(_ messages: [[Part]], into chat: String?) {
+    self[chat] = restored(messages, before: self[chat])
+  }
+}
