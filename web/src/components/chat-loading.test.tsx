@@ -174,6 +174,7 @@ describe("ChatPage startup loading state", () => {
       Models: {
         ListServableModels: () => Atom.make({ result: servable }),
         GetLocalEnvironment: () => Atom.make({ result: Result.initial() }),
+        GetSystemMemory: () => Atom.make({ result: Result.initial() }),
       },
       Files: {
         SearchMentions: () => {
