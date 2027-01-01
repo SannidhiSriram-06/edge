@@ -36,7 +36,8 @@ export const resolveInstalledApplicationRuntime = (executable: string, platform:
   const resources = path.basename(resourcesDirectory)
   const command = platform === "win32" ? "magnitude.exe" : "edge"
   const desktop = platform === "darwin"
-    ? name === "edge" && resources === "Resources" && path.basename(path.dirname(resourcesDirectory)) === "Contents"
+    // Edge's `edge` command is a script that runs the service executable as the CLI.
+    ? (name === "edge" || name === "edge-service") && resources === "Resources" && path.basename(path.dirname(resourcesDirectory)) === "Contents"
       && path.dirname(path.dirname(resourcesDirectory)).endsWith(".app")
     : name === command && resources === "resources"
   if (desktop) return { _tag: "Installed", resourcesDirectory, layout: "Desktop" } satisfies ApplicationRuntime

@@ -63,7 +63,11 @@ const withRipgrepEmbed = async <A>(
   }
 }
 
-export const buildAcnBinary = async (target: string): Promise<string> => {
+/** `entry` and `webApp` let Edge build one executable for the service and CLI, without the browser app. */
+export const buildAcnBinary = async (target: string, options: {
+  readonly entry?: string
+  readonly webApp?: boolean
+} = {}): Promise<string> => {
   const info = getTargetInfo(target)
   const binary = resolve(
     PROJECT_ROOT,
@@ -75,7 +79,11 @@ export const buildAcnBinary = async (target: string): Promise<string> => {
     resolve(PROJECT_ROOT, "packages/ripgrep/bin"),
     bunTargetToRipgrepTarget(target),
   )
-  if (info.platform === "darwin") return withWebAppEmbed(() => withRipgrepEmbed(false, () => runAppleBuild(compileAppleBun(resolve(PROJECT_ROOT, "packages/acn/src/binary.ts"), binary, target, "acn"))))
+  if (info.platform === "darwin") {
+    const compile = () => withRipgrepEmbed(false, () => runAppleBuild(compileAppleBun(
+      resolve(PROJECT_ROOT, options.entry ?? "packages/acn/src/binary.ts"), binary, target, "acn")))
+    return options.webApp === false ? compile() : withWebAppEmbed(compile)
+  }
   // Sign ripgrep before Bun embeds it so both the `.bun` payload and the runtime-extracted
   // `rg.exe` carry a valid Authenticode signature rather than dropping an unsigned binary.
   if (info.platform === "windows") {
