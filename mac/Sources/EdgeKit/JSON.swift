@@ -1,3 +1,5 @@
+import Foundation
+
 /// A JSON value as a tree that patches can change in place.
 public enum JSON: Codable, Equatable, Sendable {
   case null, bool(Bool), number(Double), string(String), array([JSON]), object([String: JSON])
@@ -26,6 +28,20 @@ public enum JSON: Codable, Equatable, Sendable {
     case .string(let string): try value.encode(string)
     case .array(let array): try value.encode(array)
     case .object(let object): try value.encode(object)
+    }
+  }
+}
+
+extension JSON {
+  /// The value as Foundation objects.
+  public var foundation: Any {
+    switch self {
+    case .null: NSNull()
+    case .bool(let bool): bool
+    case .number(let number): number
+    case .string(let string): string
+    case .array(let array): array.map(\.foundation)
+    case .object(let object): object.mapValues(\.foundation)
     }
   }
 }

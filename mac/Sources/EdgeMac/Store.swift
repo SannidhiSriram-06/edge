@@ -110,9 +110,7 @@ final class Store: ObservableObject {
 
   func loadHarnesses() async {
     await attempt {
-      // The connection stream wraps each state in a payload event.
-      let event = try await service.call("WatchHarnessConnections")
-      let state = event["payload"].exists ? event["payload"] : event
+      let state = try await service.call("WatchHarnessConnections")
       harnesses = state["connections"].array.map {
         Harness(id: $0["id"].string, name: $0["name"].string, installed: $0["installed"].bool, connected: $0["managed"].bool)
       }

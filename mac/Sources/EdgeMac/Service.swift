@@ -1,3 +1,4 @@
+import EdgeKit
 import Foundation
 
 /// A value from the service's JSON. A missing field reads as null, so screens show what is there.
@@ -24,18 +25,19 @@ actor Service {
   private var instance: String?
   private var child: Process?
 
-  private func health() async -> String? {
+  private func health() async throws -> String? {
     var request = URLRequest(url: Self.base.appendingPathComponent("health"))
     request.timeoutInterval = 2
     guard let (data, _) = try? await URLSession.shared.data(for: request),
       let body = try? JSONSerialization.jsonObject(with: data), J(body)["service"].string == "magnitude-acn",
       J(body)["state"].tag == "Ready"
     else { return nil }
+    if let problem = incompatibility(rpcVersion: Int(J(body)["rpcVersion"].double)) { throw ServiceError(message: problem) }
     return J(body)["id"].string
   }
 
   func connect() async throws -> String {
-    if let id = await health() { instance = id; return id }
+    if let id = try await health() { instance = id; return id }
     if child?.isRunning != true {
       guard let command = Bundle.main.url(forResource: "edge", withExtension: nil) else {
         throw ServiceError(message: "The Edge service isn't running, and this build doesn't carry it.")
@@ -49,7 +51,7 @@ actor Service {
       child = process
     }
     for _ in 0..<120 {
-      if let id = await health() { instance = id; return id }
+      if let id = try await health() { instance = id; return id }
       try await Task.sleep(nanoseconds: 500_000_000)
     }
     throw ServiceError(message: "The Edge service didn't start.")
@@ -57,34 +59,65 @@ actor Service {
 
   func stop() { child?.terminate() }
 
-  /// One call. A streaming method answers with its first value, which is its current state.
-  func call(_ tag: String, _ payload: [String: Any] = [:]) async throws -> J {
+  /// The lines of one answer. A connection silent for `quiet` seconds fails.
+  private func lines(_ tag: String, _ body: Data, quiet: TimeInterval) async throws -> AsyncThrowingStream<String, Error> {
     var id: String
     if let known = instance { id = known } else { id = try await connect() }
     var request = URLRequest(url: Self.base.appendingPathComponent("rpc"))
     request.httpMethod = "POST"
-    request.timeoutInterval = 60
+    request.timeoutInterval = quiet
     request.setValue("application/ndjson", forHTTPHeaderField: "content-type")
-    var body = try JSONSerialization.data(withJSONObject: ["_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [Any]()])
-    body.append(0x0A)
     request.httpBody = body
     for attempt in 0..<2 {
       request.setValue(id, forHTTPHeaderField: "x-magnitude-acn-id")
       let (bytes, response) = try await URLSession.shared.bytes(for: request)
+      let status = (response as? HTTPURLResponse)?.statusCode ?? 0
       // The service restarted since we last spoke to it.
-      if (response as? HTTPURLResponse)?.statusCode == 409 && attempt == 0 { id = try await connect(); continue }
-      for try await line in bytes.lines {
-        let message = J(try JSONSerialization.jsonObject(with: Data(line.utf8)))
-        if message.tag == "Chunk" { return message["values"].array.first ?? J(nil) }
-        if message.tag == "Exit" {
-          let exit = message["exit"]
-          if exit.tag == "Success" { return exit["value"] }
-          let error = exit["cause"]["error"]
-          throw ServiceError(message: error["message"].exists ? error["message"].string : "\(tag) failed (\(error.tag))")
+      if status == 409 && attempt == 0 { instance = nil; id = try await connect(); continue }
+      if status != 200 { instance = nil; throw URLError(.badServerResponse) }
+      return AsyncThrowingStream { output in
+        let task = Task {
+          do {
+            for try await line in bytes.lines { output.yield(line) }
+            output.finish()
+          } catch {
+            output.finish(throwing: error)
+          }
+        }
+        output.onTermination = { _ in task.cancel() }
+      }
+    }
+    throw URLError(.badServerResponse)
+  }
+
+  private static func body(_ tag: String, _ payload: [String: Any]) throws -> Data {
+    var body = try JSONSerialization.data(withJSONObject: ["_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [Any]()])
+    body.append(0x0A)
+    return body
+  }
+
+  /// One call. A streaming method answers with its first value, which is its current state.
+  func call(_ tag: String, _ payload: [String: Any] = [:]) async throws -> J {
+    for try await line in try await lines(tag, Self.body(tag, payload), quiet: 60) {
+      for frame in try frames(line) {
+        switch frame {
+        case .value(let value), .success(let value): return J(value.foundation)
+        case .failure(let failure): throw failure
+        case .keepalive, .terminated: break
         }
       }
-      break
     }
     throw ServiceError(message: "\(tag): the service closed the connection.")
+  }
+
+  /// Every value of a subscription, across reconnections.
+  nonisolated func stream(_ tag: String, _ payload: [String: Any] = [:]) -> AsyncThrowingStream<JSON, Error> {
+    do {
+      let body = try Self.body(tag, payload)
+      // Keepalives arrive every 5 s, so 15 s of silence is a dead connection.
+      return subscribe { try await self.lines(tag, body, quiet: 15) }
+    } catch {
+      return AsyncThrowingStream { $0.finish(throwing: error) }
+    }
   }
 }
