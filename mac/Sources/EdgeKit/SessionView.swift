@@ -188,7 +188,7 @@ public enum Entry: Decodable, Sendable {
 public struct Live: Decodable, Sendable {
   public struct Phase: Decodable, Sendable {
     public struct Name: Decodable, Sendable { public let type: String, stage: String? }
-    public struct Progress: Decodable, Sendable { public let type: String, completedTokens: Int?, totalTokens: Int?, cachedTokens: Int? }
+    public struct Progress: Decodable, Sendable { public let type: String, completedTokens: Int?, totalTokens: Int?, cachedTokens: Int?, details: JSON? }
     public let phase: Name, progress: Progress?
   }
   public struct ToolInput: Decodable, Sendable { public let name: String, chunks: [String] }

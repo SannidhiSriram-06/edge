@@ -374,3 +374,58 @@ public func turnMetrics(_ steps: [StepEntry]) -> (prefill: Double?, decode: Doub
   return (prefillMs > 0 ? Double(prefillTokens) / prefillMs * 1000 : nil,
     decodeMs > 0 && output > responses ? Double(output - responses) / decodeMs * 1000 : nil)
 }
+
+public struct Status: Equatable, Sendable {
+  public let title: String, detail: String
+  public init(title: String, detail: String) { (self.title, self.detail) = (title, detail) }
+}
+
+/// What a running turn is waiting on. None while text, thinking or a tool shows in the transcript.
+/// The words are those of `web/src/components/chat/activity.tsx`.
+public func status(_ live: Live, now: Double) -> Status? {
+  func make(_ title: String, _ details: String...) -> Status {
+    Status(title: title, detail: details.filter { !$0.isEmpty }.joined(separator: " · "))
+  }
+  func count(_ value: Int) -> String { value.formatted() }
+  let progress = live.phase?.progress
+  var read: [String] = []
+  if progress?.type == "prefill", let done = progress?.completedTokens, let total = progress?.totalTokens, total > 0 {
+    read = ["\(min(100, done * 100 / total))%", "\(count(done)) / \(count(total)) tokens", "\(count(progress?.cachedTokens ?? 0)) cached"]
+  }
+  if live.compacting {
+    return make("Compacting conversation", (["Summarizing earlier messages to make room"] + read).joined(separator: " · "))
+  }
+  if let at = live.retryAt, at > now { return make("Retrying", "in \(max(1, Int(((at - now) / 1000).rounded(.up)))) s") }
+  guard live.stepId != nil, let phase = live.phase else { return make("Working") }
+  switch phase.phase.type {
+  case "queued": return make("Waiting for inference", "Awaiting execution")
+  case "preparing": return make("Preparing prompt", "Preparing conversation")
+  case "prefill": return make("Processing prompt", read.joined(separator: " · "))
+  case "model_loading":
+    let stages = [
+      "queued": ("Waiting for model", "Awaiting model availability"),
+      "preparing": ("Preparing model", "Planning device execution"),
+      "compiling": ("Compiling kernels", "Building kernels for this device (one-time, usually under 1 min)"),
+      "optimizing": ("Optimizing model", "Optimizing kernels for this device"),
+      "initializing": ("Loading kernels", "Preparing execution graph"),
+      "loading_weights": ("Loading model", "Importing weights"),
+      "finalizing": ("Finalizing model", "Preparing model for inference"),
+    ]
+    let (title, detail) = stages[phase.phase.stage ?? ""] ?? ("Loading model", "")
+    var loaded = ""
+    if case .number(let done)? = progress?.details?["completed_bytes"], case .number(let total)? = progress?.details?["total_bytes"], total > 0 {
+      loaded = String(format: "%d%% · %.1f / %.1f GB", min(100, Int(done / total * 100)), done / 1_073_741_824, total / 1_073_741_824)
+    }
+    return make(title, detail, loaded)
+  default: return nil
+  }
+}
+
+/// Command or file output as it can be shown: as printed, without terminal colors, and short enough to draw.
+public func shownOutput(_ text: String) -> String {
+  var clean = printedOutput(text).replacing(#/\x{1B}(\[[0-?]*[ -\/]*[@-~]|\][^\x{07}]*\x{07}|[@-_])/#, with: "")
+  if clean.count > 100_000 { clean = "[earlier output not shown]\n" + String(clean.suffix(100_000)) }
+  let lines = clean.split(separator: "\n", omittingEmptySubsequences: false)
+  if lines.count <= 2000 { return clean }
+  return "[\(lines.count - 2000) earlier lines not shown]\n" + lines.suffix(2000).joined(separator: "\n")
+}

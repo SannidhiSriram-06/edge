@@ -20,7 +20,14 @@ struct Servable: Identifiable, Equatable {
 final class ChatStore: ObservableObject {
   private let service: Service
   @Published private(set) var sessionID: String?
-  @Published private(set) var view: SessionView?
+  @Published private(set) var view: SessionView? { didSet { revision += 1 } }
+  /// Counts updates of the view, for the transcript to follow.
+  @Published private(set) var revision = 0
+  /// Whether the transcript stays at its end as it grows.
+  var follow = true
+  /// The transcript rows that are open, and the pages of saved output being read.
+  @Published private(set) var opened: Set<String> = []
+  @Published private(set) var pages: [String: (offset: Int, total: Int, text: String)] = [:]
   @Published var draft = ""
   @Published private(set) var sending = false
   @Published var error: String?
@@ -102,6 +109,7 @@ final class ChatStore: ObservableObject {
     watching?.cancel()
     shown += 1
     (sessionID, view, newMode, newEffort, sending) = (nil, nil, nil, nil, false)
+    (opened, pages, follow) = ([], [:], true)
   }
 
   func send() {
@@ -111,6 +119,7 @@ final class ChatStore: ObservableObject {
       model: selected.id, reasoningEffort: reasoning, saved: saved[selected.id])
     draft = ""
     sending = true
+    follow = true
     Task {
       do {
         _ = try await service.call("SendMessage", payload)
@@ -145,6 +154,20 @@ final class ChatStore: ObservableObject {
     guard let sessionID, let turn = view?.activeTurnId else { return }
     command("StopTurn", ["sessionId": sessionID, "turnId": turn]) { [self] returned in
       draft = restored(returned.array.map(Self.parts), before: draft)
+    }
+  }
+
+  /// Opening or closing a row means reading there, so the transcript stops following its end.
+  func toggle(_ row: String) {
+    follow = false
+    if opened.remove(row) == nil { opened.insert(row) }
+  }
+
+  func readOutput(_ blob: String, at offset: Int) {
+    guard let sessionID else { return }
+    follow = false
+    command("ReadToolOutput", ["sessionId": sessionID, "blobId": blob, "offset": offset, "limit": 500]) { [self] page in
+      pages[blob] = (Int(page["offset"].double), Int(page["totalLines"].double), page["text"].string)
     }
   }
 
