@@ -18,7 +18,7 @@ struct ChatScreen: View {
         Eyebrow(text: "Local models, on your machine")
         VStack(spacing: 0) {
           Text("What would you like to work on")
-          Text("in \(Text(folderName(chat.folder)).font(serif(52, italic: true)).foregroundStyle(signal).underline())?")
+          HStack(spacing: 0) { Text("in "); FolderMenu(chat: chat); Text("?") }
         }.font(serif(52)).padding(.top, 18)
         Composer(chat: chat).padding(.top, 44)
         memory.padding(.top, 56)

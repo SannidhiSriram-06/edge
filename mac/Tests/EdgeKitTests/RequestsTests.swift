@@ -39,3 +39,14 @@ struct RequestsTests {
     #expect(restored([], before: "typed") == "typed")
   }
 }
+
+struct RecentsTests {
+  @Test func groupsChatsByFolderNewestFirst() {
+    func chat(_ id: String, _ cwd: String, _ updated: Double) -> Recent {
+      try! JSONDecoder().decode(Recent.self, from: Data(#"{"id":"\#(id)","title":"t","cwd":"\#(cwd)","running":false,"time":{"created":0,"updated":\#(updated)}}"#.utf8))
+    }
+    let groups = grouped([chat("a", "/Users/me", 1), chat("b", "/x/app", 3), chat("c", "/x/app/", 2), chat("d", "/Users/me", 4)], home: "/Users/me")
+    #expect(groups.map(\.label) == ["Home", "app"])
+    #expect(groups.map { $0.sessions.map(\.id) } == [["d", "a"], ["b", "c"]])
+  }
+}

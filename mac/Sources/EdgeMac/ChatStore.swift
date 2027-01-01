@@ -33,6 +33,13 @@ final class ChatStore: ObservableObject {
   @Published var error: String?
   @Published private(set) var models: [Servable] = []
   @Published private(set) var saved: JSON = .object([:])
+  @Published private(set) var recents: [Recent] = []
+  @Published private(set) var moreRecents = false
+  @Published var renaming: Recent?
+  @Published var newTitle = ""
+  @Published var removing: Recent?
+  private var wanted = 30
+  private var changes: Task<Void, Never>?
   /// What a new chat will start with.
   @Published private var newMode: Mode?
   @Published private var defaultMode: Mode?
@@ -76,6 +83,68 @@ final class ChatStore: ObservableObject {
     models = try await service.call("ListServableModels")["data"].array.map(Servable.init)
     saved = try await service.value("ListModelDefaults")
     defaultMode = Mode(rawValue: try await service.call("GetDefaultChatMode").string)
+    // The list is also read here, in case a change went unannounced.
+    try await list()
+    watchList()
+  }
+
+  /// Keeps the list current as the service names it changed.
+  private func watchList() {
+    guard changes == nil else { return }
+    changes = Task {
+      do {
+        for try await change in service.stream("StreamChanges") {
+          if change["operation"] == .string("ListSessions") { try? await list() }
+        }
+      } catch {
+        self.error = error.localizedDescription
+      }
+      changes = nil
+    }
+  }
+
+  func list() async throws {
+    var sessions: [Recent] = [], more = false
+    repeat {
+      let page = try await service.call("ListSessions", ["offset": sessions.count, "limit": min(100, wanted - sessions.count)])
+      guard let raw = page["sessions"].raw, let data = try? JSONSerialization.data(withJSONObject: raw),
+        let found = try? JSONDecoder().decode([Recent].self, from: data)
+      else { preconditionFailure("unreadable conversation list") }
+      sessions += found
+      more = page["hasMore"].bool
+    } while more && sessions.count < wanted
+    (recents, moreRecents) = (sessions, more)
+  }
+
+  func showMore() {
+    wanted += 30
+    Task { try? await list() }
+  }
+
+  func rename() {
+    let title = String(newTitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+    if let renaming, !title.isEmpty, title != renaming.title {
+      run("RenameSession", ["sessionId": renaming.id, "from": renaming.title, "title": title])
+    }
+    renaming = nil
+  }
+
+  func remove() {
+    guard let removing else { return }
+    if removing.id == sessionID { new() }
+    run("RemoveSession", ["sessionId": removing.id])
+  }
+
+  /// A command on the list, which holds whichever chat is shown.
+  private func run(_ tag: String, _ payload: [String: Any]) {
+    Task {
+      do {
+        _ = try await service.call(tag, payload)
+      } catch {
+        self.error = error.localizedDescription
+      }
+      try? await list()
+    }
   }
 
   func open(_ id: String) {

@@ -40,3 +40,25 @@ public func composed(_ parts: [Part]) -> String {
 public func restored(_ messages: [[Part]], before typed: String) -> String {
   (messages.map(composed) + [typed]).filter { !$0.isEmpty }.joined(separator: "\n\n")
 }
+
+/// A saved conversation in the list.
+public struct Recent: Decodable, Identifiable, Equatable, Sendable {
+  public let id: String, title: String, cwd: String, running: Bool, time: SessionView.Times
+}
+
+public struct RecentFolder: Identifiable, Sendable {
+  public let folder: String, label: String, sessions: [Recent]
+  public var id: String { folder }
+}
+
+/// Chats under their folders, the folder and chat last used first.
+public func grouped(_ sessions: [Recent], home: String) -> [RecentFolder] {
+  func trimmed(_ path: String) -> String { path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path }
+  var order: [String] = [], folders: [String: [Recent]] = [:]
+  for session in sessions.sorted(by: { $0.time.updated > $1.time.updated }) {
+    let folder = trimmed(session.cwd)
+    if folders[folder] == nil { order.append(folder) }
+    folders[folder, default: []].append(session)
+  }
+  return order.map { RecentFolder(folder: $0, label: $0 == trimmed(home) ? "Home" : baseName($0), sessions: folders[$0]!) }
+}

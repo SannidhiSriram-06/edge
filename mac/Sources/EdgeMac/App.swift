@@ -48,7 +48,8 @@ struct Root: View {
           .overlay(RoundedRectangle(cornerRadius: 8).stroke(ink)).contentShape(Rectangle())
       }.buttonStyle(.plain).keyboardShortcut("n").padding(.top, 20)
       VStack(spacing: 0) { nav("01", "Chat", .chat); nav("02", "Models", .models); nav("03", "Connections", .connections) }.padding(.top, 24)
-      Spacer()
+      Recents(store: store, chat: chat).padding(.top, 24)
+      Spacer(minLength: 12)
       HStack {
         Button(scheme == .dark ? "Light mode" : "Dark mode") { appearance = scheme == .dark ? "light" : "dark" }
         Spacer()
