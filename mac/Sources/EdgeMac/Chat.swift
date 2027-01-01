@@ -1,83 +1,95 @@
+import AppKit
+import EdgeKit
 import SwiftUI
+
+/// Watches the scroll view it is placed in: the wheel, the scroller and the keyboard all move its
+/// clip view.
+private struct ScrollWatcher: NSViewRepresentable {
+  let chat: ChatStore
+
+  final class Watcher: NSView {
+    weak var chat: ChatStore?
+    private var observer: NSObjectProtocol?
+    private var last = 0.0
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let observer { NotificationCenter.default.removeObserver(observer) }
+      observer = nil
+      guard window != nil, let clip = enclosingScrollView?.contentView else { return }
+      clip.postsBoundsChangedNotifications = true
+      observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, let chat = self.chat, let document = clip.documentView else { return }
+          chat.follow = follows(was: chat.follow, from: self.last, to: clip.bounds.minY, visible: clip.bounds.height, content: document.frame.height)
+          self.last = clip.bounds.minY
+        }
+      }
+    }
+  }
+
+  func makeNSView(context: Context) -> Watcher {
+    let view = Watcher()
+    view.chat = chat
+    return view
+  }
+  func updateNSView(_ view: Watcher, context: Context) { view.chat = chat }
+}
 
 struct ChatScreen: View {
   @ObservedObject var store: Store
+  @ObservedObject var chat: ChatStore
 
   var body: some View {
-    if store.messages.isEmpty {
+    if chat.sessionID == nil {
       VStack(spacing: 0) {
         Spacer(minLength: 20)
         Eyebrow(text: "Local models, on your machine")
         VStack(spacing: 0) {
           Text("What would you like to work on")
-          Text("in \(Text("Home").font(serif(52, italic: true)).foregroundStyle(signal).underline())?")
+          HStack(spacing: 0) { Text("in "); FolderMenu(chat: chat); Text("?") }
         }.font(serif(52)).padding(.top, 18)
-        composer.padding(.top, 44)
+        Composer(chat: chat).padding(.top, 44)
         memory.padding(.top, 56)
         Spacer(minLength: 20)
         Spacer(minLength: 20)
       }.padding(.horizontal, 32)
     } else {
       VStack(spacing: 0) {
-        ScrollViewReader { scroll in
-          ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-              ForEach(store.messages) { message in
-                VStack(alignment: .leading, spacing: 6) {
-                  Eyebrow(text: message.role == "user" ? "You" : "Edge")
-                  Text(rendered(message.text)).font(serif(18)).textSelection(.enabled)
-                }.id(message.id)
-              }
-            }.frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity).padding(32)
-          }
-          .onChange(of: store.messages.last?.text) { _, _ in scroll.scrollTo(store.messages.last?.id, anchor: .bottom) }
-        }
-        composer.padding(.horizontal, 32).padding(.bottom, 20)
+        HStack {
+          Text((chat.workingFolder as NSString).abbreviatingWithTildeInPath).font(mono(11)).foregroundStyle(quiet).lineLimit(1).truncationMode(.middle)
+          Spacer()
+        }.padding(.horizontal, 24).padding(.vertical, 10)
+        line.frame(height: 1)
+        transcript
+        Composer(chat: chat).padding(.horizontal, 32).padding(.bottom, 20)
       }.padding(.top, 20)
     }
   }
 
-  /// Inline Markdown, without the tags a small model sometimes writes around its reasoning.
-  private func rendered(_ text: String) -> AttributedString {
-    let clean = text.replacingOccurrences(of: "<think>", with: "").replacingOccurrences(of: "</think>", with: "")
-    if clean.isEmpty { return "…" }
-    return (try? AttributedString(markdown: clean, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(clean)
-  }
-
-  private var composer: some View {
-    VStack(spacing: 0) {
-      TextField("Ask Edge to do something…", text: $store.draft, axis: .vertical)
-        .textFieldStyle(.plain).font(serif(20, italic: store.draft.isEmpty)).lineLimit(1...4)
-        .padding(.horizontal, 24).padding(.top, 22).frame(minHeight: 96, alignment: .topLeading)
-        .onSubmit(send)
-      line.frame(height: 1)
-      HStack(spacing: 20) {
-        Menu {
-          ForEach(store.installed) { model in Button("\(model.name) \(model.variant)") { store.choose(model.id) } }
-        } label: {
-          Text(store.current.map { "\($0.name) \($0.variant)" } ?? "No model downloaded").font(mono(12))
-        }.menuStyle(.borderlessButton).fixedSize()
-        Spacer()
-        Button(action: store.replying ? store.stopReply : send) {
-          Text(store.replying ? "■" : "↑").font(.system(size: 20)).foregroundStyle(onSignal)
-            .frame(width: 44, height: 44).background(signal, in: RoundedRectangle(cornerRadius: 10))
-        }.buttonStyle(.plain).disabled(store.current == nil).accessibilityLabel(store.replying ? "Stop" : "Send")
-      }.padding(.vertical, 10).padding(.leading, 20).padding(.trailing, 12)
+  private var transcript: some View {
+    ScrollViewReader { scroll in
+      ScrollView {
+        VStack(spacing: 0) {
+          if let view = chat.view {
+            Transcript(chat: chat, view: view) { id in chat.models.first { $0.id == id }?.name ?? id }
+          }
+          Color.clear.frame(height: 1).id("end")
+        }.frame(maxWidth: 760).frame(maxWidth: .infinity).padding(32).background(ScrollWatcher(chat: chat))
+      }
+      // Coming back from another screen builds the view again, which would start at the top.
+      .onAppear {
+        chat.follow = true
+        DispatchQueue.main.async { scroll.scrollTo("end", anchor: .bottom) }
+      }
+      .onChange(of: chat.revision) { _, _ in
+        if chat.follow { scroll.scrollTo("end", anchor: .bottom) }
+      }
     }
-    .frame(maxWidth: 760)
-    .background(RoundedRectangle(cornerRadius: 14).fill(paper))
-    .overlay(RoundedRectangle(cornerRadius: 14).stroke(ink))
-    .background(RoundedRectangle(cornerRadius: 14).fill(line).offset(x: 6, y: 6))
-  }
-
-  private func send() {
-    guard !store.replying else { return }
-    store.send(store.draft)
-    if store.replying { store.draft = "" }
   }
 
   @ViewBuilder private var memory: some View {
-    if let model = store.current {
+    if let model = store.installed.first(where: { $0.id == chat.selected?.id }) ?? store.current {
       let resident = model.residency != "Unloaded" && model.residency != "Failed"
       VStack(spacing: 8) {
         Bar(used: store.usedMemory / store.totalMemory, added: resident ? 0 : model.bytes / store.totalMemory, height: 18)
@@ -90,4 +102,8 @@ struct ChatScreen: View {
       }.frame(maxWidth: 760)
     }
   }
+}
+
+func folderName(_ path: String) -> String {
+  path == NSHomeDirectory() ? "Home" : (path as NSString).lastPathComponent
 }

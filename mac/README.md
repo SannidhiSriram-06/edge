@@ -17,10 +17,20 @@ One screen of the design, built three ways on an M3 Pro, idle for 30 seconds:
 | Blood `pkg/ui` | 64 MB  | 1.5 MB       |
 | Rune           | 101 MB | 29 MB        |
 
+## Agent chat
+
+The service owns the agent and its history; the app sends commands and draws what it is told.
+Full access or Read only and a working folder per chat, saved conversations, Stop and queued
+messages. Measured on an M3 Pro: 63 MB idle, 52-60 MB while a reply streams (peak 231 MB at start).
+
+```sh
+swift test --package-path mac
+```
+
+`mac/record-fixtures.py` records real agent runs as the tests' data, and removes the chats it makes.
+
 ## Not yet ported from the Electron app
 
-- Agent chat: tools, files, permissions per chat, saved history. Chat here is a plain
-  conversation with the model, kept until the app quits.
-- Attachments and document previews.
+- Attachments, `@` mentions, skills and the file side panel. Unread dots.
 - Hugging Face search, sign-in and adding models by link. Search covers the catalog.
-- Per-model settings, memory limits, GPU choice, network access, skills, onboarding, tray icon.
+- Most per-model settings, memory limits, GPU choice, network access, onboarding, tray icon.

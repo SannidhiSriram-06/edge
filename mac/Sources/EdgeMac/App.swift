@@ -4,6 +4,7 @@ import SwiftUI
 
 struct Root: View {
   @ObservedObject var store: Store
+  @ObservedObject var chat: ChatStore
   @AppStorage("appearance") private var appearance = "system"
   @Environment(\.colorScheme) private var scheme
 
@@ -13,12 +14,12 @@ struct Root: View {
       ink.frame(width: 1)
       VStack(spacing: 0) {
         ZStack(alignment: .top) {
-          Backdrop(home: store.screen == .chat && store.messages.isEmpty)
+          Backdrop(home: store.screen == .chat && chat.sessionID == nil)
           switch store.screen {
-          case .chat: ChatScreen(store: store)
+          case .chat: ChatScreen(store: store, chat: chat)
           case .models: ModelsScreen(store: store)
           case .connections: ConnectionsScreen(store: store)
-          case .settings: SettingsScreen(store: store)
+          case .settings: SettingsScreen(store: store, chat: chat)
           }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).clipped()
         line.frame(height: 1)
@@ -26,9 +27,9 @@ struct Root: View {
       }
     }
     .foregroundStyle(ink).background(paper).ignoresSafeArea()
-    .alert("Edge", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
+    .alert("Edge", isPresented: Binding(get: { store.error ?? chat.error != nil }, set: { if !$0 { store.error = nil; chat.error = nil } })) {
       Button("OK") {}
-    } message: { Text(store.error ?? "") }
+    } message: { Text(store.error ?? chat.error ?? "") }
     .task { await store.run() }
     .onAppear { apply(appearance) }
     .onChange(of: appearance) { _, value in apply(value) }
@@ -42,12 +43,13 @@ struct Root: View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 10) { Logo(); Text("Edge").font(serif(30)) }.padding(.bottom, 24)
       line.frame(height: 1)
-      Button { store.newChat() } label: {
+      Button { chat.new(); store.screen = .chat } label: {
         Text("+ New chat").font(.system(size: 14, weight: .semibold)).padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
           .overlay(RoundedRectangle(cornerRadius: 8).stroke(ink)).contentShape(Rectangle())
       }.buttonStyle(.plain).keyboardShortcut("n").padding(.top, 20)
       VStack(spacing: 0) { nav("01", "Chat", .chat); nav("02", "Models", .models); nav("03", "Connections", .connections) }.padding(.top, 24)
-      Spacer()
+      Recents(store: store, chat: chat).padding(.top, 24)
+      Spacer(minLength: 12)
       HStack {
         Button(scheme == .dark ? "Light mode" : "Dark mode") { appearance = scheme == .dark ? "light" : "dark" }
         Spacer()
@@ -83,7 +85,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     window.title = "Edge"
     window.isReleasedWhenClosed = false
     window.minSize = NSSize(width: 1000, height: 700)
-    window.contentView = NSHostingView(rootView: Root(store: store))
+    window.contentView = NSHostingView(rootView: Root(store: store, chat: store.chat))
     window.setFrame(frame, display: true)
     window.makeKeyAndOrderFront(nil)
     NSApp.activate()

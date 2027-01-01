@@ -2,10 +2,8 @@ import SwiftUI
 
 struct SettingsScreen: View {
   @ObservedObject var store: Store
+  @ObservedObject var chat: ChatStore
   @AppStorage("appearance") private var appearance = "system"
-  @AppStorage("thinking") private var thinking = false
-  @AppStorage("temperature") private var temperature = 1.0
-  @AppStorage("maxTokens") private var maxTokens = 32768
 
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
@@ -31,7 +29,7 @@ struct SettingsScreen: View {
               Picker("Theme", selection: $appearance) { Text("System").tag("system"); Text("Light").tag("light"); Text("Dark").tag("dark") }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
-          case "Chat": chat
+          case "Chat": chatRows
           case "Storage":
             row("Models folder", "Downloaded models are kept here.") {
               Button("Show in Finder") { NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".edge/models")) }.buttonStyle(Outlined())
@@ -58,12 +56,11 @@ struct SettingsScreen: View {
     }
   }
 
-  @ViewBuilder private var chat: some View {
-    row("Default permissions", "Applies to new agent sessions, such as from the edge command.") {
-      Button(store.permissions == "full" ? "Full access" : "Read only") {
-        store.permissions = store.permissions == "full" ? "read_only" : "full"
-        store.act("SetDefaultChatMode", ["mode": store.permissions])
-      }.buttonStyle(Outlined())
+  @ViewBuilder private var chatRows: some View {
+    row("Default permissions", "Applies to new chats, and to new agent sessions from the edge command.") {
+      if let mode = chat.defaultMode {
+        Button(mode == .full ? "Full access" : "Read only") { chat.setDefaultMode(mode == .full ? .readOnly : .full) }.buttonStyle(Outlined())
+      }
     }
     row("Tool calls per turn", "Pauses an agent turn after this many tool calls.") {
       Stepper("\(store.toolCalls)", value: Binding(get: { store.toolCalls }, set: {
@@ -77,27 +74,39 @@ struct SettingsScreen: View {
       TextEditor(text: $store.instructions).font(serif(17, italic: true)).scrollContentBackground(.hidden).frame(height: 96).padding(10)
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(ink))
     }.padding(.vertical, 16)
-    Eyebrow(text: "Model defaults").padding(.top, 22).padding(.bottom, 10)
-    ink.frame(height: 1)
-    row("Thinking", "How long the model reasons before answering.") {
-      HStack(spacing: 0) {
-        ForEach([false, true], id: \.self) { on in
-          Button { thinking = on } label: {
-            Text(on ? "High" : "Off").font(.system(size: 13, weight: thinking == on ? .bold : .regular))
-              .frame(width: 72, height: 44).foregroundStyle(thinking == on ? onSignal : ink).background(thinking == on ? signal : paper)
-          }.buttonStyle(.plain)
+    if let model = chat.selected {
+      Eyebrow(text: "Defaults for \(model.name)").padding(.top, 22).padding(.bottom, 10)
+      ink.frame(height: 1)
+      Group {
+        if let current = chat.savedReasoning {
+          row("Thinking", "How long the model reasons before answering.") {
+            HStack(spacing: 0) {
+              ForEach(model.efforts.filter { !model.mandatory || ($0 != "none" && $0 != "off") }, id: \.self) { level in
+                Button { chat.saveReasoning(level) } label: {
+                  Text(level == "none" || level == "off" ? "Off" : level.capitalized).font(.system(size: 13, weight: current == level ? .bold : .regular))
+                    .frame(minWidth: 72, minHeight: 44).foregroundStyle(current == level ? onSignal : ink).background(current == level ? signal : paper)
+                }.buttonStyle(.plain)
+              }
+            }.clipShape(RoundedRectangle(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).stroke(ink))
+          }
         }
-      }.clipShape(RoundedRectangle(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).stroke(ink))
-    }
-    row("Temperature", "Higher is more varied.") {
-      HStack(spacing: 14) {
-        Slider(value: $temperature, in: 0...2, step: 0.1).frame(width: 300).tint(signal)
-        Text(String(format: "%.1f", temperature)).font(mono(13))
-      }
-    }
-    row("Max output tokens", "The longest a single reply can be.") {
-      TextField("32768", value: $maxTokens, format: .number.grouping(.never)).textFieldStyle(.plain).font(mono(13))
-        .padding(.horizontal, 14).frame(width: 120, height: 44).overlay(RoundedRectangle(cornerRadius: 8).stroke(ink))
+        row("Temperature", "Higher is more varied. Also applies to the local API and connected agents.") {
+          HStack(spacing: 14) {
+            Slider(value: $chat.temperatureShown, in: 0...2) { moving in
+              if !moving { chat.setTemperature(chat.temperatureShown) }
+            }.frame(width: 240).tint(signal)
+            Text(chat.temperature == nil ? "Model default" : String(format: "%.1f", chat.temperatureShown)).font(mono(13))
+            if chat.temperature != nil { Button("Reset") { chat.setTemperature(nil) } }
+          }
+        }
+        row("Max output tokens", "The longest a single reply can be. Empty uses the model's own.") {
+          TextField("Model default", text: $chat.maxTokensShown, onEditingChanged: { editing in if !editing { chat.saveMaxTokens() } })
+            .textFieldStyle(.plain).font(mono(13))
+            .onSubmit { chat.saveMaxTokens() }
+            .onDisappear { chat.saveMaxTokens() }
+            .padding(.horizontal, 14).frame(width: 140, height: 44).overlay(RoundedRectangle(cornerRadius: 8).stroke(ink))
+        }
+      }.task(id: model.id) { await chat.loadSettings() }
     }
   }
 }
