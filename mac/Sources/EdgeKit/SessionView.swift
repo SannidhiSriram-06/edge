@@ -13,7 +13,10 @@ private func unknown(_ tag: String, _ decoder: Decoder) -> DecodingError {
   .dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "unknown type \(tag)"))
 }
 
-public struct TimeSpan: Decodable, Equatable, Sendable { public let started: Double, ended: Double }
+public struct TimeSpan: Decodable, Equatable, Sendable {
+  public let started: Double, ended: Double
+  public init(started: Double, ended: Double) { (self.started, self.ended) = (started, ended) }
+}
 
 public struct SessionView: Decodable, Sendable {
   public struct Config: Decodable, Sendable { public let model: String?, reasoningEffort: String?, mode: Mode, cwd: String? }
@@ -134,6 +137,7 @@ public struct OutputPart: Decodable, Equatable, Sendable {
   public enum Kind: String, Decodable, Sendable { case text, reasoning }
   public let kind: Kind, text: String, time: TimeSpan
   private enum CodingKeys: String, CodingKey { case kind = "_tag", text, time }
+  public init(kind: Kind, text: String, time: TimeSpan) { (self.kind, self.text, self.time) = (kind, text, time) }
 }
 
 public enum StepOutcome: Decodable, Equatable, Sendable {
