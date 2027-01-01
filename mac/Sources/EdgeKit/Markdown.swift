@@ -24,7 +24,7 @@ public func blocks(_ markdown: String) -> [Block] {
       } else {
         fence!.lines.append(line)
       }
-    } else if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+    } else if trimmed.hasPrefix("~~~") || (trimmed.hasPrefix("```") && !trimmed.drop { $0 == "`" }.contains("`")) {
       flush()
       let mark = String(trimmed.prefix { $0 == trimmed.first })
       fence = (mark, trimmed.dropFirst(mark.count).trimmingCharacters(in: .whitespaces), [])

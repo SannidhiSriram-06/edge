@@ -74,7 +74,6 @@ struct Root: View {
 final class Delegate: NSObject, NSApplicationDelegate {
   let store: Store
   var window: NSWindow!
-  private var scrolling: Any?
   init(store: Store) { self.store = store }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -90,11 +89,6 @@ final class Delegate: NSObject, NSApplicationDelegate {
     window.setFrame(frame, display: true)
     window.makeKeyAndOrderFront(nil)
     NSApp.activate()
-    // Scrolling up is the person reading: the transcript stops following until they return to its end.
-    scrolling = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [store] event in
-      if event.scrollingDeltaY > 0 { MainActor.assumeIsolated { store.chat.follow = false } }
-      return event
-    }
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
     window.makeKeyAndOrderFront(nil); return false

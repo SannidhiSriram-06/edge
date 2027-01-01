@@ -88,6 +88,7 @@ public func withTemperature(_ sampling: JSON, _ temperature: Double?) -> JSON {
 /// What is typed but not sent, one for each conversation and one for a new chat.
 public struct Drafts: Sendable {
   private var texts: [String: String] = [:]
+  private var unsent: [String: (text: String, ids: SentIDs)] = [:]
   public init() {}
 
   public subscript(chat: String?) -> String {
@@ -95,7 +96,53 @@ public struct Drafts: Sendable {
     set { texts[chat ?? ""] = newValue.isEmpty ? nil : newValue }
   }
 
+  /// A send whose answer never came may have arrived. The same words sent again keep the same ids, which
+  /// the service takes only once.
+  public mutating func failed(_ text: String, in chat: String?, as ids: SentIDs) {
+    unsent[chat ?? ""] = (text, ids)
+    restore([[.text(text)]], into: chat)
+  }
+
+  public func ids(for text: String, in chat: String?) -> SentIDs? {
+    unsent[chat ?? ""].flatMap { $0.text == text ? $0.ids : nil }
+  }
+
+  public mutating func sent(in chat: String?) { unsent[chat ?? ""] = nil }
+
   public mutating func restore(_ messages: [[Part]], into chat: String?) {
     self[chat] = restored(messages, before: self[chat])
   }
+}
+
+public enum TokenLimit: Equatable, Sendable { case modelDefault, limit(Int), invalid }
+
+/// What was typed as the longest reply. Nothing is the model's own limit.
+public func tokenLimit(_ typed: String) -> TokenLimit {
+  let digits = typed.filter { !$0.isWhitespace && $0 != "," && $0 != "_" }
+  if digits.isEmpty { return .modelDefault }
+  guard let value = Int(digits), (1...2_000_000).contains(value) else { return .invalid }
+  return .limit(value)
+}
+
+/// Whether the transcript keeps to its end after the view moved from `from` to `to`: yes at the end,
+/// no once the reader moves up, and unchanged when only the content grew.
+public func follows(was: Bool, from: Double, to: Double, visible: Double, content: Double) -> Bool {
+  if to + visible >= content - 32 { return true }
+  return to < from ? false : was
+}
+
+public func modelLabel(_ selected: String?, available: Int) -> String {
+  selected ?? (available == 0 ? "No model downloaded" : "Choose a model")
+}
+
+/// What to say about the attachments of messages coming back to the composer, which holds only text.
+public func leftBehind(_ messages: [[Part]]) -> String? {
+  let files = messages.flatMap { $0 }.compactMap { if case .file(let name) = $0 { name } else { nil as String? } }
+  return files.isEmpty ? nil : "Attachments can't be added from this app yet, so these were left out: \(files.joined(separator: ", "))."
+}
+
+/// The conversation and message ids a send used.
+public struct SentIDs: Equatable, Sendable {
+  public let session: String, message: String
+  public init(session: String, message: String) { (self.session, self.message) = (session, message) }
 }

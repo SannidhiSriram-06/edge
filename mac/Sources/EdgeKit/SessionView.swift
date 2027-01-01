@@ -252,15 +252,20 @@ public struct SessionMirror: Sendable {
   private mutating func forget() { entries = Array(repeating: nil, count: stored.count) }
 
   private mutating func touched(_ op: PatchOp) {
-    let path = op.path
-    if op.op == "move" { return forget() }
+    let path: [PathKey], inserted: Bool, removed: Bool
+    switch op {
+    case .add(let at, _): (path, inserted, removed) = (at, true, false)
+    case .replace(let at, _): (path, inserted, removed) = (at, false, false)
+    case .remove(let at): (path, inserted, removed) = (at, false, true)
+    case .move: return forget()
+    }
     // The whole list, or something holding it, changed.
     if path.isEmpty || (path[0] == .key("transcript") && (path.count == 1 || (path.count == 2 && path[1] == .key("entries")))) {
       return forget()
     }
     guard path.count > 2, path[0] == .key("transcript"), path[1] == .key("entries"), case .index(let index) = path[2] else { return }
-    if path.count == 3 && op.op == "add" { entries.insert(nil, at: index) }
-    else if path.count == 3 && op.op == "remove" { entries.remove(at: index) }
+    if path.count == 3 && inserted { entries.insert(nil, at: index) }
+    else if path.count == 3 && removed { entries.remove(at: index) }
     else if index == entries.count { entries.append(nil) }
     else { entries[index] = nil }
   }

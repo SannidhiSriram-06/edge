@@ -100,8 +100,10 @@ struct SettingsScreen: View {
           }
         }
         row("Max output tokens", "The longest a single reply can be. Empty uses the model's own.") {
-          TextField("Model default", text: $chat.maxTokensShown).textFieldStyle(.plain).font(mono(13))
+          TextField("Model default", text: $chat.maxTokensShown, onEditingChanged: { editing in if !editing { chat.saveMaxTokens() } })
+            .textFieldStyle(.plain).font(mono(13))
             .onSubmit { chat.saveMaxTokens() }
+            .onDisappear { chat.saveMaxTokens() }
             .padding(.horizontal, 14).frame(width: 140, height: 44).overlay(RoundedRectangle(cornerRadius: 8).stroke(ink))
         }
       }.task(id: model.id) { await chat.loadSettings() }

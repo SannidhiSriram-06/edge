@@ -19,7 +19,7 @@ struct PatchTests {
     (#"["a"]"#, #"[{"op":"add","path":[1],"value":"b"}]"#, #"["a","b"]"#),
     (#"{"a":1,"b":2}"#, #"[{"op":"remove","path":["a"]}]"#, #"{"b":2}"#),
     (#"[1,2,3]"#, #"[{"op":"remove","path":[1]}]"#, #"[1,3]"#),
-    (#"{"a":[1]}"#, #"[{"op":"move","from":["a"],"path":["b"]}]"#, #"{"b":[1]}"#),
+    (#"{"a":[1]}"#, #"[{"op":"move","from":["a"],"to":["b"]}]"#, #"{"b":[1]}"#),
     (#"{"a":1}"#, #"[{"op":"replace","path":[],"value":null}]"#, "null"),
   ]) func applies(_ tree: String, _ patch: String, _ result: String) throws {
     #expect(try patched(tree, patch) == json(result))

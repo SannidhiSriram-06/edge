@@ -146,16 +146,19 @@ final class ChatStore: ObservableObject {
     renaming = nil
   }
 
+  /// The chat stays open until the service has removed it.
   func remove(_ chat: Recent) {
-    if chat.id == sessionID { new() }
-    run("RemoveSession", ["sessionId": chat.id])
+    run("RemoveSession", ["sessionId": chat.id]) { [self] in
+      if chat.id == sessionID { new() }
+    }
   }
 
   /// A command on the list, which holds whichever chat is shown.
-  private func run(_ tag: String, _ payload: [String: Any]) {
+  private func run(_ tag: String, _ payload: [String: Any], then: @escaping () -> Void = {}) {
     Task {
       do {
         _ = try await service.call(tag, payload)
+        then()
       } catch {
         self.error = error.localizedDescription
       }
@@ -227,11 +230,18 @@ final class ChatStore: ObservableObject {
 
   func saveReasoning(_ level: String) { saveDefaults(reasoningEffort: level, maxOutputTokens: savedMaxTokens) }
 
-  /// An empty field goes back to the model's own limit.
+  /// An empty field goes back to the model's own limit; anything that isn't a limit is put back.
   func saveMaxTokens() {
-    let value = Int(maxTokensShown).map { min(max($0, 1), 2_000_000) }
+    let value: Int?
+    switch tokenLimit(maxTokensShown) {
+    case .modelDefault: value = nil
+    case .limit(let limit): value = limit
+    case .invalid:
+      maxTokensShown = savedMaxTokens.map(String.init) ?? ""
+      return
+    }
     maxTokensShown = value.map(String.init) ?? ""
-    saveDefaults(reasoningEffort: storedReasoning, maxOutputTokens: value)
+    if value != savedMaxTokens { saveDefaults(reasoningEffort: storedReasoning, maxOutputTokens: value) }
   }
 
   private func save(_ tag: String, _ payload: [String: Any]) {
@@ -285,8 +295,9 @@ final class ChatStore: ObservableObject {
   func send() {
     let origin = sessionID, text = composing.drafts[origin]
     guard canSend(text), let selected else { return }
-    let id = origin ?? newID(), opened = shown
-    let payload = sendPayload(session: id, message: newID(), text: text, mode: mode, cwd: workingFolder,
+    let ids = composing.drafts.ids(for: text, in: origin) ?? SentIDs(session: origin ?? newID(), message: newID())
+    let id = ids.session, opened = shown
+    let payload = sendPayload(session: id, message: ids.message, text: text, mode: mode, cwd: workingFolder,
       model: selected.id, reasoningEffort: reasoning, saved: saved[selected.id])
     composing.drafts[origin] = ""
     sending = true
@@ -294,6 +305,7 @@ final class ChatStore: ObservableObject {
     Task {
       do {
         _ = try await service.call("SendMessage", payload)
+        composing.drafts.sent(in: origin)
         // What was typed meanwhile goes with the chat it was typed in.
         if origin == nil && opened == shown {
           composing.drafts[id] = composing.drafts[nil]
@@ -302,7 +314,7 @@ final class ChatStore: ObservableObject {
         if opened == shown { sending = false; open(id) }
       } catch {
         self.error = error.localizedDescription
-        composing.drafts.restore([[.text(text)]], into: origin)
+        composing.drafts.failed(text, in: origin, as: ids)
         if opened == shown { sending = false }
       }
     }
@@ -329,7 +341,9 @@ final class ChatStore: ObservableObject {
     guard let sessionID, let turn = view?.activeTurnId else { return }
     // The messages are withdrawn by now, so they return to their chat even if another is shown.
     command("StopTurn", ["sessionId": sessionID, "turnId": turn]) { [self] returned in
-      composing.drafts.restore(returned.array.map(Self.parts), into: sessionID)
+      let messages = returned.array.map(Self.parts)
+      composing.drafts.restore(messages, into: sessionID)
+      if let left = leftBehind(messages) { error = left }
     }
   }
 
@@ -367,6 +381,12 @@ final class ChatStore: ObservableObject {
 
   func setMode(_ mode: Mode) {
     if sessionID == nil { newMode = mode } else { change(["field": "mode", "mode": mode.rawValue]) }
+  }
+
+  /// The model new chats start with. The open chat keeps its own.
+  func prefer(_ id: String) {
+    model = id
+    if sessionID == nil { newEffort = nil }
   }
 
   func setModel(_ id: String) {

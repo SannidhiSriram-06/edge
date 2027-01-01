@@ -9,21 +9,22 @@ public enum PathKey: Decodable, Equatable, Sendable {
   }
 }
 
-/// A change the service sends to a watched view.
-public struct PatchOp: Decodable, Equatable, Sendable {
-  public let op: String
-  public let path: [PathKey]
-  public let value: JSON?
-  public let from: [PathKey]?
+/// A change the service sends to a watched view: `PatchOp` of `schemas/session.ts`.
+public enum PatchOp: Decodable, Equatable, Sendable {
+  case add([PathKey], JSON), replace([PathKey], JSON), remove([PathKey]), move(from: [PathKey], to: [PathKey])
 
-  private enum Keys: String, CodingKey { case op, path, value, from }
+  private enum Keys: String, CodingKey { case op, path, value, from, to }
   public init(from decoder: Decoder) throws {
     let object = try decoder.container(keyedBy: Keys.self)
-    op = try object.decode(String.self, forKey: .op)
-    path = try object.decode([PathKey].self, forKey: .path)
-    // A value of null is a value: `decodeIfPresent` would drop it.
-    value = object.contains(.value) ? try object.decode(JSON.self, forKey: .value) : nil
-    from = try object.decodeIfPresent([PathKey].self, forKey: .from)
+    func path(_ key: Keys) throws -> [PathKey] { try object.decode([PathKey].self, forKey: key) }
+    switch try object.decode(String.self, forKey: .op) {
+    case "add": self = .add(try path(.path), try object.decode(JSON.self, forKey: .value))
+    case "replace": self = .replace(try path(.path), try object.decode(JSON.self, forKey: .value))
+    case "remove": self = .remove(try path(.path))
+    case "move": self = .move(from: try path(.from), to: try path(.to))
+    case let other:
+      throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "unknown patch \(other)"))
+    }
   }
 }
 
@@ -31,18 +32,13 @@ public struct PatchError: Error, Equatable { public let message: String }
 
 public func apply(_ ops: [PatchOp], to tree: inout JSON) throws {
   for op in ops {
-    switch op.op {
-    case "add", "replace":
-      guard let value = op.value else { throw PatchError(message: "\(op.op) without a value") }
-      try change(&tree, op.path[...], .set(value, inserting: op.op == "add"))
-    case "remove":
-      try change(&tree, op.path[...], .remove)
-    case "move":
-      guard let from = op.from else { throw PatchError(message: "move without a source") }
+    switch op {
+    case .add(let path, let value): try change(&tree, path[...], .set(value, inserting: true))
+    case .replace(let path, let value): try change(&tree, path[...], .set(value, inserting: false))
+    case .remove(let path): try change(&tree, path[...], .remove)
+    case .move(let from, let to):
       let value = try change(&tree, from[...], .remove)
-      try change(&tree, op.path[...], .set(value, inserting: true))
-    default:
-      throw PatchError(message: "unknown patch \(op.op)")
+      try change(&tree, to[...], .set(value, inserting: true))
     }
   }
 }

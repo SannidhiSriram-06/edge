@@ -2,9 +2,38 @@ import AppKit
 import EdgeKit
 import SwiftUI
 
-private struct Bottom: PreferenceKey {
-  static let defaultValue: CGFloat = 0
-  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+/// Watches the scroll view it is placed in: the wheel, the scroller and the keyboard all move its
+/// clip view.
+private struct ScrollWatcher: NSViewRepresentable {
+  let chat: ChatStore
+
+  final class Watcher: NSView {
+    weak var chat: ChatStore?
+    private var observer: NSObjectProtocol?
+    private var last = 0.0
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let observer { NotificationCenter.default.removeObserver(observer) }
+      observer = nil
+      guard window != nil, let clip = enclosingScrollView?.contentView else { return }
+      clip.postsBoundsChangedNotifications = true
+      observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, let chat = self.chat, let document = clip.documentView else { return }
+          chat.follow = follows(was: chat.follow, from: self.last, to: clip.bounds.minY, visible: clip.bounds.height, content: document.frame.height)
+          self.last = clip.bounds.minY
+        }
+      }
+    }
+  }
+
+  func makeNSView(context: Context) -> Watcher {
+    let view = Watcher()
+    view.chat = chat
+    return view
+  }
+  func updateNSView(_ view: Watcher, context: Context) { view.chat = chat }
 }
 
 struct ChatScreen: View {
@@ -39,25 +68,22 @@ struct ChatScreen: View {
   }
 
   private var transcript: some View {
-    GeometryReader { outer in
-      ScrollViewReader { scroll in
-        ScrollView {
-          VStack(spacing: 0) {
-            if let view = chat.view {
-              Transcript(chat: chat, view: view) { id in chat.models.first { $0.id == id }?.name ?? id }
-            }
-            Color.clear.frame(height: 1).id("end").background(GeometryReader { end in
-              Color.clear.preference(key: Bottom.self, value: end.frame(in: .named("transcript")).maxY)
-            })
-          }.frame(maxWidth: 760).frame(maxWidth: .infinity).padding(32)
-        }
-        .coordinateSpace(name: "transcript")
-        .onPreferenceChange(Bottom.self) { bottom in
-          if bottom - outer.size.height < 64 { chat.follow = true }
-        }
-        .onChange(of: chat.revision) { _, _ in
-          if chat.follow { scroll.scrollTo("end", anchor: .bottom) }
-        }
+    ScrollViewReader { scroll in
+      ScrollView {
+        VStack(spacing: 0) {
+          if let view = chat.view {
+            Transcript(chat: chat, view: view) { id in chat.models.first { $0.id == id }?.name ?? id }
+          }
+          Color.clear.frame(height: 1).id("end")
+        }.frame(maxWidth: 760).frame(maxWidth: .infinity).padding(32).background(ScrollWatcher(chat: chat))
+      }
+      // Coming back from another screen builds the view again, which would start at the top.
+      .onAppear {
+        chat.follow = true
+        DispatchQueue.main.async { scroll.scrollTo("end", anchor: .bottom) }
+      }
+      .onChange(of: chat.revision) { _, _ in
+        if chat.follow { scroll.scrollTo("end", anchor: .bottom) }
       }
     }
   }

@@ -26,7 +26,7 @@
 - One call: `POST /rpc`, ndjson, header `x-magnitude-acn-id`; request `{"_tag":"Request","id":"1","tag":T,"payload":P,"headers":[]}`.
 - Streams answer `{"_tag":"Chunk","values":[…]}`. `WatchSession` and `StreamChanges` values are `{"_tag":"payload","payload":V}`, `{"_tag":"keepalive"}` (every 5 s) or `{"_tag":"terminated"}`.
 - Inside a payload, unions are tagged by `type` (`{"type":"state","view":…}`, `{"type":"patch","ops":[…]}`, `{"type":"removed"}`). Absent keys mean no value. Times are epoch milliseconds.
-- Patch ops are `{"op":"add|replace|remove","path":[String|Int],"value":…}` and `{"op":"move","from":[…],"path":[…]}`. `replace` on a missing key adds it. A union changing case arrives as a replace of the whole object.
+- Patch ops are `{"op":"add|replace|remove","path":[String|Int],"value":…}` and `{"op":"move","from":[…],"to":[…]}`. `replace` on a missing key adds it. A union changing case arrives as a replace of the whole object.
 - Model ids from `ListServableModels` (`{"data":[…]}`) and `GetModelCatalog` are the same strings.
 - Session and message ids: 12 lowercase letters and digits, starting with a letter, made by the app.
 

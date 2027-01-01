@@ -87,7 +87,7 @@ struct ModelsScreen: View {
     case "Ready": Button("Stop") { store.act("StopActiveLocalModel", [:]) }.buttonStyle(Outlined())
     case "Requested", "Loading": Text("Loading…").font(mono(12))
     case "Stopping": Text("Stopping…").font(mono(12))
-    default: Button("Load") { store.chat.setModel(model.id); store.act("LoadLocalModel", ["modelId": model.id]) }.buttonStyle(Outlined(filled: store.current?.id == model.id))
+    default: Button("Load") { store.chat.prefer(model.id); store.act("LoadLocalModel", ["modelId": model.id]) }.buttonStyle(Outlined(filled: store.current?.id == model.id))
     }
   }
 

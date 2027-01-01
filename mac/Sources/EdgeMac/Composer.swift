@@ -24,7 +24,9 @@ struct Composer: View {
           Text(composed(message.parts).replacingOccurrences(of: "\n", with: " ")).font(.system(size: 13)).lineLimit(1)
           Spacer()
           if chat.running { Button("Send now") { chat.sendNow(message.id) } }
-          Button("Edit") { chat.edit(message.id) }
+          // Editing would return only its words, so a message with files stays queued.
+          Button("Edit") { chat.edit(message.id) }.disabled(leftBehind([message.parts]) != nil)
+            .help(leftBehind([message.parts]) == nil ? "" : "This message has attachments, which can't be edited here.")
         }.padding(.horizontal, 14).padding(.vertical, 8).background(wash, in: RoundedRectangle(cornerRadius: 8))
       }
       box
@@ -49,7 +51,7 @@ struct Composer: View {
         }
       line.frame(height: 1)
       HStack(spacing: 18) {
-        menu(chat.selected?.name ?? "No model downloaded") {
+        menu(modelLabel(chat.selected?.name, available: chat.models.count)) {
           ForEach(chat.models) { model in Button(model.name) { chat.setModel(model.id) } }
         }
         if let selected = chat.selected, let reasoning = chat.reasoning {

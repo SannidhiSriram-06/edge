@@ -39,6 +39,8 @@ public struct ServiceFailure: LocalizedError, Equatable, Sendable {
     "SessionStorageFailed.unwritable": "This change could not be saved to conversation history.",
     "SessionStorageFailed.newer_version": "This conversation was saved by a newer Edge version. Update Edge to open it.",
     "SessionStorageFailed.unrecognized_format": "This conversation's file is not in a format Edge recognizes.",
+    "ModelDefaultsFailed.unreadable": "Saved model defaults could not be read. Check access to the Edge configuration.",
+    "ModelDefaultsFailed.unwritable": "Model defaults could not be saved. Check access to the Edge configuration and try again.",
   ]
 }
 
