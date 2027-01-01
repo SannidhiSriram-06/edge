@@ -1,0 +1,180 @@
+import EdgeKit
+import Foundation
+
+/// A model the agent can run on, from `ListServableModels`.
+struct Servable: Identifiable, Equatable {
+  let id: String, name: String, efforts: [String], mandatory: Bool, defaultEffort: String?
+
+  init(_ model: J) {
+    let reasoning = model["reasoning"]
+    id = model["id"].string
+    name = model["name"].string
+    efforts = reasoning["supported_efforts"].array.map(\.string)
+    mandatory = reasoning["mandatory"].bool
+    defaultEffort = reasoning["default_effort"].exists ? reasoning["default_effort"].string : nil
+  }
+}
+
+/// The open conversation and the one being written. The service owns both the agent and the history.
+@MainActor
+final class ChatStore: ObservableObject {
+  private let service: Service
+  @Published private(set) var sessionID: String?
+  @Published private(set) var view: SessionView?
+  @Published var draft = ""
+  @Published private(set) var sending = false
+  @Published var error: String?
+  @Published private(set) var models: [Servable] = []
+  @Published private(set) var saved: JSON = .object([:])
+  /// What a new chat will start with.
+  @Published private var newMode: Mode?
+  @Published private var defaultMode: Mode?
+  @Published private var newEffort: String?
+  @Published var folder: String { didSet { UserDefaults.standard.set(folder, forKey: "folder") } }
+  @Published var model = UserDefaults.standard.string(forKey: "model") ?? "" {
+    didSet { UserDefaults.standard.set(model, forKey: "model") }
+  }
+  private var watching: Task<Void, Never>?
+  /// Raised whenever another conversation is shown, so a late answer can tell.
+  private var shown = 0
+
+  init(service: Service) {
+    self.service = service
+    var directory: ObjCBool = false
+    let last = UserDefaults.standard.string(forKey: "folder") ?? ""
+    folder = FileManager.default.fileExists(atPath: last, isDirectory: &directory) && directory.boolValue ? last : NSHomeDirectory()
+  }
+
+  var mode: Mode { sessionID == nil ? newMode ?? defaultMode ?? .readOnly : view?.config.mode ?? .readOnly }
+  var running: Bool { view?.session.running ?? false }
+  var workingFolder: String { view?.session.cwd ?? folder }
+  var selected: Servable? {
+    let wanted = view?.config.model ?? view?.model ?? model
+    return models.first { $0.id == wanted } ?? (sessionID == nil ? models.first : nil)
+  }
+  var reasoning: String? {
+    guard let selected else { return nil }
+    let stored = saved[selected.id]?["reasoningEffort"]
+    var fallback = selected.defaultEffort
+    if case .string(let value)? = stored { fallback = value }
+    return effort(offered: selected.efforts, mandatory: selected.mandatory,
+      selected: sessionID == nil ? newEffort : view?.config.reasoningEffort, fallback: fallback)
+  }
+  var canSend: Bool {
+    !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && selected != nil && !sending && (sessionID == nil || view != nil)
+  }
+
+  /// Reads what can change behind the app's back.
+  func refresh() async throws {
+    models = try await service.call("ListServableModels")["data"].array.map(Servable.init)
+    saved = try await service.value("ListModelDefaults")
+    defaultMode = Mode(rawValue: try await service.call("GetDefaultChatMode").string)
+  }
+
+  func open(_ id: String) {
+    guard id != sessionID else { return }
+    new()
+    sessionID = id
+    let opened = shown
+    watching = Task {
+      var mirror = SessionMirror()
+      do {
+        for try await value in service.stream("WatchSession", ["sessionId": id]) {
+          if opened != shown { return }
+          do {
+            view = try mirror.receive(JSONDecoder().decode(WatchEvent.self, from: JSONEncoder().encode(value)))
+          } catch {
+            // The service speaks this version, so an update that can't be read is a bug.
+            preconditionFailure("unreadable session update: \(error)")
+          }
+          if view == nil { new(); return }
+        }
+      } catch {
+        if opened != shown { return }
+        if (error as? ServiceFailure)?.tag == "SessionNotFound" { new() }
+        self.error = error.localizedDescription
+      }
+    }
+  }
+
+  /// Leaves the open conversation for an empty one.
+  func new() {
+    watching?.cancel()
+    shown += 1
+    (sessionID, view, newMode, newEffort, sending) = (nil, nil, nil, nil, false)
+  }
+
+  func send() {
+    guard canSend, let selected else { return }
+    let text = draft, id = sessionID ?? newID(), opened = shown
+    let payload = sendPayload(session: id, message: newID(), text: text, mode: mode, cwd: workingFolder,
+      model: selected.id, reasoningEffort: reasoning, saved: saved[selected.id])
+    draft = ""
+    sending = true
+    Task {
+      do {
+        _ = try await service.call("SendMessage", payload)
+        if opened == shown { sending = false; open(id) }
+      } catch {
+        self.error = error.localizedDescription
+        if opened == shown { sending = false; draft = restored([[.text(text)]], before: draft) }
+      }
+    }
+  }
+
+  private func command(_ tag: String, _ payload: [String: Any], then: @escaping (J) -> Void = { _ in }) {
+    let opened = shown
+    Task {
+      do {
+        let answer = try await service.call(tag, payload)
+        if opened == shown { then(answer) }
+      } catch {
+        self.error = error.localizedDescription
+      }
+    }
+  }
+
+  private static func parts(_ message: J) -> [Part] {
+    guard let raw = message["parts"].raw, let data = try? JSONSerialization.data(withJSONObject: raw),
+      let parts = try? JSONDecoder().decode([Part].self, from: data)
+    else { preconditionFailure("unreadable withdrawn message") }
+    return parts
+  }
+
+  func stop() {
+    guard let sessionID, let turn = view?.activeTurnId else { return }
+    command("StopTurn", ["sessionId": sessionID, "turnId": turn]) { [self] returned in
+      draft = restored(returned.array.map(Self.parts), before: draft)
+    }
+  }
+
+  func sendNow(_ message: String) {
+    if let sessionID { command("SendNow", ["sessionId": sessionID, "messageId": message]) }
+  }
+
+  func edit(_ message: String) {
+    if let sessionID {
+      command("WithdrawMessage", ["sessionId": sessionID, "messageId": message]) { [self] returned in
+        draft = restored([Self.parts(returned)], before: draft)
+      }
+    }
+  }
+
+  private func change(_ change: [String: Any]) {
+    if let sessionID { command("SetSessionConfig", ["sessionId": sessionID, "change": change]) }
+  }
+
+  func setMode(_ mode: Mode) {
+    if sessionID == nil { newMode = mode } else { change(["field": "mode", "mode": mode.rawValue]) }
+  }
+
+  func setModel(_ id: String) {
+    model = id
+    newEffort = nil
+    change(["field": "model", "model": id])
+  }
+
+  func setEffort(_ level: String) {
+    if sessionID == nil { newEffort = level } else { change(["field": "reasoningEffort", "reasoningEffort": level]) }
+  }
+}

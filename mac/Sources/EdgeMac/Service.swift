@@ -110,6 +110,12 @@ actor Service {
     throw ServiceError(message: "\(tag): the service closed the connection.")
   }
 
+  /// A call's answer as the JSON tree it is.
+  func value(_ tag: String) async throws -> JSON {
+    let answer = try await call(tag)
+    return try JSONDecoder().decode(JSON.self, from: JSONSerialization.data(withJSONObject: answer.raw ?? NSNull(), options: .fragmentsAllowed))
+  }
+
   /// Every value of a subscription, across reconnections.
   nonisolated func stream(_ tag: String, _ payload: [String: Any] = [:]) -> AsyncThrowingStream<JSON, Error> {
     do {
