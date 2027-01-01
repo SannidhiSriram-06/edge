@@ -62,3 +62,25 @@ public func grouped(_ sessions: [Recent], home: String) -> [RecentFolder] {
   }
   return order.map { RecentFolder(folder: $0, label: $0 == trimmed(home) ? "Home" : baseName($0), sessions: folders[$0]!) }
 }
+
+/// A model's saved defaults with its reasoning level and output limit changed, and everything else kept.
+/// `sampling` is what is in force now: saving defaults replaces the model's sampling with theirs.
+public func modelDefaults(_ current: JSON?, sampling: JSON, reasoningEffort: String?, maxOutputTokens: Int?) -> JSON {
+  var settings: [String: JSON] = ["stop": .array([])]
+  if case .object(let saved)? = current?["settings"] { settings = saved }
+  var now: [String: JSON] = [:]
+  if case .object(let values) = sampling { now = values }
+  for key in ["temperature", "topP", "topK", "minP", "repetitionPenalty", "presencePenalty", "frequencyPenalty"] { settings[key] = now[key] }
+  settings["maxOutputTokens"] = maxOutputTokens.map { .number(Double($0)) }
+  var defaults: [String: JSON] = ["settings": .object(settings)]
+  defaults["reasoningEffort"] = reasoningEffort.map(JSON.string)
+  return .object(defaults)
+}
+
+/// A model's sampling with its temperature changed; none leaves the model's own.
+public func withTemperature(_ sampling: JSON, _ temperature: Double?) -> JSON {
+  var values: [String: JSON] = [:]
+  if case .object(let current) = sampling { values = current }
+  values["temperature"] = temperature.map(JSON.number)
+  return .object(values)
+}

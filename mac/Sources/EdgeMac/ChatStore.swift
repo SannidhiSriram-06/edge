@@ -40,6 +40,12 @@ final class ChatStore: ObservableObject {
   @Published var removing: Recent?
   private var wanted = 30
   private var changes: Task<Void, Never>?
+  /// The settings screen's controls for the selected model. Its temperature is none while the model's own applies.
+  @Published private(set) var temperature: Double?
+  @Published var temperatureShown = 1.0
+  @Published var maxTokensShown = ""
+  private var sampling: JSON = .object([:])
+  private var settingsModel: String?
   /// What a new chat will start with.
   @Published private var newMode: Mode?
   @Published private var defaultMode: Mode?
@@ -144,6 +150,88 @@ final class ChatStore: ObservableObject {
         self.error = error.localizedDescription
       }
       try? await list()
+    }
+  }
+
+  /// What is saved for the selected model.
+  private var savedHere: JSON? { selected.flatMap { saved[$0.id] } }
+  var savedReasoning: String? {
+    guard let selected else { return nil }
+    var stored: String?
+    if case .string(let value)? = savedHere?["reasoningEffort"] { stored = value }
+    return effort(offered: selected.efforts, mandatory: selected.mandatory, selected: stored, fallback: selected.defaultEffort)
+  }
+  private var savedMaxTokens: Int? {
+    if case .number(let value)? = savedHere?["settings"]?["maxOutputTokens"] { return Int(value) }
+    return nil
+  }
+
+  func loadSettings() async {
+    guard let id = selected?.id else { return }
+    do {
+      saved = try await service.value("ListModelDefaults")
+      sampling = try await readSampling(id)
+      settingsModel = id
+      showSampling()
+      maxTokensShown = savedMaxTokens.map(String.init) ?? ""
+    } catch {
+      self.error = error.localizedDescription
+    }
+  }
+
+  private func readSampling(_ id: String) async throws -> JSON {
+    let answer = try await service.call("GetModelSampling", ["modelId": id])
+    return try JSONDecoder().decode(JSON.self, from: JSONSerialization.data(withJSONObject: answer["sampling"].raw ?? [String: Any]()))
+  }
+
+  private func showSampling() {
+    if case .number(let value)? = sampling["temperature"] { temperature = value } else { temperature = nil }
+    temperatureShown = temperature ?? 1
+  }
+
+  func setTemperature(_ value: Double?) {
+    guard let id = settingsModel else { return }
+    sampling = withTemperature(sampling, value.map { ($0 * 10).rounded() / 10 })
+    showSampling()
+    save("SetModelSampling", ["modelId": id, "sampling": sampling.foundation])
+  }
+
+  private func saveDefaults(reasoningEffort: String?, maxOutputTokens: Int?) {
+    guard let id = selected?.id else { return }
+    Task {
+      do {
+        let defaults = modelDefaults(saved[id], sampling: try await readSampling(id), reasoningEffort: reasoningEffort, maxOutputTokens: maxOutputTokens)
+        _ = try await service.call("SaveModelDefaults", ["model": id, "defaults": defaults.foundation])
+        saved = try await service.value("ListModelDefaults")
+      } catch {
+        self.error = error.localizedDescription
+        await loadSettings()
+      }
+    }
+  }
+
+  private var storedReasoning: String? {
+    if case .string(let value)? = savedHere?["reasoningEffort"] { return value }
+    return nil
+  }
+
+  func saveReasoning(_ level: String) { saveDefaults(reasoningEffort: level, maxOutputTokens: savedMaxTokens) }
+
+  /// An empty field goes back to the model's own limit.
+  func saveMaxTokens() {
+    let value = Int(maxTokensShown).map { min(max($0, 1), 2_000_000) }
+    maxTokensShown = value.map(String.init) ?? ""
+    saveDefaults(reasoningEffort: storedReasoning, maxOutputTokens: value)
+  }
+
+  private func save(_ tag: String, _ payload: [String: Any]) {
+    Task {
+      do {
+        _ = try await service.call(tag, payload)
+      } catch {
+        self.error = error.localizedDescription
+        await loadSettings()
+      }
     }
   }
 

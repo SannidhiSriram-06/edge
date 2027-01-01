@@ -19,7 +19,7 @@ struct Root: View {
           case .chat: ChatScreen(store: store, chat: chat)
           case .models: ModelsScreen(store: store)
           case .connections: ConnectionsScreen(store: store)
-          case .settings: SettingsScreen(store: store)
+          case .settings: SettingsScreen(store: store, chat: chat)
           }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).clipped()
         line.frame(height: 1)

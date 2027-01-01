@@ -50,3 +50,26 @@ struct RecentsTests {
     #expect(groups.map { $0.sessions.map(\.id) } == [["d", "a"], ["b", "c"]])
   }
 }
+
+struct SettingsTests {
+  @Test func keepsEveryOtherSavedSetting() {
+    let saved = json(#"{"reasoningEffort":"none","settings":{"seed":7,"stop":["x"],"maxOutputTokens":5}}"#)
+    #expect(modelDefaults(saved, sampling: .object([:]), reasoningEffort: "high", maxOutputTokens: 100)
+      == json(#"{"reasoningEffort":"high","settings":{"seed":7,"stop":["x"],"maxOutputTokens":100}}"#))
+    #expect(modelDefaults(saved, sampling: .object([:]), reasoningEffort: nil, maxOutputTokens: nil) == json(#"{"settings":{"seed":7,"stop":["x"]}}"#))
+    #expect(modelDefaults(nil, sampling: .object([:]), reasoningEffort: nil, maxOutputTokens: nil) == json(#"{"settings":{"stop":[]}}"#))
+  }
+
+  @Test func savesTheSamplingInForceNotAnOldCopy() {
+    // The service replaces a model's sampling with what comes with its defaults.
+    let stale = json(#"{"settings":{"stop":[],"temperature":1,"topK":5}}"#)
+    #expect(modelDefaults(stale, sampling: json(#"{"temperature":0.5}"#), reasoningEffort: nil, maxOutputTokens: nil)
+      == json(#"{"settings":{"stop":[],"temperature":0.5}}"#))
+  }
+
+  @Test func changesOnlyTheTemperature() {
+    let sampling = json(#"{"topP":0.9,"temperature":1}"#)
+    #expect(withTemperature(sampling, 0.5) == json(#"{"topP":0.9,"temperature":0.5}"#))
+    #expect(withTemperature(sampling, nil) == json(#"{"topP":0.9}"#))
+  }
+}
