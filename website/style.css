@@ -1,0 +1,68 @@
+@font-face { font-family: Newsreader; src: url(fonts/newsreader-latin-opsz-normal.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: Newsreader; font-style: italic; src: url(fonts/newsreader-latin-opsz-italic.woff2) format("woff2"); font-display: swap; }
+
+:root { --paper: #fff; --wash: #f6f6f6; --ink: #0a0a0a; --line: #d9d9d9; --quiet: #5c5c5c; --signal: #00674f; --on-signal: #fff; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root { --paper: #000; --wash: #0c0c0c; --ink: #f2f2f2; --line: #2b2b2b; --quiet: #9b9b9b; --signal: #3ee6a8; --on-signal: #000; } }
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+a { color: var(--signal); }
+img { max-width: 100%; height: auto; display: block; }
+h1, h2, h3 { font-family: Newsreader, Georgia, serif; font-weight: 400; line-height: 1.1; margin: 0; }
+h1 { font-size: clamp(40px, 7vw, 76px); }
+h2 { font-size: clamp(28px, 4vw, 40px); }
+h3 { font-size: 24px; }
+em { color: var(--signal); }
+code, pre, .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; }
+pre { background: var(--wash); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; overflow-x: auto; }
+:not(pre) > code { background: var(--wash); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; }
+
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+header { border-bottom: 1px solid var(--line); }
+header .wrap { display: flex; align-items: center; gap: 24px; height: 68px; }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; font: 28px Newsreader, Georgia, serif; margin-right: auto; }
+header nav { display: flex; gap: 22px; }
+header nav a { color: var(--ink); text-decoration: none; font-size: 14px; }
+header nav a:hover { color: var(--signal); }
+
+.eyebrow { font: 11px ui-monospace, Menlo, monospace; letter-spacing: .16em; text-transform: uppercase; color: var(--quiet); }
+.hero { text-align: center; padding: 88px 0 56px; position: relative; isolation: isolate; }
+.orbits { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; opacity: .22; fill: none; stroke: var(--signal); pointer-events: none; }
+.orbits * { vector-effect: non-scaling-stroke; }
+.hero h1 { margin: 20px auto 24px; max-width: 900px; }
+.hero p { max-width: 560px; margin: 0 auto 32px; color: var(--quiet); }
+.actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.button { display: inline-block; border: 1px solid var(--ink); border-radius: 8px; padding: 11px 22px; color: var(--ink); text-decoration: none; font-weight: 600; font-size: 14px; }
+.button.filled { background: var(--signal); border-color: var(--signal); color: var(--on-signal); }
+.note { margin-top: 16px; font: 12px ui-monospace, Menlo, monospace; color: var(--quiet); }
+
+.shot { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #000; }
+section { padding: 72px 0; border-top: 1px solid var(--line); }
+section.first { border-top: 0; padding-top: 0; }
+.split { display: grid; grid-template-columns: 1fr 1.6fr; gap: 48px; align-items: center; }
+.split h2 { margin-bottom: 16px; }
+.split p, .cell p { color: var(--quiet); }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); margin-top: 32px; }
+.cell { background: var(--paper); padding: 24px; }
+.cell h3 { margin-bottom: 8px; }
+
+.docs { display: grid; grid-template-columns: 200px minmax(0, 720px); gap: 56px; padding-top: 48px; padding-bottom: 72px; }
+.docs aside { position: sticky; top: 24px; align-self: start; display: flex; flex-direction: column; }
+.docs aside a { color: var(--ink); text-decoration: none; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.docs aside a:hover { color: var(--signal); }
+.docs h1 { font-size: 48px; margin-bottom: 8px; }
+.docs h2 { margin: 56px 0 12px; padding-top: 24px; border-top: 1px solid var(--line); font-size: 32px; }
+.docs h3 { margin: 28px 0 8px; font-size: 22px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); }
+
+footer { border-top: 1px solid var(--line); color: var(--quiet); font-size: 13px; }
+footer .wrap { padding-top: 28px; padding-bottom: 40px; }
+
+@media (max-width: 760px) {
+  .split, .grid, .docs { grid-template-columns: minmax(0, 1fr); }
+  .docs { gap: 24px; }
+  .docs aside { position: static; }
+  header nav { gap: 14px; }
+}
