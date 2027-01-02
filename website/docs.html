@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edge documentation</title>
+<meta name="description" content="Install Edge, chat with local models and connect your agents.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="wrap">
+  <a class="brand" href="index.html"><img src="icon.svg" alt="" width="30" height="30">Edge</a>
+  <nav><a href="docs.html">Docs</a><a href="https://github.com/SannidhiSriram-06/edge">GitHub</a><a href="index.html#download">Download</a></nav>
+</div></header>
+<div class="wrap docs">
+<aside aria-label="On this page"><a href="#install">Install</a><a href="#chat">Chat and agent</a><a href="#models">Models and memory</a><a href="#connections">Connections</a><a href="#command">The edge command</a><a href="#trouble">Troubleshooting</a><a href="#build">Build from source</a></aside>
+<main>
+<h1>Documentation</h1>
+<p>Edge for Mac 0.1.0.</p>
+
+<h2 id="install">Install</h2>
+<p>You need a Mac with Apple silicon and macOS 15 or later.</p>
+<ol>
+<li><a href="https://github.com/SannidhiSriram-06/edge/releases/latest/download/Edge-mac.zip">Download Edge</a> and unzip it.</li>
+<li>Drag <strong>Edge</strong> into Applications and open it.</li>
+<li>macOS says it can't verify the app. Close that message, open <strong>System Settings → Privacy &amp; Security</strong>, scroll down and choose <strong>Open Anyway</strong>. You only do this once.</li>
+<li>Open <strong>Models</strong>, choose <strong>Explore</strong> and download one that fits.</li>
+</ol>
+<p>Edge does not update itself. To update, download the new version and replace the app.</p>
+<h3>Uninstall</h3>
+<p>Quit Edge and move it to the Trash. Models, chats and settings are in <code>~/.edge</code>; delete that folder to remove them too.</p>
+
+<h2 id="chat">Chat and agent</h2>
+<p>Pick a folder, a model and a permission level, then send. <kbd>Return</kbd> sends, <kbd>Shift</kbd> <kbd>Return</kbd> starts a new line and <kbd>⌘N</kbd> starts a new chat.</p>
+<table>
+<tr><th>Full access</th><td>Read and change files in any folder and run shell commands. This is the default.</td></tr>
+<tr><th>Read only</th><td>Read and search files in any folder. No file changes or shell commands.</td></tr>
+</table>
+<p>The chosen folder is where the model starts working; it does not limit what it can reach. With full access a model can change or delete your files without asking, so use read only when you are unsure.</p>
+<ul>
+<li>Press the stop button to end a reply. Type while it runs to queue your next message.</li>
+<li>Saved chats are under <strong>Recent</strong>. Right-click one to rename or delete it.</li>
+<li><strong>Settings → Chat</strong> holds the default permission, custom instructions, how many tool calls a turn may make, and each model's thinking level, temperature and maximum reply length.</li>
+</ul>
+<p>Not in the Mac app yet: attachments, <code>@</code> mentions, skills and a file side panel.</p>
+
+<h2 id="models">Models and memory</h2>
+<p><strong>Models → Explore</strong> lists the catalog, assessed for your Mac. A model that doesn't fit can't be downloaded. <strong>Your models</strong> shows what is downloaded, with <strong>Load</strong> and <strong>Stop</strong>.</p>
+<h3>The bottom bar</h3>
+<table>
+<tr><th>Memory</th><td>Memory in use on your Mac. A lighter slice shows what the chosen model would add once loaded.</td></tr>
+<tr><th>Context</th><td>How much of the model's context this chat has used. Click it for used, free and limit. Earlier messages are summarized when it fills up.</td></tr>
+</table>
+
+<h2 id="connections">Connections</h2>
+<p><strong>Connections</strong> lists supported agents: Pi, OpenCode, Hermes, OpenClaw, Codex, Claude Code, Oh My Pi and Cline. <strong>Connect</strong> on an installed one changes that agent's settings to use Edge and adds an Edge skill to it. <strong>Disconnect</strong> removes the connection.</p>
+<p>For any other app, use one of these addresses. Only your own Mac can reach them.</p>
+<table>
+<tr><th>OpenAI compatible</th><td><code>http://127.0.0.1:10200/inference/v1</code></td></tr>
+<tr><th>Anthropic compatible</th><td><code>http://127.0.0.1:10200/inference</code></td></tr>
+</table>
+<p>Keep Edge open while another app is using it.</p>
+
+<h2 id="command">The edge command</h2>
+<p>The app includes a terminal command. To put it on your path:</p>
+<pre>sudo mkdir -p /usr/local/bin
+sudo ln -s /Applications/Edge.app/Contents/Resources/edge /usr/local/bin/edge</pre>
+<p><code>edge status</code> shows the service and active model, <code>edge models</code> manages models, <code>edge connections</code> connects agents and <code>edge --help</code> lists the rest. Some settings the app doesn't have yet, such as memory limits and Hugging Face sign-in, are available here.</p>
+
+<h2 id="trouble">Troubleshooting</h2>
+<h3>macOS still won't open Edge</h3>
+<p>If there is no <strong>Open Anyway</strong> button, remove the download mark in Terminal. Only do this for a copy you downloaded from this site or from <a href="https://github.com/SannidhiSriram-06/edge/releases">the releases page</a>.</p>
+<pre>xattr -dr com.apple.quarantine /Applications/Edge.app</pre>
+<h3>The Edge service didn't start</h3>
+<p>Another program may be using port 10200. This shows which one:</p>
+<pre>lsof -nP -iTCP:10200 -sTCP:LISTEN</pre>
+<h3>A model won't load</h3>
+<p>Check the memory meter. Close other apps, or stop the loaded model and pick a smaller one.</p>
+
+<h2 id="build">Build from source</h2>
+<p>You need <a href="https://bun.sh">Bun</a>, <a href="https://rustup.rs">Rust</a> and Apple's command line tools.</p>
+<pre>git clone https://github.com/SannidhiSriram-06/edge.git
+cd edge
+bun install
+bun run build:edge
+mac/build.sh
+open "release/Edge Native.app"</pre>
+</main>
+</div>
+<footer><div class="wrap">Edge is a fork of <a href="https://github.com/magnitudedev/magnitude">Magnitude</a>, built on its engine. Licensed under <a href="https://github.com/SannidhiSriram-06/edge/blob/main/LICENSE">Apache 2.0</a>.</div></footer>
+</body>
+</html>
