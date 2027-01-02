@@ -50,7 +50,6 @@ struct ChatScreen: View {
           HStack(spacing: 0) { Text("in "); FolderMenu(chat: chat); Text("?") }
         }.font(serif(52)).padding(.top, 18)
         Composer(chat: chat).padding(.top, 44)
-        memory.padding(.top, 56)
         Spacer(minLength: 20)
         Spacer(minLength: 20)
       }.padding(.horizontal, 32)
@@ -85,21 +84,6 @@ struct ChatScreen: View {
       .onChange(of: chat.revision) { _, _ in
         if chat.follow { scroll.scrollTo("end", anchor: .bottom) }
       }
-    }
-  }
-
-  @ViewBuilder private var memory: some View {
-    if let model = store.installed.first(where: { $0.id == chat.selected?.id }) ?? store.current {
-      let resident = model.residency != "Unloaded" && model.residency != "Failed"
-      VStack(spacing: 8) {
-        Bar(used: store.usedMemory / store.totalMemory, added: resident ? 0 : model.bytes / store.totalMemory, height: 18)
-        HStack {
-          Text("\(gb(store.usedMemory).replacingOccurrences(of: " GB", with: "")) GB used · \(gb(model.bytes)) model")
-          Spacer()
-          Text("\(Int((store.totalMemory / 1073741824).rounded())) GB memory · \(store.processor)")
-        }.font(mono(11)).foregroundStyle(quiet)
-        if model.fits { Text("Fig. 1 — \(model.name) fits in memory.").font(serif(16, italic: true)).foregroundStyle(quiet).padding(.top, 6) }
-      }.frame(maxWidth: 760)
     }
   }
 }

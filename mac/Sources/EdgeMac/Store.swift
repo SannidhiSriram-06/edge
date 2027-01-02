@@ -57,6 +57,7 @@ final class Store: ObservableObject {
   @Published var agentSearch = ""
   @Published var copied: String?
   @Published var settingsSection = "Chat"
+  @Published var contextOpen = false
   private var ready = false
 
   init() {

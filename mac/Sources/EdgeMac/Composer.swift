@@ -67,9 +67,6 @@ struct Composer: View {
           }
         }
         Spacer()
-        if let context = chat.view?.context {
-          Text(context.limit.map { "\(short(context.used)) / \(short($0))" } ?? short(context.used)).font(mono(11)).foregroundStyle(quiet).help("Context used")
-        }
         // While a turn runs, typing turns Stop back into Send, which queues the message.
         let stops = chat.running && draft.isEmpty
         Button { stops ? chat.stop() : chat.send() } label: {
@@ -86,6 +83,4 @@ struct Composer: View {
   private func menu(_ title: String, @ViewBuilder _ items: () -> some View) -> some View {
     Menu(content: items) { Text(title).font(mono(12)).lineLimit(1) }.menuStyle(.borderlessButton).fixedSize()
   }
-
-  private func short(_ tokens: Int) -> String { tokens < 1000 ? "\(tokens)" : "\(tokens / 1000)k" }
 }

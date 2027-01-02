@@ -23,7 +23,7 @@ struct Root: View {
           }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).clipped()
         line.frame(height: 1)
-        HStack { Text(store.status).font(mono(11)).foregroundStyle(quiet).lineLimit(1); Spacer() }.padding(.horizontal, 20).frame(height: 28)
+        StatusBar(store: store, chat: chat)
       }
     }
     .foregroundStyle(ink).background(paper).ignoresSafeArea()
