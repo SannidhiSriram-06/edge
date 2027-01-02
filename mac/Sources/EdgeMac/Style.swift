@@ -79,7 +79,7 @@ struct Backdrop: View {
   }
 }
 
-/// Memory drawn to scale: what is in use now, then what the chosen model would add.
+/// A share drawn to scale: what is used, then what would be added.
 struct Bar: View {
   let used: Double
   var added = 0.0
