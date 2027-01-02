@@ -1,26 +1,28 @@
 import Testing
 @testable import EdgeKit
 
+// A K is 1,024, as the Models screen counts context: a 32,768 window reads 32K.
 @Test func tokenCountsKeepOneDecimalOnlyWhenItSaysSomething() {
   #expect(tokens(0) == "0")
-  #expect(tokens(999) == "999")
-  #expect(tokens(4_200) == "4.2K")
-  #expect(tokens(32_000) == "32K")
-  #expect(tokens(32_768) == "32.8K")
-  #expect(tokens(999_999) == "1M")
-  #expect(tokens(1_000_000) == "1M")
+  #expect(tokens(1_023) == "1023")
+  #expect(tokens(1_024) == "1K")
+  #expect(tokens(4_200) == "4.1K")
+  #expect(tokens(32_768) == "32K")
+  #expect(tokens(262_144) == "256K")
+  #expect(tokens(1_048_575) == "1M")
+  #expect(tokens(1_048_576) == "1M")
 }
 
 @Test func contextMeterReportsUsedFreeAndShare() {
   let meter = ContextMeter(used: 4_096, limit: 32_768)
   #expect(meter.fraction == 0.125)
-  #expect(meter.label == "4.1K / 32.8K")
+  #expect(meter.label == "4K / 32K")
   #expect(meter.percent == "13%")
-  #expect(meter.free == "28.7K")
+  #expect(meter.free == "28K")
 }
 
 @Test func contextMeterWithoutALimitShowsOnlyWhatIsUsed() {
-  for meter in [ContextMeter(used: 1_500, limit: nil), ContextMeter(used: 1_500, limit: 0)] {
+  for meter in [ContextMeter(used: 1_536, limit: nil), ContextMeter(used: 1_536, limit: 0)] {
     #expect(meter.fraction == 0)
     #expect(meter.label == "1.5K")
     #expect(meter.percent == nil)

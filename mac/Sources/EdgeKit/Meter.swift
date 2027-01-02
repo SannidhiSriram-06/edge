@@ -1,9 +1,9 @@
 import Foundation
 
-/// A token count as it is read: 999, 4.2K, 32K, 1M.
+/// A token count as it is read: 999, 4.1K, 32K, 1M. A K is 1,024, as context windows are sized.
 public func tokens(_ count: Int) -> String {
-  if count < 1000 { return "\(count)" }
-  let (unit, suffix) = count < 999_950 ? (1000.0, "K") : (1_000_000.0, "M")
+  if count < 1024 { return "\(count)" }
+  let (unit, suffix) = count < 1_048_525 ? (1024.0, "K") : (1_048_576.0, "M")
   let text = String(format: "%.1f", Double(count) / unit)
   return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + suffix
 }
